@@ -39,6 +39,12 @@ impl Backend {
         );
         let ob = Ob::new(store.clone(), rt, emit);
         let _ = ob_cell.set(ob.clone());
+        crate::personality::load(&store);
+        crate::memories::init(store.clone());
+        crate::routines::start(ob.clone());
+        crate::sidebar_layout::reconcile(&ob);
+        crate::workflow_runs::start(ob.clone());
+        crate::routine_feed::start(ob.clone());
         // Detect installed agent CLIs in the background; tell the renderer when done.
         let on_detect = ob.clone();
         let detected = crate::detect::spawn(move |shared| {
@@ -112,6 +118,72 @@ impl Backend {
             _ => arg.clone(),
         };
         if let Some(result) = self.ob.handle(channel, &payload) {
+            return result;
+        }
+        if channel == "marketplace-agents:install" {
+            return crate::marketplace::install(&self.ob, &payload);
+        }
+        if let Some(result) = crate::routine_feed::handle(&self.ob, channel) {
+            return result;
+        }
+        if let Some(result) = crate::routines::handle(&self.ob, channel, &payload) {
+            return result;
+        }
+        if let Some(result) = crate::agent_folders::handle(self, channel, &payload) {
+            return result;
+        }
+        if let Some(result) = crate::agent_settings::handle(&self.ob, channel, &payload) {
+            return result;
+        }
+        if let Some(result) = crate::agent_instructions::handle(&self.store, channel, &payload) {
+            return result;
+        }
+        if let Some(result) = crate::conversation_reads::handle(&self.ob, channel, &payload) {
+            return result;
+        }
+        if let Some(result) = crate::turn_state::handle(&self.ob, channel, &payload) {
+            return result;
+        }
+        if let Some(result) = crate::message_marks::handle(&self.ob, channel, &payload) {
+            return result;
+        }
+        if let Some(result) = crate::queue_controls::handle(&self.ob, channel, &payload) {
+            return result;
+        }
+        if let Some(result) = crate::memories::handle(&self.ob, channel, &payload) {
+            return result;
+        }
+        if let Some(result) = crate::personality::handle(&self.store, channel, &payload) {
+            return result;
+        }
+        if let Some(result) = crate::workflow_runs::handle(&self.ob, channel, &payload) {
+            return result;
+        }
+        if let Some(result) = crate::workflows::handle(&self.ob, channel, &payload) {
+            return result;
+        }
+        if let Some(result) = crate::workflow_folders::handle(&self.ob, channel, &payload) {
+            return result;
+        }
+        if let Some(result) = crate::timezone::handle(&self.store, channel, &payload) {
+            return result;
+        }
+        if let Some(result) = crate::sidebar_layout::handle(&self.ob, channel, &payload) {
+            return result;
+        }
+        if let Some(result) = crate::agent_admin::handle(&self.ob, channel, &payload) {
+            return result;
+        }
+        if let Some(result) = crate::agent_duplicate::handle(&self.ob, channel, &payload) {
+            return result;
+        }
+        if let Some(result) = crate::sidebar::handle(&self.ob, channel, &payload) {
+            return result;
+        }
+        if let Some(result) = crate::skills::handle(self, channel, &payload) {
+            return result;
+        }
+        if let Some(result) = crate::marketplace::handle(channel, &payload) {
             return result;
         }
         if let Some(result) = crate::app_channels::handle(self, channel, &payload) {

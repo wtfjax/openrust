@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 pub const LOCAL_SERVER: &str = "local";
 const PAGE: usize = 200;
-const CONTEXT_RESET: &str = "context-reset";
+pub const CONTEXT_RESET: &str = "context-reset";
 
 pub struct Ob {
     pub store: Arc<Store>,
@@ -47,7 +47,7 @@ pub fn iso(ms: i64) -> String {
     )
 }
 
-fn meta(a: &Agent) -> Map<String, Value> {
+pub(crate) fn meta(a: &Agent) -> Map<String, Value> {
     serde_json::from_str::<Value>(&a.meta)
         .ok()
         .and_then(|v| v.as_object().cloned())
@@ -104,7 +104,13 @@ impl Ob {
 
     pub fn summary(&self, a: &Agent) -> Value {
         let m = meta(a);
-        let last = self.store.messages(&a.id, 1).into_iter().next();
+        // Routine and run lines, tool traces and notices do not replace the preview.
+        let last = self
+            .store
+            .messages(&a.id, 20)
+            .into_iter()
+            .rev()
+            .find(|m| !matches!(m.role.as_str(), "event" | "system" | "tool" | crate::routines::ROUTINE_ROLE));
         let preview = last
             .as_ref()
             .map(|l| crate::providers::short(&l.content, 160))
@@ -118,17 +124,22 @@ impl Ob {
             "provider": a.provider,
             "model": model_id(a),
             "reasoningEffort": str_of(&m, "reasoningEffort").unwrap_or("medium"),
-            "access": "full",
+            "access": m.get("access").and_then(Value::as_str).filter(|a| *a == "workspace").unwrap_or("full"),
             "threadId": a.session_id.as_deref().and_then(ident).unwrap_or_else(|| format!("thread-{}", a.id)),
             "workspacePath": a.workspace,
             "preview": preview,
             "updatedAt": last.as_ref().map(|l| iso(l.created_at)),
             "avatarSeed": str_of(&m, "avatarSeed").filter(|s| valid_seed(s)).map(String::from).unwrap_or_else(|| a.id.clone()),
             "avatarHue": m.get("avatarHue").cloned().unwrap_or(Value::Null),
-            "avatarUrl": Value::Null,
+            "avatarUrl": crate::agent_duplicate::avatar_url(&a.id, &m),
         });
         let obj = v.as_object_mut().unwrap();
-        for key in ["avatarColor", "chatColor", "fastMode", "busyMessageMode", "memory", "computerUse"] {
+        for key in [
+            "avatarColor", "chatColor", "fastMode", "ultrafast", "busyMessageMode", "memory", "computerUse",
+            "allowAutomation", "allowNewChat", "quickAcknowledgement", "backupModels", "usageLimitReturn", "taskLimit",
+            "browserProfileId", "ownBrowserSession", "liveVoice", "spokenVoice", "marketplaceSource", "hiddenAt",
+            "additionalFolders", "excludedFolders", "sessionSettingOverrides",
+        ] {
             if let Some(x) = m.get(key) {
                 if !x.is_null() {
                     obj.insert(key.into(), x.clone());
@@ -139,14 +150,27 @@ impl Ob {
     }
 
     pub fn agents(&self) -> Value {
-        Value::Array(self.store.agents().iter().map(|a| self.summary(a)).collect())
+        Value::Array(
+            self.store
+                .agents()
+                .iter()
+                .filter(|a| !crate::agent_duplicate::is_pending(&a.id))
+                .map(|a| self.summary(a))
+                .collect(),
+        )
     }
 
-    fn convert(&self, agent: &Agent, m: &Message, turn: &str) -> Option<Value> {
+    pub(crate) fn convert(&self, agent: &Agent, m: &Message, turn: &str) -> Option<Value> {
         let created = iso(m.created_at);
         let id = message_id(m);
         let v = match m.role.as_str() {
-            "user" => json!({"id": id, "author": "user", "source": "user", "text": m.content, "createdAt": created, "status": "completed"}),
+            "user" => {
+                let mut v = json!({"id": id, "author": "user", "source": "user", "text": m.content, "createdAt": created, "status": "completed"});
+                if let Some(reply) = &m.reply_to {
+                    v["replyToMessageId"] = json!(reply);
+                }
+                v
+            }
             "agent" => {
                 let sender = self.store.agent_by_name(&m.author).map(|a| a.id);
                 let mut v = json!({"id": id, "author": "agent", "source": "agent", "text": m.content, "createdAt": created, "status": "completed"});
@@ -159,6 +183,15 @@ impl Ob {
             "error" => json!({"id": id, "turnId": turn, "author": "assistant", "source": "assistant", "text": m.content, "createdAt": created, "status": "failed"}),
             "system" if m.content == CONTEXT_RESET => json!({"id": id, "author": "system", "source": "system", "text": "Contexto limpo.", "createdAt": created, "status": "completed", "itemType": CONTEXT_RESET}),
             "system" => json!({"id": id, "author": "system", "source": "system", "text": m.content, "createdAt": created, "status": "completed"}),
+            // Routine and run lines (`routine-event:` / `routine-run-event:` item types).
+            "event" => json!({"id": id, "author": "system", "source": "system", "text": m.content, "createdAt": created, "status": "completed", "itemType": m.author}),
+            crate::routines::ROUTINE_ROLE => {
+                let mut v = json!({"id": id, "author": "user", "source": "routine", "itemType": "routine", "text": m.content, "createdAt": created, "status": "completed"});
+                if let Some(run) = crate::routines::run_by_id(&self.store, &m.author) {
+                    v["routine"] = json!({"routineId": run.routine_id, "runId": run.id, "name": run.routine_name, "scheduledFor": run.scheduled_for});
+                }
+                v
+            }
             _ => return None, // tool lines are summarised into the turn trace
         };
         let _ = agent;
@@ -170,7 +203,7 @@ impl Ob {
         let mut out = Vec::with_capacity(rows.len() + 1);
         let mut turn = String::new();
         for m in &rows {
-            if m.role == "user" || m.role == "agent" {
+            if m.role == "user" || m.role == "agent" || m.role == crate::routines::ROUTINE_ROLE {
                 turn = format!("turn-m{}", m.id);
             }
             if let Some(v) = self.convert(agent, m, &turn) {
@@ -190,6 +223,7 @@ impl Ob {
                 }));
             }
         }
+        crate::message_marks::decorate(&self.store, &agent.id, &mut out);
         out
     }
 
@@ -214,13 +248,16 @@ impl Ob {
             deliveries.push(json!({
                 "id": format!("q{}", l.item_id), "messageId": format!("q{}", l.item_id),
                 "recipientAgentId": agent_id, "sender": {"kind": "user"},
-                "text": "", "attachments": [], "replyToMessageId": Value::Null,
+                "text": "", "attachments": [], "replyToMessageId": crate::message_marks::queue_reply(&self.store, l.item_id),
                 "status": "running", "position": Value::Null, "turnId": l.turn_id,
                 "error": Value::Null, "createdAt": iso(now_ms() - l.started.elapsed().as_millis() as i64),
             }));
         }
         for (i, q) in self.store.queue(agent_id).iter().enumerate() {
-            let sender = if q.kind == "agent" {
+            let routine_run = (q.kind == crate::routines::ROUTINE_ROLE).then(|| crate::routines::run_by_id(&self.store, &q.author)).flatten();
+            let sender = if let Some(run) = routine_run {
+                json!({"kind": "routine", "routineId": run.routine_id, "runId": run.id, "routineName": run.routine_name, "scheduledFor": run.scheduled_for})
+            } else if q.kind == "agent" {
                 match self.store.agent_by_name(&q.author) {
                     Some(a) => json!({"kind": "agent", "agentId": a.id}),
                     None => json!({"kind": "user"}),
@@ -228,13 +265,21 @@ impl Ob {
             } else {
                 json!({"kind": "user"})
             };
-            deliveries.push(json!({
+            let mut delivery = json!({
                 "id": format!("q{}", q.id), "messageId": format!("q{}", q.id),
                 "recipientAgentId": agent_id, "sender": sender,
-                "text": q.content, "attachments": [], "replyToMessageId": Value::Null,
+                "text": q.content, "attachments": [], "replyToMessageId": crate::message_marks::queue_reply(&self.store, q.id),
                 "status": "queued", "position": i + 1, "turnId": Value::Null,
                 "error": Value::Null, "createdAt": iso(q.created_at),
-            }));
+            });
+            let (editing, steer_fallback) = crate::queue_controls::extra(self, q.id);
+            if editing {
+                delivery["editing"] = json!(true);
+            }
+            if let Some(reason) = steer_fallback {
+                delivery["steerFallback"] = json!(reason);
+            }
+            deliveries.push(delivery);
         }
         json!({"agentId": agent_id, "deliveries": deliveries})
     }
@@ -251,7 +296,13 @@ impl Ob {
             }
             RtEvent::TurnStarted { agent_id } => {
                 if let Some(l) = self.rt.live(&agent_id) {
-                    self.event(json!({"type": "turn-started", "agentId": agent_id, "threadId": format!("thread-{agent_id}"), "turnId": l.turn_id, "origin": "user"}));
+                    let origin = match l.kind.as_str() {
+                        "agent" => "agent",
+                        crate::routines::ROUTINE_ROLE | crate::workflow_runs::ROLE => "routine",
+                        _ => "user",
+                    };
+                    self.event(json!({"type": "turn-started", "agentId": agent_id, "threadId": format!("thread-{agent_id}"), "turnId": l.turn_id, "origin": origin}));
+                    crate::turn_state::emit(self);
                 }
                 self.event(json!({"type": "queue-changed", "snapshot": self.queue(&agent_id)}));
                 self.event(json!({"type": "conversation", "snapshot": self.snapshot(&agent_id)}));
@@ -276,14 +327,28 @@ impl Ob {
                 }
                 self.event(json!({"type": "conversation", "snapshot": self.snapshot(&agent_id)}));
             }
-            RtEvent::TurnEnded { agent_id, turn_id, status } => {
+            RtEvent::Claimed { agent_id, item_id } => {
+                crate::routines::turn_started(self, item_id);
+                crate::workflow_runs::turn_started(self, item_id);
+                crate::memories::discard_pending(&self.store.db(), &agent_id);
+            }
+            RtEvent::TurnEnded { agent_id, turn_id, item_id, status, error, answer } => {
                 self.last_progress.lock().unwrap_or_else(|e| e.into_inner()).remove(&agent_id);
+                let finished = crate::memories::finish_turn(&self.store.db(), &agent_id, &turn_id, status == "completed");
+                match finished {
+                    Ok((true, _)) => crate::memories::changed(self, &agent_id),
+                    Ok(_) => {}
+                    Err(e) => eprintln!("[memory] memory_commit_failed {}", e.message()),
+                }
+                crate::workflow_runs::turn_ended(self, item_id, status, answer.as_deref(), error.clone());
+                crate::routines::turn_ended(self, item_id, status, error);
                 if status != "interrupted" {
                     self.turn_completed(&agent_id, &turn_id, status);
                 }
                 self.event(json!({"type": "conversation", "snapshot": self.snapshot(&agent_id)}));
                 self.event(json!({"type": "queue-changed", "snapshot": self.queue(&agent_id)}));
                 self.event(json!({"type": "agents-changed", "agents": self.agents()}));
+                crate::turn_state::emit(self);
             }
         }
     }
@@ -304,7 +369,7 @@ impl Ob {
             "agent:read-conversation" => {
                 let id = p.as_str().unwrap_or("");
                 let mut s = self.snapshot(id);
-                s["readState"] = json!({"unreadCount": 0, "firstUnreadMessageId": Value::Null, "throughMessageId": Value::Null});
+                s["readState"] = crate::conversation_reads::read_state(self, id);
                 Ok(s)
             }
             "agent:read-conversation-page" => {
@@ -324,11 +389,9 @@ impl Ob {
                 s["pageInfo"] = json!({"hasOlder": start > 0, "olderCursor": if start > 0 { page.first().map(|m| m["id"].clone()).unwrap_or(Value::Null) } else { Value::Null }});
                 s["messages"] = Value::Array(page);
                 s["references"] = json!({});
-                s["readState"] = json!({"unreadCount": 0, "firstUnreadMessageId": Value::Null, "throughMessageId": Value::Null});
+                s["readState"] = crate::conversation_reads::read_state(self, id);
                 Ok(s)
             }
-            "agent:list-conversation-reads" => Ok(json!({})),
-            "agent:mark-conversation-read" => Ok(json!({"unreadCount": 0, "firstUnreadMessageId": Value::Null, "throughMessageId": p["throughMessageId"].clone()})),
             "agent:send-message" => self.send(p),
             "agent:list-queue" => Ok(self.queue(p.as_str().unwrap_or(""))),
             "agent:list-active-queues" => {
@@ -340,7 +403,18 @@ impl Ob {
                 let agent = p["agentId"].as_str().unwrap_or("");
                 if let Some(id) = p["deliveryId"].as_str().and_then(|d| d.strip_prefix('q')).and_then(|d| d.parse::<i64>().ok()) {
                     let running = self.rt.live(agent).is_some_and(|l| l.item_id == id);
-                    if running { self.rt.cancel(agent) } else { self.store.cancel_item(id) }
+                    if !running {
+                        if let Err(e) = crate::queue_controls::assert_not_editing(self, agent, p["deliveryId"].as_str().unwrap_or("")) {
+                            return Some(Err(e));
+                        }
+                    }
+                    if running {
+                        self.rt.cancel(agent)
+                    } else {
+                        self.store.cancel_item(id);
+                        crate::routines::delivery_cancelled(self, id);
+                        crate::workflow_runs::delivery_cancelled(self, id);
+                    }
                 }
                 self.event(json!({"type": "queue-changed", "snapshot": self.queue(agent)}));
                 Ok(Value::Null)
@@ -369,22 +443,23 @@ impl Ob {
         })
     }
 
-    fn create(&self, p: &Value) -> Result<Value, String> {
+    pub fn create(&self, p: &Value) -> Result<Value, String> {
         let name = p["name"].as_str().unwrap_or("").trim();
         if name.is_empty() {
             return Err("Informe o nome do agente.".into());
         }
+        crate::agent_duplicate::require_room(&self.store)?;
         let id = new_id();
         let provider = p["provider"].as_str().unwrap_or("claude").to_string();
         let mut m = Map::new();
-        for key in ["description", "avatarSeed", "avatarHue", "avatarColor", "reasoningEffort"] {
+        for key in ["title", "description", "avatarSeed", "avatarHue", "avatarColor", "reasoningEffort"] {
             if let Some(v) = p.get(key) {
                 if !v.is_null() {
                     m.insert(key.into(), v.clone());
                 }
             }
         }
-        m.insert("title".into(), json!(""));
+        m.entry("title").or_insert(json!(""));
         let description = p["description"].as_str().unwrap_or("").trim().to_string();
         let agent = Agent {
             name: name.to_string(),
@@ -445,11 +520,13 @@ impl Ob {
     fn delete(&self, id: &str) -> Result<Value, String> {
         self.rt.cancel(id);
         self.store.delete_agent(id);
+        crate::sidebar_layout::remove_agent(self, id);
+        crate::agent_duplicate::forget(id);
         self.event(json!({"type": "agents-changed", "agents": self.agents()}));
         Ok(Value::Null)
     }
 
-    fn send(&self, p: &Value) -> Result<Value, String> {
+    pub(crate) fn send(&self, p: &Value) -> Result<Value, String> {
         let id = p["agentId"].as_str().unwrap_or("");
         let text = p["text"].as_str().unwrap_or("").trim();
         if self.store.agent(id).is_none() {
@@ -458,7 +535,11 @@ impl Ob {
         if text.is_empty() {
             return Err("A mensagem está vazia.".into());
         }
+        let reply = crate::message_marks::reply_target(p)?;
         let qid = self.store.enqueue(id, "Você", "user", text);
+        if let Some(reply) = &reply {
+            crate::message_marks::set_queue_reply(&self.store, qid, reply);
+        }
         let position = self.store.queue(id).iter().position(|q| q.id == qid).map(|i| i + 1);
         self.event(json!({"type": "queue-changed", "snapshot": self.queue(id)}));
         self.rt.notify();
@@ -469,7 +550,7 @@ impl Ob {
     }
 }
 
-fn valid_seed(s: &str) -> bool {
+pub(crate) fn valid_seed(s: &str) -> bool {
     !s.is_empty() && s.len() <= 128 && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == ':' || c == '-')
 }
 

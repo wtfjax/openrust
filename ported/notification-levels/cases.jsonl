@@ -1,0 +1,75 @@
+{"fn":"isServerNotificationLevel","args":[0],"ok":false,"post":true}
+{"fn":"isServerNotificationLevel","args":[null],"ok":false,"post":true}
+{"fn":"isServerNotificationLevel","args":[true],"ok":false,"post":true}
+{"fn":"isServerNotificationLevel","args":[{}],"ok":false,"post":true}
+{"fn":"isServerNotificationLevel","args":["x"],"ok":false,"post":true}
+{"fn":"isServerNotificationLevel","args":[{"a":"b"}],"ok":false,"post":true}
+{"fn":"isServerNotificationLevel","args":[{"a":{"b":"c"}}],"ok":false,"post":true}
+{"fn":"isServerNotificationLevel","args":[["a",1]],"ok":false,"post":true}
+{"fn":"isServerNotificationLevel","args":[[]],"ok":false,"post":true}
+{"fn":"isServerNotificationLevel","args":[{"2":4,"10":3,"zebra":1,"apple":2,"é":5,"Apple":6}],"ok":false,"post":true}
+{"fn":"isServerNotificationLevel","args":[{"n":9007199254740992,"f":1e+21,"t":0.1,"neg":-7}],"ok":false,"post":true}
+{"fn":"isServerNotificationLevel","args":[[3,1,2]],"ok":false,"post":true}
+{"fn":"isAgentNotificationLevelsSnapshot","args":[{"a":"b"}],"ok":false,"post":true}
+{"fn":"isAgentNotificationLevelsSnapshot","args":[[]],"ok":false,"post":true}
+{"fn":"isAgentNotificationLevelsSnapshot","args":[null],"ok":false,"post":true}
+{"fn":"isAgentNotificationLevelsSnapshot","args":[{}],"ok":false,"post":true}
+{"fn":"isAgentNotificationLevelsSnapshot","args":["x"],"ok":false,"post":true}
+{"fn":"isAgentNotificationLevelsSnapshot","args":[true],"ok":false,"post":true}
+{"fn":"isAgentNotificationLevelsSnapshot","args":[0],"ok":false,"post":true}
+{"fn":"isAgentNotificationLevelsSnapshot","args":[{"a":{"b":"c"}}],"ok":false,"post":true}
+{"fn":"isAgentNotificationLevelsSnapshot","args":[["a",1]],"ok":false,"post":true}
+{"fn":"isAgentNotificationLevelsSnapshot","args":[{"2":4,"10":3,"zebra":1,"apple":2,"é":5,"Apple":6}],"ok":false,"post":true}
+{"fn":"isAgentNotificationLevelsSnapshot","args":[{"n":9007199254740992,"f":1e+21,"t":0.1,"neg":-7}],"ok":false,"post":true}
+{"fn":"isAgentNotificationLevelsSnapshot","args":[[3,1,2]],"ok":false,"post":true}
+{"fn":"parseSetAgentNotificationLevelInput","args":[[]],"error":"Invalid agent notification level request.","error_type":"Error","post":true}
+{"fn":"parseSetAgentNotificationLevelInput","args":[true],"error":"Invalid agent notification level request.","error_type":"Error","post":true}
+{"fn":"parseSetAgentNotificationLevelInput","args":[0],"error":"Invalid agent notification level request.","error_type":"Error","post":true}
+{"fn":"parseSetAgentNotificationLevelInput","args":[{"a":"b"}],"error":"Invalid agent notification level request.","error_type":"Error","post":true}
+{"fn":"parseSetAgentNotificationLevelInput","args":["x"],"error":"Invalid agent notification level request.","error_type":"Error","post":true}
+{"fn":"parseSetAgentNotificationLevelInput","args":[{}],"error":"Invalid agent notification level request.","error_type":"Error","post":true}
+{"fn":"parseSetAgentNotificationLevelInput","args":[{"a":{"b":"c"}}],"error":"Invalid agent notification level request.","error_type":"Error","post":true}
+{"fn":"parseSetAgentNotificationLevelInput","args":[null],"error":"Invalid agent notification level request.","error_type":"Error","post":true}
+{"fn":"parseSetAgentNotificationLevelInput","args":[["a",1]],"error":"Invalid agent notification level request.","error_type":"Error","post":true}
+{"fn":"parseSetAgentNotificationLevelInput","args":[{"2":4,"10":3,"zebra":1,"apple":2,"é":5,"Apple":6}],"error":"Invalid agent notification level request.","error_type":"Error","post":true}
+{"fn":"parseSetAgentNotificationLevelInput","args":[{"n":9007199254740992,"f":1e+21,"t":0.1,"neg":-7}],"error":"Invalid agent notification level request.","error_type":"Error","post":true}
+{"fn":"parseSetAgentNotificationLevelInput","args":[[3,1,2]],"error":"Invalid agent notification level request.","error_type":"Error","post":true}
+{"fn":"parseSetOwnServerNotificationLevelInput","args":[true],"error":"Invalid server notification level request.","error_type":"Error","post":true}
+{"fn":"parseSetOwnServerNotificationLevelInput","args":[["a",1]],"error":"Invalid server notification level request.","error_type":"Error","post":true}
+{"fn":"parseSetOwnServerNotificationLevelInput","args":[0],"error":"Invalid server notification level request.","error_type":"Error","post":true}
+{"fn":"parseSetOwnServerNotificationLevelInput","args":[{"a":"b"}],"error":"Invalid server notification level request.","error_type":"Error","post":true}
+{"fn":"parseSetOwnServerNotificationLevelInput","args":[{"a":{"b":"c"}}],"error":"Invalid server notification level request.","error_type":"Error","post":true}
+{"fn":"parseSetOwnServerNotificationLevelInput","args":[[]],"error":"Invalid server notification level request.","error_type":"Error","post":true}
+{"fn":"parseSetOwnServerNotificationLevelInput","args":[{}],"error":"Invalid server notification level request.","error_type":"Error","post":true}
+{"fn":"parseSetOwnServerNotificationLevelInput","args":["x"],"error":"Invalid server notification level request.","error_type":"Error","post":true}
+{"fn":"parseSetOwnServerNotificationLevelInput","args":[null],"error":"Invalid server notification level request.","error_type":"Error","post":true}
+{"fn":"parseSetOwnServerNotificationLevelInput","args":[{"2":4,"10":3,"zebra":1,"apple":2,"é":5,"Apple":6}],"error":"Invalid server notification level request.","error_type":"Error","post":true}
+{"fn":"parseSetOwnServerNotificationLevelInput","args":[{"n":9007199254740992,"f":1e+21,"t":0.1,"neg":-7}],"error":"Invalid server notification level request.","error_type":"Error","post":true}
+{"fn":"parseSetOwnServerNotificationLevelInput","args":[[3,1,2]],"error":"Invalid server notification level request.","error_type":"Error","post":true}
+{"fn":"isAgentNotificationLevelsSnapshot","args":[{"server":null,"agents":[]}],"ok":true,"post":true}
+{"fn":"isAgentNotificationLevelsSnapshot","args":[{"server":"all","agents":[{"agentId":"a1","level":"needs-me"},{"agentId":"b2","level":"nothing"}]}],"ok":true,"post":true}
+{"fn":"isAgentNotificationLevelsSnapshot","args":[{"server":"all","agents":[{"agentId":"a1","level":"needs-me"},{"agentId":"a1","level":"nothing"}]}],"ok":false,"post":true}
+{"fn":"isAgentNotificationLevelsSnapshot","args":[{"server":"loud","agents":[]}],"ok":false,"post":true}
+{"fn":"isAgentNotificationLevelsSnapshot","args":[{"server":null,"agents":[{"agentId":"","level":"all"}]}],"ok":false,"post":true}
+{"fn":"isAgentNotificationLevelsSnapshot","args":[{"server":null,"agents":[{"agentId":"a","level":"all","extra":1}]}],"ok":false,"post":true}
+{"fn":"isAgentNotificationLevelsSnapshot","args":[{"server":null,"agents":[{"agentId":"a","level":"some"}]}],"ok":false,"post":true}
+{"fn":"isAgentNotificationLevelsSnapshot","args":[{"server":null,"agents":[null]}],"ok":false,"post":true}
+{"fn":"isAgentNotificationLevelsSnapshot","args":[{"server":null,"agents":[["a"]]}],"ok":false,"post":true}
+{"fn":"isAgentNotificationLevelsSnapshot","args":[{"server":null,"agents":"x"}],"ok":false,"post":true}
+{"fn":"isAgentNotificationLevelsSnapshot","args":[{"agents":[]}],"ok":false,"post":true}
+{"fn":"isAgentNotificationLevelsSnapshot","args":[{"server":null,"agents":[{"agentId":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","level":"all"}]}],"ok":false,"post":true}
+{"fn":"isAgentNotificationLevelsSnapshot","args":[{"server":null,"agents":[{"agentId":"😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀","level":"all"}]}],"ok":false,"post":true}
+{"fn":"isAgentNotificationLevelsSnapshot","args":[{"server":null,"agents":[{"agentId":"a","level":"all"}],"more":true}],"ok":true,"post":true}
+{"fn":"parseSetAgentNotificationLevelInput","args":[{"agentId":"a1","level":"all"}],"ok":{"agentId":"a1","level":"all"},"post":true}
+{"fn":"parseSetAgentNotificationLevelInput","args":[{"agentId":"a1","level":null}],"ok":{"agentId":"a1","level":null},"post":true}
+{"fn":"parseSetAgentNotificationLevelInput","args":[{"level":"all","agentId":"z"}],"ok":{"agentId":"z","level":"all"},"post":true}
+{"fn":"parseSetAgentNotificationLevelInput","args":[{"agentId":"a1"}],"error":"Invalid agent notification level request.","error_type":"Error","post":true}
+{"fn":"parseSetAgentNotificationLevelInput","args":[{"agentId":"a1","level":"bad"}],"error":"Invalid agent notification level request.","error_type":"Error","post":true}
+{"fn":"parseSetAgentNotificationLevelInput","args":[{"agentId":"","level":"all"}],"error":"Invalid agent notification level request.","error_type":"Error","post":true}
+{"fn":"parseSetAgentNotificationLevelInput","args":[{"agentId":"a1","level":"all","x":1}],"error":"Invalid agent notification level request.","error_type":"Error","post":true}
+{"fn":"parseSetAgentNotificationLevelInput","args":[{"agentId":5,"level":"all"}],"error":"Invalid agent notification level request.","error_type":"Error","post":true}
+{"fn":"parseSetOwnServerNotificationLevelInput","args":[{"level":"needs-me"}],"ok":{"level":"needs-me"},"post":true}
+{"fn":"parseSetOwnServerNotificationLevelInput","args":[{"level":null}],"ok":{"level":null},"post":true}
+{"fn":"parseSetOwnServerNotificationLevelInput","args":[{"level":"none"}],"error":"Invalid server notification level request.","error_type":"Error","post":true}
+{"fn":"parseSetOwnServerNotificationLevelInput","args":[{"level":"all","agentId":"a"}],"error":"Invalid server notification level request.","error_type":"Error","post":true}
+{"fn":"parseSetOwnServerNotificationLevelInput","args":[{}],"error":"Invalid server notification level request.","error_type":"Error","post":true}

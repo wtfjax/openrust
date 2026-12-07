@@ -55,11 +55,88 @@ pub fn handle(store: &Store, me: &str, method: &str, params: &Value) -> Result<V
                     },
                     "required": ["to", "text"]
                 }
+            },
+            {
+                "name": "search_memories",
+                "description": "Search your saved memories. Returns committed entries and their selection revisions. Search terms are words, not query operators.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string", "minLength": 1, "maxLength": 256},
+                        "limit": {"type": "integer", "minimum": 1, "maximum": 10}
+                    },
+                    "required": ["query"],
+                    "additionalProperties": false
+                }
+            },
+            {
+                "name": "list_memories",
+                "description": "Read a bounded page of your saved memories for review or maintenance. Pass nextCursor as after to continue. Search is usually better for a specific fact.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {"after": {"anyOf": [{"type": "string", "minLength": 1, "maxLength": 128}, {"type": "null"}]}},
+                    "additionalProperties": false
+                }
+            },
+            {
+                "name": "set_memory_inclusion",
+                "description": "Stage selection of memories to include in every prompt. Use essential only for facts needed across tasks, and searchable for other facts. Read current revisions with search_memories or list_memories. Changes commit together only after a successful turn, within the prompt budget. User-controlled choices cannot be changed. This never deletes memory text.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "changes": {
+                            "type": "array", "minItems": 1, "maxItems": 25,
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "memoryId": {"type": "string", "minLength": 1, "maxLength": 128},
+                                    "inclusion": {"type": "string", "enum": ["essential", "searchable"]},
+                                    "expectedRevision": {"type": "integer", "minimum": 0}
+                                },
+                                "required": ["memoryId", "inclusion", "expectedRevision"],
+                                "additionalProperties": false
+                            }
+                        }
+                    },
+                    "required": ["changes"],
+                    "additionalProperties": false
+                }
+            },
+            {
+                "name": "remember",
+                "description": "Stage one durable memory for this agent, up to 500 characters. memoryId corrects or merges a saved memory. New entries are searchable unless inclusion is essential. A site, host or URL, shows it on its pages. Commits only if the turn completes.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "text": {"type": "string", "minLength": 1, "maxLength": 500},
+                        "memoryId": {"type": "string"},
+                        "inclusion": {"type": "string", "enum": ["essential", "searchable"]},
+                        "site": {"type": "string", "maxLength": 2048}
+                    },
+                    "required": ["text"]
+                }
+            },
+            {
+                "name": "forget_memory",
+                "description": "Stage deletion of one saved memory when the user asks you to forget it, or when it is stale or merged into another memory and you need room under the memory limit. The change commits only if the current turn completes.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {"memoryId": {"type": "string", "minLength": 1}},
+                    "required": ["memoryId"]
+                }
             }
         ]})),
         "tools/call" => {
             let args = &params["arguments"];
-            let (text, is_error) = match params["name"].as_str().unwrap_or("") {
+            let name = params["name"].as_str().unwrap_or("");
+            if let Some(agent) = store.agent(me) {
+                static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                let call = format!("{}-{}", std::process::id(), CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+                if let Some((text, is_error)) = crate::memories::tool(&store.db(), &agent, &call, name, args) {
+                    return Ok(json!({"content": [{"type": "text", "text": text}], "isError": is_error}));
+                }
+            }
+            let (text, is_error) = match name {
                 "list_agents" => (list_agents(store, me), false),
                 "send_message" => send_message(store, me, args["to"].as_str().unwrap_or(""), args["text"].as_str().unwrap_or("")),
                 other => (format!("Unknown tool: {other}"), true),

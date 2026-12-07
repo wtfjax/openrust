@@ -31,14 +31,22 @@ fn attempt(input: &TurnInput, resume: Option<&str>, sink: &mut dyn FnMut(Ev), ca
     if let Some(sid) = resume {
         cmd.arg("resume").arg(sid);
     }
-    cmd.args([
-        "--json",
-        "--skip-git-repo-check",
-        "--dangerously-bypass-approvals-and-sandbox",
-    ]);
+    cmd.args(["--json", "--skip-git-repo-check"]);
+    if super::workspace_only(agent) {
+        // codexSandboxMode / CodexSandboxPolicy: writes only to the writable roots, network allowed.
+        let roots: Vec<serde_json::Value> = super::writable_roots(agent).into_iter().map(serde_json::Value::from).collect();
+        cmd.arg("-c").arg("sandbox_mode=\"workspace-write\"");
+        cmd.arg("-c").arg(format!("sandbox_workspace_write.writable_roots={}", serde_json::Value::Array(roots)));
+        cmd.arg("-c").arg("sandbox_workspace_write.network_access=true");
+    } else {
+        cmd.arg("--dangerously-bypass-approvals-and-sandbox");
+    }
     if !agent.model.trim().is_empty() {
         cmd.arg("-m").arg(agent.model.trim());
     }
+    // The system text goes in as developer instructions; Codex reads the agent's AGENTS.md itself.
+    let system = format!("{}\n{}", super::system_preamble(agent), agent.instructions.trim());
+    cmd.arg("-c").arg(format!("developer_instructions={}", serde_json::Value::from(system.trim_end())));
     if let Some(exe) = &input.mcp_exe {
         let args = input
             .mcp_args()

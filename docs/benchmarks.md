@@ -56,6 +56,57 @@ Cada chamada IPC ao Rust leva menos de 1 ms. O restante vem do WebView2 e do có
 Abrir em menos de um segundo exigiria trocar a interface do OpenBot por uma interface nativa. Um protótipo nativo
 (egui) abria em 0,6 a 0,9 s, mas não era a interface do OpenBot.
 
+## Comparação com o OpenBot instalado (7 de dezembro de 2026)
+
+Medido no mesmo notebook (8 GB de RAM, cerca de 1,2 GB livres durante a medição), com o OpenBot 0.85 do usuário
+aberto em segundo plano e o OpenRust release aberto e ocioso. Os dois foram somados pela árvore de processos
+(`mem2.ps1`: o processo principal e todos os filhos). O OpenBot não foi fechado nem reiniciado.
+
+| | OpenRust | OpenBot (Electron) | Diferença |
+|---|---:|---:|---:|
+| Memória privada alocada, todos os processos | **228 MB** | 766 MB | 3,4x menos |
+| Processo do backend (Rust / Electron principal + Node) | **6,5 MB** | 379 MB (340 + 39) | cerca de 58x menos |
+| Processos | 8 | 10 | |
+
+O conjunto de trabalho do OpenBot não entra na tabela: em segundo plano, o Windows já tinha liberado parte dele
+(87 a 145 MB), e o do OpenRust foi medido com a janela aberta. A maior parte do que sobra no OpenRust é o
+renderizador do WebView2 com a interface original do OpenBot (140 MB privados).
+
+Depois disso, a rede e o áudio do WebView2 passaram a rodar dentro do processo do navegador
+(`NetworkServiceInProcess`, `AudioServiceOutOfProcess` desligado), e a GPU também quando a opção "Usar GPU" está
+desligada (`--in-process-gpu`). Medido de novo no build release, com a janela aberta e ociosa:
+
+| | Antes | Depois |
+|---|---:|---:|
+| Processos | 8 | **5** |
+| Memória privada alocada, todos os processos | 228 MB | **213 MB** |
+| Memória no Gerenciador de Tarefas | | 132 MB |
+
+Por processo, depois da mudança: openrust.exe 7,6 MB, navegador do WebView2 42,1 MB, crashpad 3,2 MB,
+armazenamento 7,3 MB e renderizador 152,8 MB. Comparado ao OpenBot, são 3,6x menos memória privada.
+
+Com pouca memória livre, a abertura variou mais do que na primeira medição: a janela aparece em 1,6 a 2,2 s, e a
+área de trabalho fica pronta em 5,2 a 13 s (cinco execuções anteriores, logo depois de compilar, deram 15 a 28 s).
+O pacote da interface é o mesmo da medição de 4,4 s; o tempo a mais está no WebView2 carregando e compilando
+6,5 MB de JavaScript com o sistema usando a memória virtual.
+
+## Reabrir com o app em segundo plano
+
+O OpenBot tem a opção "Manter em execução em segundo plano" (Configurações → Comportamento do app). O
+OpenRust implementa a mesma opção. Ela vem desligada, como no OpenBot. Com ela ligada, fechar a janela só a
+esconde, deixa um ícone na bandeja e o WebView2 passa para o nível de memória baixo. Abrir o OpenRust de novo,
+pelo atalho ou pela bandeja, mostra a janela que já está carregada.
+
+| | Valor |
+|---|---:|
+| Do clique até a janela aparecer (segunda abertura, medido 4 vezes) | 0,11 a 0,38 s |
+| Memória no Gerenciador de Tarefas, escondido na bandeja | cerca de 31 MB |
+| Conjunto de trabalho, escondido na bandeja | cerca de 52 MB |
+| Memória no Gerenciador de Tarefas, logo depois de reabrir | cerca de 70 MB |
+
+Com "Iniciar ao entrar" também ligada, o OpenRust abre quando o usuário entra no Windows. A primeira abertura
+de 4 s acontece no login, e as aberturas seguintes levam menos de meio segundo.
+
 ## Privacidade
 
 A interface do OpenBot enviava eventos de uso para `analytics.openbot.run`. No OpenRust:

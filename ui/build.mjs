@@ -24,12 +24,14 @@ if (!existsSync(join(ui, "node_modules", "@tauri-apps", "api"))) {
 }
 // OpenBot's default values for the channels the Rust backend serves at startup.
 run("bun", [join(ui, "gen-defaults.ts")], upstream);
+// OpenBot's Store catalog (agents and skills), built offline from OpenBot's own files.
+run("bun", [join(ui, "gen-catalog.ts")], upstream, { TZ: "UTC" });
 copyFileSync(join(ui, "vite.openrust.config.ts"), join(upstream, "vite.openrust.config.ts"));
 const vite = join(upstream, "node_modules", ".bin", process.platform === "win32" ? "vite.exe" : "vite");
 const args = mode === "dev" ? ["--config", "vite.openrust.config.ts"] : ["build", "--config", "vite.openrust.config.ts"];
 run(vite, args, upstream);
 
-function run(cmd, args, cwd) {
-  const r = spawnSync(cmd, args, { cwd, stdio: "inherit" });
+function run(cmd, args, cwd, env = {}) {
+  const r = spawnSync(cmd, args, { cwd, stdio: "inherit", env: { ...process.env, ...env } });
   if (r.status !== 0) process.exit(r.status ?? 1);
 }

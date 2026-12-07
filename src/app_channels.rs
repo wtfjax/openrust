@@ -48,7 +48,7 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
         "credits:get-activity" => Ok(json!({ "entries": [] })),
         "credits:get-catalog" => Ok(json!({ "models": [] })),
         "hosted-servers:list" => Ok(json!({ "available": false, "servers": [], "maxServers": Value::Null })),
-        "servers:list" | "remote-desktop:list" | "custom-agents:list" | "servers:mcp:list"
+        "remote-desktop:list" | "custom-agents:list" | "servers:mcp:list"
         | "agent:list-installed-skills" => Ok(json!([])),
         "servers:take-pending-invite" => Ok(Value::Null),
         "host:get-status" => Ok(json!({
@@ -59,8 +59,24 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
             "remoteDesktopUnattended": false, "remoteDesktopActiveSessions": 0, "remoteDesktopMaxSessions": 0,
             "message": Value::Null,
         })),
-        "agent:get-usage" => Ok(json!({ "limits": [] })),
-        "agent:get-runtime-snapshot" | "storage:get-disk" | "storage:get-dashboard" => Ok(Value::Null),
+        "app:provider-usage-resets" => Ok(crate::usage::usage_resets(&b.detected, p.as_str().unwrap_or(""))),
+        "app:reset-provider-usage" => crate::usage::reset_usage(&b.ob, p),
+        // OpenRust has no extra provider accounts (OpenBot's ProviderAccounts).
+        "provider-admin:account-usage" => Ok(json!({ "limits": [] })),
+        // No Slack, Discord, Telegram or WhatsApp connection exists yet: OpenBot's
+        // overview with no connections.
+        "messaging:get-slack-overview" | "messaging:get-discord-overview" | "messaging:get-telegram-overview" => {
+            Ok(json!({ "connections": [] }))
+        }
+        "messaging:get-whatsapp-overview" => Ok(json!({ "connections": [], "accounts": [] })),
+        // OpenBot's NEAR wallet goes through OpenBot's own relay with an OpenBot account
+        // (near-intents-gateway.ts); OpenRust never contacts it, so the wallet is signed out.
+        "near-wallet:status" => Ok(json!({
+            "state": "signed-out", "account": null, "balances": [], "depositAssets": [], "allAgents": true,
+            "agentIds": [], "rules": [], "payments": [], "signing": null, "ownerBackup": null, "error": null,
+        })),
+        "agent:get-usage" => crate::usage::get_usage(&b.ob, &b.detected, p.as_str().filter(|s| !s.is_empty())),
+        "storage:get-disk" | "storage:get-dashboard" => Ok(Value::Null),
         _ => return None,
     })
 }

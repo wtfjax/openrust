@@ -161,6 +161,11 @@ fn command_line(input: &TurnInput, d: &ProviderDef) -> Result<(std::path::PathBu
 }
 
 pub fn run(input: &TurnInput, d: &ProviderDef, sink: &mut dyn FnMut(Ev), cancel: &Cancel) -> TurnResult {
+    // These providers keep to the workspace only inside a confined process (confineSpawnTarget),
+    // which OpenBot builds with macOS's sandbox-exec; elsewhere it refuses the turn.
+    if super::workspace_only(input.agent) {
+        return Err(super::WORKSPACE_ONLY_MAC_ONLY.into());
+    }
     let (exe, args) = command_line(input, d)?;
     let agent = input.agent;
     let mut cmd = proc::command(&exe);
@@ -225,6 +230,7 @@ fn session(conn: &mut Conn, input: &TurnInput, sink: &mut dyn FnMut(Ev), cancel:
             Err(_) => sink(Ev::Note("Sessão anterior não pôde ser carregada; iniciando uma nova.".into())),
         }
     }
+    let fresh = session_id.is_none();
     let sid = match session_id {
         Some(s) => s,
         None => {
@@ -246,9 +252,15 @@ fn session(conn: &mut Conn, input: &TurnInput, sink: &mut dyn FnMut(Ev), cancel:
         }
     }
 
+    // An ACP session has no system prompt: a new session gets the system text with its first turn.
+    let prompt_text = if fresh {
+        format!("{}\n{}\n\n{}", super::system_preamble(agent), agent.instructions.trim(), input.prompt)
+    } else {
+        input.prompt.clone()
+    };
     let id = conn.request(
         "session/prompt",
-        json!({"sessionId": sid, "prompt": [{"type": "text", "text": input.prompt}]}),
+        json!({"sessionId": sid, "prompt": [{"type": "text", "text": prompt_text}]}),
     )?;
     let mut text = String::new();
     let res = conn.wait(id, None, cancel, &mut |u| {

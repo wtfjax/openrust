@@ -27,9 +27,29 @@ void listen<{ channel: string; value: unknown }>("openbot-ipc", (e) => {
 // (unported channels fail by design and fall back, so it is off by default).
 const debug = () => (globalThis as { __OPENRUST_IPC_DEBUG__?: boolean }).__OPENRUST_IPC_DEBUG__ === true;
 
+// Electron's structured clone carries Uint8Array (avatar pictures, attachments);
+// Tauri's JSON does not, so bytes travel as { __openrustBytes: base64 }.
+function base64(bytes: Uint8Array): string {
+  let text = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(text);
+}
+
+function encodeBytes(value: unknown): unknown {
+  if (value instanceof Uint8Array) return { __openrustBytes: base64(value) };
+  if (value instanceof ArrayBuffer) return { __openrustBytes: base64(new Uint8Array(value)) };
+  if (Array.isArray(value)) return value.map(encodeBytes);
+  if (value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, encodeBytes(item)]));
+  }
+  return value;
+}
+
 export const ipcRenderer = {
   invoke(channel: string, ...args: unknown[]): Promise<unknown> {
-    return invoke("openbot_ipc", { channel, args }).catch((error: unknown) => {
+    return invoke("openbot_ipc", { channel, args: args.map(encodeBytes) }).catch((error: unknown) => {
       if (debug()) console.warn(`[openrust] ${channel} failed:`, error);
       throw new Error(typeof error === "string" ? error : String(error));
     });

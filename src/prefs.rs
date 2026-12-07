@@ -24,7 +24,21 @@ const SETTERS: &[(&str, &str, Option<&str>, bool)] = &[
     ("dynamic-island:set-preference", "dynamic-island:get-preference", Some("dynamic-island:preference"), false),
     ("notifications:set-preference", "notifications:get-preference", None, true),
     ("update:set-preference", "update:get-preference", Some("update:preference-event"), false),
+    ("crm:set-settings", "crm:settings", None, true),
+    ("email:set-settings", "email:settings", None, true),
 ];
+
+/// Defaults written in OpenBot's contracts (DEFAULT_CRM_SETTINGS, DEFAULT_EMAIL_SETTINGS).
+fn contract_default(channel: &str) -> Option<Value> {
+    match channel {
+        "crm:settings" | "email:settings" => Some(json!({ "enabled": false })),
+        _ => None,
+    }
+}
+
+fn default_value(channel: &str) -> Option<Value> {
+    defaults().get(channel).cloned().or_else(|| contract_default(channel))
+}
 
 /// Channels that take no action in OpenRust (OpenBot's cloud, built-in
 /// browser and pending deep links are not part of it).
@@ -43,10 +57,19 @@ fn key(channel: &str) -> String {
 
 /// Current value of a startup channel: the saved one, else OpenBot's default.
 pub fn current(b: &Backend, channel: &str) -> Option<Value> {
-    if let Some(saved) = b.store.setting(&key(channel)).and_then(|s| serde_json::from_str(&s).ok()) {
+    current_in(&b.store, channel)
+}
+
+pub fn current_in(store: &crate::store::Store, channel: &str) -> Option<Value> {
+    if let Some(saved) = store.setting(&key(channel)).and_then(|s| serde_json::from_str(&s).ok()) {
         return Some(saved);
     }
-    defaults().get(channel).cloned()
+    default_value(channel)
+}
+
+/// Saves the value a startup channel answers from now on.
+pub fn save_in(store: &crate::store::Store, channel: &str, value: &Value) {
+    store.set_setting(&key(channel), &value.to_string());
 }
 
 pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, String>> {
@@ -54,6 +77,14 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
         return Some(Ok(Value::Null));
     }
     if let Some(&(_, getter, event, replace)) = SETTERS.iter().find(|s| s.0 == channel) {
+        // "Launch at login" lives in the system, not in the saved value.
+        if channel == "app:set-behavior-preference" {
+            if let Some(on) = p["launchAtLogin"].as_bool() {
+                if let Err(e) = crate::tray::login::set(on) {
+                    return Some(Err(e));
+                }
+            }
+        }
         let mut value = current(b, getter).unwrap_or_else(|| json!({}));
         match (replace, &mut value, p) {
             (false, Value::Object(cur), Value::Object(change)) => {
@@ -67,9 +98,18 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
         if let Some(event) = event {
             b.ob.emit_channel(event, value.clone());
         }
+        if channel == "app:set-appearance-preference" {
+            if let Some(app) = b.app.get() {
+                frame_theme(app, &value);
+            }
+        }
+        if channel == "app:set-behavior-preference" {
+            crate::tray::sync(b);
+            value["launchAtLogin"] = json!(crate::tray::login::enabled());
+        }
         return Some(Ok(value));
     }
-    let value = defaults().get(channel)?;
+    let value = &default_value(channel)?;
     // Per-agent answers are templates with the agent id left as __AGENT__.
     let agent = p.as_str().unwrap_or("");
     let value = if value.to_string().contains("__AGENT__") {
@@ -77,6 +117,10 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
     } else {
         current(b, channel).unwrap_or_else(|| value.clone())
     };
+    let mut value = value;
+    if channel == "app:get-behavior-preference" {
+        value["launchAtLogin"] = json!(crate::tray::login::enabled());
+    }
     Some(Ok(value))
 }
 
@@ -100,4 +144,33 @@ pub fn use_gpu_at_start(store: &crate::store::Store) -> bool {
         store.set_setting(&k, &behavior.to_string());
     }
     gpu
+}
+
+/// On Windows OpenBot's native window frame follows the app's appearance
+/// (window-appearance.ts): a dark app gets a dark title bar.
+pub fn frame_theme(app: &tauri::AppHandle, appearance: &Value) {
+    use tauri::Manager;
+    let palette = appearance["palette"].as_str();
+    let scheme = appearance["palettes"]
+        .as_array()
+        .and_then(|list| list.iter().find(|p| palette.is_some() && p["id"].as_str() == palette))
+        .and_then(|p| p["scheme"].as_str())
+        .or(appearance["appearance"].as_str());
+    let theme = match scheme {
+        Some("dark") => Some(tauri::Theme::Dark),
+        Some("light") => Some(tauri::Theme::Light),
+        _ => None,
+    };
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_theme(theme);
+    }
+}
+
+/// Appearance in effect at startup (saved value, else OpenBot's default).
+pub fn appearance_at_start(store: &crate::store::Store) -> Value {
+    store
+        .setting(&key("app:get-appearance-preference"))
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .or_else(|| defaults().get("app:get-appearance-preference").cloned())
+        .unwrap_or(Value::Null)
 }

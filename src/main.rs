@@ -5,20 +5,49 @@
 
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod agent_admin;
+mod agent_duplicate;
+mod agent_folders;
+mod agent_instructions;
+mod agent_settings;
 mod app_channels;
 mod cli;
+mod conversation_reads;
 mod detect;
 mod ipc;
+mod js;
+mod marketplace;
 mod mcp;
+mod memories;
 mod memory;
+mod message_marks;
 mod ob;
 mod paths;
+mod personality;
+mod ported;
 mod prefs;
 mod proc;
 mod providers;
+mod queue_controls;
+mod routine_feed;
+mod routines;
 mod runtime;
+mod schedule;
+mod secret;
+mod sidebar;
+mod sidebar_layout;
+mod skills;
 mod status;
 mod store;
+mod timezone;
+mod tray;
+mod turn_state;
+mod usage;
+mod workflow_answers;
+mod workflow_folders;
+mod workflow_graph;
+mod workflow_runs;
+mod workflows;
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -98,20 +127,32 @@ fn main() {
         ipc::bench_line(&format!("{:>6} ms  database open", start.elapsed().as_millis()));
     }
     webview_args(prefs::use_gpu_at_start(&store));
+    let appearance = prefs::appearance_at_start(&store);
     let result = tauri::Builder::default()
         // One OpenRust at a time (like OpenBot): a second launch focuses the window.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.unminimize();
-                let _ = window.show();
-                let _ = window.set_focus();
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| tray::show_window(app)))
+        // Agent pictures (OpenBot's `openbot-avatar:` protocol).
+        .register_uri_scheme_protocol("openbot-avatar", {
+            let store = store.clone();
+            move |_ctx, request| {
+                let (status, mime, body) = agent_duplicate::serve(&store, &request.uri().to_string());
+                let mut response = tauri::http::Response::builder()
+                    .status(status)
+                    .header("X-Content-Type-Options", "nosniff");
+                if let Some(mime) = mime {
+                    response = response
+                        .header("Content-Type", mime)
+                        .header("Cache-Control", "private, max-age=31536000, immutable");
+                }
+                response.body(body).unwrap_or_default()
             }
-        }))
+        })
         .setup(move |app| {
             if bench {
                 ipc::bench_line(&format!("{:>6} ms  window ready (WebView2 started)", start.elapsed().as_millis()));
             }
             let handle = app.handle().clone();
+            prefs::frame_theme(&handle, &appearance);
             let emitter = handle.clone();
             let backend = ipc::Backend::start(
                 store.clone(),
@@ -127,10 +168,14 @@ fn main() {
                 }));
             }
             let _ = backend.app.set(app.handle().clone());
+            tray::sync(&backend);
             app.manage(backend);
             Ok(())
         })
         .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                tray::on_close(window, api);
+            }
             // Minimized: WebView2 keeps less memory until the window is back.
             if let tauri::WindowEvent::Resized(_) = event {
                 if let Some(webview) = window.get_webview_window(window.label()) {
@@ -154,11 +199,16 @@ fn webview_args(use_gpu: bool) {
     if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_some() {
         return;
     }
+    // Network and audio run inside WebView2's browser process instead of their own
+    // processes (8 -> 5 processes, about 30 MB less), and so does the GPU process when
+    // the GPU is off. Chromium keeps only the last --disable-features, so it is one list.
     let mut args = String::from(
-        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-background-networking --disable-component-update",
+        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,AudioServiceOutOfProcess \
+         --enable-features=NetworkServiceInProcess,NetworkServiceInProcess2 \
+         --disable-background-networking --disable-component-update",
     );
     if !use_gpu {
-        args.push_str(" --disable-gpu");
+        args.push_str(" --disable-gpu --in-process-gpu");
     }
     // SAFETY: called on the main thread before any other thread exists.
     unsafe { std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", args) };

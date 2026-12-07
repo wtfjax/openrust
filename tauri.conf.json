@@ -18,7 +18,8 @@
         "minWidth": 720,
         "minHeight": 480,
         "dragDropEnabled": false,
-        "backgroundColor": "#141414"
+        "backgroundColor": "#0b0d0e",
+        "theme": "Dark"
       }
     ],
     "security": {
@@ -26,7 +27,7 @@
         "default-src": "'self'",
         "script-src": "'self'",
         "style-src": "'self' 'unsafe-inline'",
-        "img-src": "'self' data: blob: https:",
+        "img-src": "'self' data: blob: https: http://openbot-avatar.localhost openbot-avatar:",
         "font-src": "'self' data:",
         "media-src": "'self' blob:",
         "connect-src": "'self' ipc: http://ipc.localhost",

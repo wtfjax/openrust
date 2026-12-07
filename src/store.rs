@@ -64,6 +64,8 @@ pub struct Message {
     /// Id the renderer already knows this message by (the queue delivery
     /// `q<id>` for user messages), so its optimistic copy is replaced.
     pub ext_id: Option<String>,
+    /// The message this one replies to.
+    pub reply_to: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -116,6 +118,47 @@ CREATE TABLE IF NOT EXISTS queue (
     state TEXT NOT NULL DEFAULT 'pending'
 );
 CREATE INDEX IF NOT EXISTS queue_agent ON queue(agent_id, state, id);
+CREATE TABLE IF NOT EXISTS routines (
+    id TEXT PRIMARY KEY,
+    agent_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    instruction TEXT NOT NULL,
+    active INTEGER NOT NULL,
+    timezone TEXT NOT NULL,
+    limit_policy TEXT NOT NULL,
+    missed_policy TEXT NOT NULL,
+    run_in TEXT NOT NULL DEFAULT 'chat',
+    check_script TEXT,
+    paused_by_run TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    trigger_id TEXT NOT NULL,
+    schedule_json TEXT NOT NULL,
+    next_run_at TEXT NOT NULL,
+    trigger_created_at TEXT NOT NULL,
+    trigger_updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS routines_agent ON routines(agent_id);
+CREATE TABLE IF NOT EXISTS routine_runs (
+    id TEXT PRIMARY KEY,
+    routine_id TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    trigger_id TEXT,
+    kind TEXT NOT NULL,
+    source TEXT,
+    scheduled_for TEXT NOT NULL,
+    routine_name TEXT NOT NULL,
+    instruction TEXT NOT NULL,
+    status TEXT NOT NULL,
+    error TEXT,
+    missed_count INTEGER,
+    missed_until TEXT,
+    delivery_id TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS routine_runs_routine ON routine_runs(routine_id, created_at);
+CREATE INDEX IF NOT EXISTS routine_runs_delivery ON routine_runs(delivery_id);
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -126,15 +169,31 @@ PRAGMA user_version = 1;
 const AGENT_COLS: &str = "id, name, provider, model, instructions, workspace, session_id, paused, endpoint, api_key, command, created_at, position, meta";
 
 fn migrate(conn: &Connection) {
+    let _ = conn.execute_batch(crate::workflows::SCHEMA);
+    if let Err(e) = conn.execute_batch(crate::memories::SCHEMA) {
+        eprintln!("memories schema: {e}");
+    }
     let has_meta = conn
         .prepare("SELECT meta FROM agents LIMIT 0")
         .is_ok();
     if !has_meta {
         let _ = conn.execute_batch("ALTER TABLE agents ADD COLUMN meta TEXT NOT NULL DEFAULT '{}'");
     }
+    if conn.prepare("SELECT ord FROM queue LIMIT 0").is_err() {
+        let _ = conn.execute_batch(
+            "ALTER TABLE queue ADD COLUMN ord INTEGER;
+             ALTER TABLE queue ADD COLUMN edit_id TEXT;
+             ALTER TABLE queue ADD COLUMN edit_started INTEGER;
+             ALTER TABLE queue ADD COLUMN finished_edits TEXT;
+             ALTER TABLE queue ADD COLUMN steer_fallback TEXT;",
+        );
+    }
     if conn.prepare("SELECT ext_id FROM messages LIMIT 0").is_err() {
         let _ = conn.execute_batch("ALTER TABLE messages ADD COLUMN ext_id TEXT");
     }
+    crate::message_marks::migrate(conn);
+    crate::turn_state::migrate(conn);
+    crate::conversation_reads::migrate(conn);
 }
 
 fn row_agent(r: &rusqlite::Row) -> rusqlite::Result<Agent> {
@@ -174,7 +233,7 @@ impl Store {
         Store { conn: Mutex::new(conn) }
     }
 
-    fn db(&self) -> std::sync::MutexGuard<'_, Connection> {
+    pub(crate) fn db(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.conn.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -256,6 +315,12 @@ impl Store {
         let db = self.db();
         let _ = db.execute("DELETE FROM queue WHERE agent_id=?1", [id]);
         let _ = db.execute("DELETE FROM messages WHERE agent_id=?1", [id]);
+        let _ = db.execute("DELETE FROM routine_runs WHERE agent_id=?1", [id]);
+        let _ = db.execute("DELETE FROM routines WHERE agent_id=?1", [id]);
+        let _ = db.execute("DELETE FROM projection_agent_memories WHERE agent_id=?1", [id]);
+        crate::memories::discard_pending(&db, id);
+        crate::message_marks::forget(&db, id);
+        crate::conversation_reads::forget(&db, id);
         let _ = db.execute("DELETE FROM agents WHERE id=?1", [id]);
     }
 
@@ -271,7 +336,7 @@ impl Store {
         let db = self.db();
         let mut st = db
             .prepare(
-                "SELECT id, agent_id, role, author, content, created_at, ext_id FROM
+                "SELECT id, agent_id, role, author, content, created_at, ext_id, reply_to FROM
                  (SELECT * FROM messages WHERE agent_id=?1 ORDER BY id DESC LIMIT ?2) ORDER BY id",
             )
             .unwrap();
@@ -284,6 +349,7 @@ impl Store {
                 content: r.get(4)?,
                 created_at: r.get(5)?,
                 ext_id: r.get(6)?,
+                reply_to: r.get(7)?,
             })
         })
         .map(|rows| rows.filter_map(Result::ok).collect())
@@ -296,6 +362,13 @@ impl Store {
 
     pub fn add_message_ext(&self, agent_id: &str, role: &str, author: &str, content: &str, ext_id: Option<&str>) -> i64 {
         let db = self.db();
+        // A retried message is already in the chat.
+        if let Some(ext) = ext_id {
+            let kept = db.query_row("SELECT id FROM messages WHERE agent_id = ?1 AND ext_id = ?2", params![agent_id, ext], |r| r.get(0));
+            if let Ok(row) = kept {
+                return row;
+            }
+        }
         let _ = db.execute(
             "INSERT INTO messages (agent_id, role, author, content, created_at, ext_id) VALUES (?1,?2,?3,?4,?5,?6)",
             params![agent_id, role, author, content, now_ms(), ext_id],
@@ -307,6 +380,7 @@ impl Store {
         let _ = self
             .db()
             .execute("DELETE FROM messages WHERE agent_id=?1", [agent_id]);
+        crate::message_marks::forget(&self.db(), agent_id);
     }
 
     // ---- queue --------------------------------------------------------------
@@ -325,7 +399,7 @@ impl Store {
         let mut st = db
             .prepare(
                 "SELECT id, agent_id, author, kind, content, created_at FROM queue
-                 WHERE agent_id=?1 AND state='pending' ORDER BY id",
+                 WHERE agent_id=?1 AND state='pending' ORDER BY COALESCE(ord, id), id",
             )
             .unwrap();
         st.query_map([agent_id], |r| {
@@ -358,8 +432,10 @@ impl Store {
         let item = db
             .query_row(
                 "SELECT id, agent_id, author, kind, content, created_at FROM queue
-                 WHERE agent_id=?1 AND state='pending' ORDER BY id LIMIT 1",
-                [agent_id],
+                 WHERE agent_id=?1 AND state='pending'
+                   AND NOT (edit_id IS NOT NULL AND edit_started > ?2)
+                 ORDER BY COALESCE(ord, id), id LIMIT 1",
+                params![agent_id, now_ms() - crate::queue_controls::EDIT_HOLD_MS],
                 |r| {
                     Ok(QueueItem {
                         id: r.get(0)?,

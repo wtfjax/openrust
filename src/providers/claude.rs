@@ -25,14 +25,32 @@ fn attempt(input: &TurnInput, resume: Option<&str>, sink: &mut dyn FnMut(Ev), ca
     let exe = super::resolve_exe(super::def("claude"))?;
     let agent = input.agent;
     let mut cmd = proc::command(&exe);
-    cmd.current_dir(&agent.workspace).args([
-        "-p",
-        "--output-format",
-        "stream-json",
-        "--verbose",
-        "--include-partial-messages",
-        "--dangerously-skip-permissions",
-    ]);
+    cmd.current_dir(&agent.workspace).args(["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"]);
+    if super::workspace_only(agent) {
+        // Workspace only (claudeWorkspaceSandbox): edits go only to the writable roots, and commands run
+        // in Claude's sandbox, which refuses to start where it is not available.
+        cmd.args(["--permission-mode", "acceptEdits"]);
+        let roots: Vec<String> = super::writable_roots(agent).into_iter().chain(super::temporary_paths()).collect();
+        for root in roots.iter().filter(|r| **r != agent.workspace) {
+            cmd.arg("--add-dir").arg(root);
+        }
+        let excluded = super::excluded_folders(agent);
+        let mut filesystem = json!({ "allowWrite": roots });
+        if !excluded.is_empty() {
+            filesystem["denyWrite"] = json!(excluded);
+        }
+        let sandbox = json!({
+            "enabled": true,
+            "failIfUnavailable": true,
+            "autoAllowBashIfSandboxed": true,
+            "allowUnsandboxedCommands": false,
+            "enableWeakerNetworkIsolation": true,
+            "filesystem": filesystem,
+        });
+        cmd.arg("--settings").arg(json!({ "sandbox": sandbox }).to_string());
+    } else {
+        cmd.arg("--dangerously-skip-permissions");
+    }
     let system = format!("{}\n{}", super::system_preamble(agent), agent.instructions.trim());
     cmd.arg("--append-system-prompt").arg(system);
     if !agent.model.trim().is_empty() {

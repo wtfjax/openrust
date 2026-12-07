@@ -57,6 +57,9 @@ não mostra dados de exemplo:
 - **Mensagens entre agentes** com o servidor MCP `openrust mcp` (`list_agents` e `send_message`).
 - **CLI sem interface**: `openrust ask`, `new`, `agents` e `send`.
 - **Uma instância por vez**: abrir de novo só traz a janela aberta para a frente.
+- **Segundo plano e inicialização**: as opções do OpenBot "Manter em execução em segundo plano" (ícone na
+  bandeja) e "Iniciar ao entrar". Com a primeira ligada, fechar a janela só a esconde e os agentes continuam
+  trabalhando. Abrir de novo leva menos de meio segundo.
 - **Sem telemetria**: o cliente de análise do OpenBot foi trocado por um que não faz nada. A CSP bloqueia
   conexões da interface para fora do backend local.
 
@@ -68,6 +71,8 @@ não mostra dados de exemplo:
 | Backend | **7,5 MB** de RAM, dentro do `.exe` | processo Node.js separado |
 | Memória total no Gerenciador de Tarefas (app ocioso) | **cerca de 128 MB** | — |
 | Abertura até a área de trabalho (notebook i5 de 2019) | cerca de 4,4 s | — |
+| Reabrir com "Manter em execução em segundo plano" ligado | **0,11 a 0,38 s** | — |
+| Memória escondido na bandeja | **cerca de 31 MB** | — |
 
 A interface é a mesma do OpenBot e roda no WebView2. O OpenRust:
 
@@ -106,11 +111,101 @@ openrust send Ana "rode os testes"      # coloca na fila; o app processa
 openrust agents
 ```
 
-## Ainda não portado
+## Progresso do port
 
-O OpenBot é grande: cerca de 870 canais IPC, além de integrações com Slack, Discord, Telegram e WhatsApp,
-navegador embutido, Computer Use, voz, rotinas, tarefas, canais compartilhados e marketplace.
-Esses recursos têm tela, mas ainda não têm backend em Rust. A lista está em [docs/ROADMAP.md](docs/ROADMAP.md).
+> [!NOTE]
+> **O port está em andamento e foi publicado para que qualquer pessoa possa continuar.** O app abre, todas as
+> telas do OpenBot aparecem e os recursos listados acima funcionam de verdade. Muitos outros recursos ainda não
+> têm backend em Rust: a tela abre, mas nada acontece.
+
+### Onde estamos
+
+O contrato entre a interface e o backend do OpenBot tem **1004 canais IPC**
+(`packages/contracts/src/ipc-endpoints.ts`). Portar o OpenBot é responder a cada um deles em Rust.
+
+**257 de 1004 canais (26%) já respondem em Rust.** O andamento canal por canal está em
+[docs/COVERAGE.md](docs/COVERAGE.md), gerado por `bun ui/coverage.ts`.
+
+| Área | Em Rust | Faltam |
+|---|---:|---:|
+| `agent` (agentes, conversa, fila, rotinas, memórias, pastas…) | 95 | 109 |
+| `app` | 37 | 37 |
+| `servers` | 7 | 48 |
+| `host-admin` | 7 | 47 |
+| `messaging` (Slack, Discord, Telegram, WhatsApp…) | 4 | 60 |
+| `provider-admin` | 1 | 43 |
+| `browser` (navegador embutido) | 4 | 35 |
+| `voice` | 0 | 34 |
+| demais áreas (`auth`, `email`, `vault`, `github-connector`, `agent-import`…) | 102 | 334 |
+
+O que cada parte já em Rust faz, com as lacunas de cada uma, está em [docs/ROADMAP.md](docs/ROADMAP.md).
+
+### O que falta
+
+Em ordem de prioridade:
+
+1. **Aprovações e perguntas do agente** (`agent:respond-to-approval`, `respond-to-prompt`,
+   `read-pending-approval`, `list-pending-prompts`). Sem elas, a opção "Perguntar antes" não tem efeito, e a
+   ferramenta de perguntas do agente (`AskUserQuestion`) e a aprovação de plano não aparecem. *Em andamento.*
+2. **Modelos reserva**: hoje são salvos, mas ainda não entram em uso quando o limite de uso acaba.
+3. **Restante dos canais `agent:*`**:
+   - tarefas;
+   - anexos e arquivos da pasta do agente;
+   - canais compartilhados entre agentes;
+   - regras de notificação;
+   - perfis de navegador e proxies;
+   - modelos de agente;
+   - compactar contexto, gerar perfil e escolher vozes.
+4. **Administração**: `host-admin:*` e `provider-admin:*`. Alguns desses ajustes ainda não ficam salvos
+   depois de reiniciar o app.
+5. **Integrações**: mensageiros (Slack, Discord, Telegram, WhatsApp), e-mail, navegador embutido, Computer Use,
+   voz, cofre de senhas e conectores (GitHub, 1Password).
+6. **Metas de desempenho**: a meta é abrir em menos de 1 segundo e usar muito menos memória que o OpenBot.
+   - O backend em Rust já usa cerca de 7,5 MB.
+   - A maior parte da memória e do tempo de abertura vem do WebView2, que roda a interface original.
+   - Chegar à meta exige decidir entre manter a interface original no WebView2 ou reescrever a interface de
+     forma nativa. Essa decisão ainda está aberta.
+
+Não serão portados, por decisão do projeto: **os serviços de nuvem do OpenBot**. O OpenRust não envia nada para
+os servidores do OpenBot: nada de análise de uso, conta, créditos, recibos da loja, relay de webhooks, relay NEAR
+ou créditos de mídia.
+
+### Como o port é feito
+
+O trabalho segue sempre o mesmo ciclo, uma área de canais por vez:
+
+1. **Ler o original.** Ler o contrato do canal em `packages/contracts` e o código do OpenBot que o atende
+   (`src/main/ipc/*`, `src/backend/*`).
+2. **Portar fielmente.** Escrever o equivalente em Rust (um módulo por área em `src/`):
+   - mesmas validações, mesmos limites e mesmas mensagens de erro;
+   - mesmo formato de dados salvo;
+   - mesmos eventos para a interface.
+
+   Nenhuma tela é inventada: a interface é sempre a original.
+3. **Ligar o canal** em `src/ipc.rs`, de modo que ele pare de usar o backend de pré-visualização.
+4. **Conferir.**
+   - Rodar os testes com `cargo test`.
+   - Abrir o app e usar o recurso pela própria interface do OpenBot, conferindo o resultado com o Chrome
+     DevTools Protocol. Para ligá-lo, defina
+     `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333` antes de abrir o app, e use
+     `OPENRUST_HOME` apontando para uma pasta de teste.
+   - Se a função é pura (regras, horários, validações), conferi-la com o
+     [rust-anything](https://github.com/erkamyaman/rust-anything): ele grava o comportamento do código
+     TypeScript original em centenas de casos e compara com o Rust. As unidades conferidas assim estão em
+     [docs/PORTED.md](docs/PORTED.md) e [`ported/`](ported).
+5. **Registrar.** Atualizar o [ROADMAP](docs/ROADMAP.md) com o que funciona e o que ainda falta, e regenerar a
+   [cobertura](docs/COVERAGE.md) com `bun ui/coverage.ts`.
+
+### Para quem quiser continuar
+
+- Escolha uma área de [docs/COVERAGE.md](docs/COVERAGE.md) que ainda falta.
+- Rode o app com `__OPENRUST_IPC_DEBUG__ = true` no console. Os canais não portados também aparecem em
+  `~/OpenRust/.openrust/ipc.log`, com a marca `fallback`.
+- Siga o ciclo acima. Cada módulo novo tem a forma `handle(ob, canal, payload) -> Option<Result<Value, String>>`
+  e entra na lista de despacho de `src/ipc.rs`.
+- Bytes (fotos, anexos) chegam como `{"__openrustBytes": base64}`; use `crate::js::bytes`.
+- Preferências simples ficam em `prefs.rs`. Os valores padrão vêm do código do OpenBot em
+  `ui/defaults.json`, gerado no build.
 
 ## Licença
 

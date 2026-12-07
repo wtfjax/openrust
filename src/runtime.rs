@@ -17,6 +17,8 @@ pub struct Live {
     pub started: Instant,
     pub turn_id: String,
     pub item_id: i64,
+    /// Queue item kind: `user`, `agent` or `routine`.
+    pub kind: String,
     pub text: String,
     pub thought: String,
     pub tools: Vec<String>,
@@ -30,9 +32,11 @@ pub enum RtEvent {
     /// Database changed (agents, queue or messages), possibly by another process.
     Changed,
     TurnStarted { agent_id: String },
+    /// The queued item became the turn's opening message.
+    Claimed { agent_id: String, item_id: i64 },
     /// Streaming text, reasoning, tool lines or notes changed.
     Progress { agent_id: String },
-    TurnEnded { agent_id: String, turn_id: String, status: &'static str },
+    TurnEnded { agent_id: String, turn_id: String, item_id: i64, status: &'static str, error: Option<String>, answer: Option<String> },
 }
 
 pub type Repaint = Arc<dyn Fn(RtEvent) + Send + Sync>;
@@ -107,7 +111,7 @@ impl Runtime {
             }
             let busy: Vec<String> = self.running();
             for agent in self.store.agents() {
-                if agent.paused || busy.contains(&agent.id) {
+                if agent.paused || busy.contains(&agent.id) || !crate::agent_duplicate::may_drain(&agent.id) {
                     continue;
                 }
                 if let Some(item) = self.store.claim_next(&agent.id) {
@@ -118,6 +122,7 @@ impl Runtime {
                             started: Instant::now(),
                             turn_id: format!("turn-{}", item.id),
                             item_id: item.id,
+                            kind: item.kind.clone(),
                             text: String::new(),
                             thought: String::new(),
                             tools: Vec::new(),
@@ -159,12 +164,23 @@ impl Runtime {
             agent.model.clear();
         }
         let history = self.store.messages(&id, HISTORY);
-        let (role, prompt) = if item.kind == "agent" {
-            ("agent", format!("[Message from {}]\n{}", item.author, item.content))
-        } else {
-            ("user", item.content.clone())
+        let (role, prompt) = match item.kind.as_str() {
+            "agent" => ("agent", format!("[Message from {}]\n{}", item.author, item.content)),
+            crate::routines::ROUTINE_ROLE => (
+                crate::routines::ROUTINE_ROLE,
+                crate::routines::prompt(&self.store, &item.author, &item.content),
+            ),
+            crate::workflow_runs::ROLE => {
+                (crate::routines::ROUTINE_ROLE, crate::workflow_runs::prompt(&self.store, &item.author, &item.content))
+            }
+            _ => ("user", item.content.clone()),
         };
-        self.store.add_message_ext(&id, role, &item.author, &item.content, Some(&format!("q{}", item.id)));
+        let row = self.store.add_message_ext(&id, role, &item.author, &item.content, Some(&format!("q{}", item.id)));
+        let prompt = match crate::message_marks::claimed(&self.store, item.id, row) {
+            Some(reply) if role == "user" => crate::message_marks::reply_prompt(&self.store, &id, &reply, &item.content),
+            _ => prompt,
+        };
+        (self.repaint)(RtEvent::Claimed { agent_id: id.clone(), item_id: item.id });
         self.changed();
 
         let cancel = self
@@ -197,9 +213,18 @@ impl Runtime {
                 self.store.add_message(&id, "tool", "", &lines.join("\n"));
             }
         }
+        let error = result.as_ref().err().map(|e| e.trim().to_string());
+        let answer = result.as_ref().ok().map(|t| t.trim().to_string());
         match result {
             Ok(text) if !text.trim().is_empty() => {
-                self.store.add_message(&id, "assistant", &agent.name, text.trim());
+                // A scheduled run with nothing to report answers [[no-update]]: the
+                // answer is dropped and the run stays quiet (settleQuietRoutineTurn).
+                let quiet = item.kind == crate::routines::ROUTINE_ROLE
+                    && crate::routines::is_no_update(&text)
+                    && crate::routines::quiet_run(&self.store, &item.author);
+                if !quiet {
+                    self.store.add_message(&id, "assistant", &agent.name, text.trim());
+                }
             }
             Ok(_) => {}
             Err(e) => {
@@ -212,7 +237,14 @@ impl Runtime {
                 self.store.add_message(&id, "error", "", e.trim());
             }
         }
-        self.store.finish_item(item.id);
+        // A failed message of the user or a teammate stays, marked failed, so the turn can be
+        // retried; routine and workflow runs settle their own failures.
+        match &error {
+            Some(e) if status == "failed" && matches!(item.kind.as_str(), "user" | "agent") => {
+                crate::turn_state::turn_failed(&self.store, item.id, e)
+            }
+            _ => self.store.finish_item(item.id),
+        }
         let turn_id = self
             .live
             .lock()
@@ -221,7 +253,7 @@ impl Runtime {
             .map(|l| l.turn_id)
             .unwrap_or_default();
         self.version.fetch_add(1, Ordering::SeqCst);
-        (self.repaint)(RtEvent::TurnEnded { agent_id: id.clone(), turn_id, status });
+        (self.repaint)(RtEvent::TurnEnded { agent_id: id.clone(), turn_id, item_id: item.id, status, error, answer });
         self.notify();
     }
 }

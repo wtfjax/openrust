@@ -1,0 +1,473 @@
+{"fn":"workflowFolderName","args":["src/a/b.ts"],"ok":"src/a/b.ts","post":true}
+{"fn":"workflowFolderName","args":["ünïcödéa:b:c"],"ok":"ünïcödéa:b:c","post":true}
+{"fn":"workflowFolderName","args":["ünïcödé"],"ok":"ünïcödé","post":true}
+{"fn":"workflowFolderName","args":["😀"],"ok":"😀","post":true}
+{"fn":"workflowFolderName","args":["ns:key.path"],"ok":"ns:key.path","post":true}
+{"fn":"workflowFolderName","args":["./x/**/*.json"],"ok":"./x/**/*.json","post":true}
+{"fn":"workflowFolderName","args":["hello"],"ok":"hello","post":true}
+{"fn":"workflowFolderName","args":["key_name-1"],"ok":"key_name-1","post":true}
+{"fn":"workflowFolderName","args":["hellohello world"],"ok":"hellohello world","post":true}
+{"fn":"workflowFolderName","args":["emoji 👍🏽 mix😀"],"ok":"emoji 👍🏽 mix😀","post":true}
+{"fn":"workflowFolderName","args":["ΣΊΣΥΦΟΣ:"],"ok":"ΣΊΣΥΦΟΣ:","post":true}
+{"fn":"workflowFolderName","args":["line1\nline2"],"ok":"line1\nline2","post":true}
+{"fn":"workflowFolderName","args":["  padded  "],"ok":"padded","post":true}
+{"fn":"workflowFolderName","args":["日本語のテキスト"],"ok":"日本語のテキスト","post":true}
+{"fn":"workflowFolderName","args":["hello world"],"ok":"hello world","post":true}
+{"fn":"workflowFolderName","args":["ΣΊΣΥΦΟΣ"],"ok":"ΣΊΣΥΦΟΣ","post":true}
+{"fn":"workflowFolderName","args":["Hello World"],"ok":"Hello World","post":true}
+{"fn":"workflowFolderName","args":["﻿bom"],"ok":"bom","post":true}
+{"fn":"workflowFolderName","args":["helloline1\nline2"],"ok":"helloline1\nline2","post":true}
+{"fn":"workflowFolderName","args":["a..b"],"ok":"a..b","post":true}
+{"fn":"workflowFolderName","args":[".leading"],"ok":".leading","post":true}
+{"fn":"workflowFolderName","args":["trailing."],"ok":"trailing.","post":true}
+{"fn":"workflowFolderName","args":["HELLO"],"ok":"HELLO","post":true}
+{"fn":"workflowFolderName","args":["straße"],"ok":"straße","post":true}
+{"fn":"workflowFolderName","args":["tab\tseparated"],"ok":"tab\tseparated","post":true}
+{"fn":"workflowFolderName","args":["é"],"ok":"é","post":true}
+{"fn":"workflowFolderName","args":["emoji 👍🏽 mix"],"ok":"emoji 👍🏽 mix","post":true}
+{"fn":"workflowFolderName","args":["{name} has {count} items"],"ok":"{name} has {count} items","post":true}
+{"fn":"workflowFolderName","args":["ab"],"ok":"ab","post":true}
+{"fn":"workflowFolderName","args":["a.b.c"],"ok":"a.b.c","post":true}
+{"fn":"workflowFolderName","args":["İstanbul"],"ok":"İstanbul","post":true}
+{"fn":"workflowFolderName","args":["abckey_name-1"],"ok":"abckey_name-1","post":true}
+{"fn":"workflowFolderName","args":["abc"],"ok":"abc","post":true}
+{"fn":"workflowFolderName","args":["a.b.cemoji 👍🏽 mix"],"ok":"a.b.cemoji 👍🏽 mix","post":true}
+{"fn":"workflowFolderName","args":[":"],"ok":":","post":true}
+{"fn":"workflowFolderName","args":["hello worldabc"],"ok":"hello worldabc","post":true}
+{"fn":"workflowFolderName","args":[":﻿bom"],"ok":":﻿bom","post":true}
+{"fn":"workflowFolderName","args":[""],"error":"Workflow folder change refused: name.","error_type":"WorkflowFolderRefusal","post":true}
+{"fn":"workflowFolderName","args":["a.b.cHello World"],"ok":"a.b.cHello World","post":true}
+{"fn":"workflowFolderName","args":["étab\tseparated"],"ok":"étab\tseparated","post":true}
+{"fn":"workflowFolderName","args":["a:b:c"],"ok":"a:b:c","post":true}
+{"fn":"workflowFolderName","args":["absrc/a/b.ts"],"ok":"absrc/a/b.ts","post":true}
+{"fn":"workflowFolderName","args":["a😀b😀c"],"ok":"a😀b😀c","post":true}
+{"fn":"workflowFolderName","args":["ünïcödéé"],"ok":"ünïcödéé","post":true}
+{"fn":"workflowFolderName","args":["😀key_name-1"],"ok":"😀key_name-1","post":true}
+{"fn":"workflowFolderName","args":["😀  padded  "],"ok":"😀  padded","post":true}
+{"fn":"workflowFolderName","args":["a"],"ok":"a","post":true}
+{"fn":"workflowFolderName","args":["straße  padded  "],"ok":"straße  padded","post":true}
+{"fn":"workflowFolderName","args":["trailing.tab\tseparated"],"ok":"trailing.tab\tseparated","post":true}
+{"fn":"workflowFolderName","args":["src/a/b.tstrailing."],"ok":"src/a/b.tstrailing.","post":true}
+{"fn":"workflowFolderName","args":["./x/**/*.jsonab"],"ok":"./x/**/*.jsonab","post":true}
+{"fn":"workflowFolderName","args":["😀tab\tseparated"],"ok":"😀tab\tseparated","post":true}
+{"fn":"workflowFolderName","args":["hello worldHELLO"],"ok":"hello worldHELLO","post":true}
+{"fn":"workflowFolderName","args":["abca.b.c"],"ok":"abca.b.c","post":true}
+{"fn":"workflowFolderName","args":["line1\nline2HELLO"],"ok":"line1\nline2HELLO","post":true}
+{"fn":"workflowFolderName","args":["😀./x/**/*.json"],"ok":"😀./x/**/*.json","post":true}
+{"fn":"workflowFolderName","args":["İstanbul./x/**/*.json"],"ok":"İstanbul./x/**/*.json","post":true}
+{"fn":"workflowFolderName","args":["abcline1\nline2"],"ok":"abcline1\nline2","post":true}
+{"fn":"workflowFolderName","args":["éa:b:c"],"ok":"éa:b:c","post":true}
+{"fn":"workflowFolderName","args":[".leadingemoji 👍🏽 mix"],"ok":".leadingemoji 👍🏽 mix","post":true}
+{"fn":"workflowFolderName","args":["ΣΊΣΥΦΟΣhello"],"ok":"ΣΊΣΥΦΟΣhello","post":true}
+{"fn":"workflowFolderName","args":[".leading日本語のテキスト"],"ok":".leading日本語のテキスト","post":true}
+{"fn":"workflowFolderName","args":["ünïcödékey_name-1"],"ok":"ünïcödékey_name-1","post":true}
+{"fn":"workflowFolderName","args":["日本語のテキスト.leading"],"ok":"日本語のテキスト.leading","post":true}
+{"fn":"workflowFolderName","args":[".leadinga:b:c"],"ok":".leadinga:b:c","post":true}
+{"fn":"workflowFolderName","args":["src/a/b.tsΣΊΣΥΦΟΣ"],"ok":"src/a/b.tsΣΊΣΥΦΟΣ","post":true}
+{"fn":"workflowFolderName","args":["src/a/b.ts﻿bom"],"ok":"src/a/b.ts﻿bom","post":true}
+{"fn":"workflowFolderName","args":["key_name-1日本語のテキスト"],"ok":"key_name-1日本語のテキスト","post":true}
+{"fn":"workflowFolderName","args":["İstanbul{name} has {count} items"],"ok":"İstanbul{name} has {count} items","post":true}
+{"fn":"workflowFolderName","args":["trailing.ab"],"ok":"trailing.ab","post":true}
+{"fn":"workflowFolderName","args":["{name} has {count} items﻿bom"],"ok":"{name} has {count} items﻿bom","post":true}
+{"fn":"workflowFolderName","args":["﻿bom  padded  "],"ok":"bom  padded","post":true}
+{"fn":"workflowFolderName","args":["HELLOtab\tseparated"],"ok":"HELLOtab\tseparated","post":true}
+{"fn":"workflowFolderName","args":["tab\tseparatedhello world"],"ok":"tab\tseparatedhello world","post":true}
+{"fn":"workflowFolderName","args":["HELLOΣΊΣΥΦΟΣ"],"ok":"HELLOΣΊΣΥΦΟΣ","post":true}
+{"fn":"workflowFolderName","args":["tab\tseparatedİstanbul"],"ok":"tab\tseparatedİstanbul","post":true}
+{"fn":"workflowFolderName","args":["{name} has {count} itemsline1\nline2"],"ok":"{name} has {count} itemsline1\nline2","post":true}
+{"fn":"workflowFolderName","args":["HELLOns:key.path"],"ok":"HELLOns:key.path","post":true}
+{"fn":"workflowFolderName","args":["ΣΊΣΥΦΟΣHELLO"],"ok":"ΣΊΣΥΦΟΣHELLO","post":true}
+{"fn":"workflowFolderName","args":["a.b.cΣΊΣΥΦΟΣ"],"ok":"a.b.cΣΊΣΥΦΟΣ","post":true}
+{"fn":"workflowFolderName","args":["key_name-1tab\tseparated"],"ok":"key_name-1tab\tseparated","post":true}
+{"fn":"workflowFolderName","args":["a.b.cabc"],"ok":"a.b.cabc","post":true}
+{"fn":"workflowFolderName","args":["éemoji 👍🏽 mix"],"ok":"éemoji 👍🏽 mix","post":true}
+{"fn":"workflowFolderName","args":["  padded  é"],"ok":"padded  é","post":true}
+{"fn":"workflowFolderName","args":["abcsrc/a/b.ts"],"ok":"abcsrc/a/b.ts","post":true}
+{"fn":"workflowFolderName","args":["😀.leading"],"ok":"😀.leading","post":true}
+{"fn":"workflowFolderName","args":["tab\tseparatedemoji 👍🏽 mix"],"ok":"tab\tseparatedemoji 👍🏽 mix","post":true}
+{"fn":"workflowFolderName","args":[".leadingé"],"ok":".leadingé","post":true}
+{"fn":"workflowFolderName","args":["HELLO😀"],"ok":"HELLO😀","post":true}
+{"fn":"workflowFolderName","args":["a..bΣΊΣΥΦΟΣ"],"ok":"a..bΣΊΣΥΦΟΣ","post":true}
+{"fn":"workflowFolderName","args":["tab\tseparatedHello World"],"ok":"tab\tseparatedHello World","post":true}
+{"fn":"workflowFolderName","args":["emoji 👍🏽 mix{name} has {count} items"],"ok":"emoji 👍🏽 mix{name} has {count} items","post":true}
+{"fn":"workflowFolderName","args":["{name} has {count} itemsabc"],"ok":"{name} has {count} itemsabc","post":true}
+{"fn":"workflowFolderName","args":["ns:key.patha😀b😀c"],"ok":"ns:key.patha😀b😀c","post":true}
+{"fn":"workflowFolderName","args":["日本語のテキストkey_name-1"],"ok":"日本語のテキストkey_name-1","post":true}
+{"fn":"workflowFolderName","args":["ΣΊΣΥΦΟΣns:key.path"],"ok":"ΣΊΣΥΦΟΣns:key.path","post":true}
+{"fn":"workflowFolderName","args":["Hello Worldhello world"],"ok":"Hello Worldhello world","post":true}
+{"fn":"workflowFolderName","args":["trailing.ünïcödé"],"ok":"trailing.ünïcödé","post":true}
+{"fn":"workflowFolderName","args":["a😀b😀ca"],"ok":"a😀b😀ca","post":true}
+{"fn":"workflowFolderName","args":["hello worldünïcödé"],"ok":"hello worldünïcödé","post":true}
+{"fn":"workflowFolderName","args":["é:"],"ok":"é:","post":true}
+{"fn":"workflowFolderName","args":["日本語のテキストsrc/a/b.ts"],"ok":"日本語のテキストsrc/a/b.ts","post":true}
+{"fn":"workflowFolderName","args":["./x/**/*.jsonsrc/a/b.ts"],"ok":"./x/**/*.jsonsrc/a/b.ts","post":true}
+{"fn":"workflowFolderName","args":["ns:key.pathemoji 👍🏽 mix"],"ok":"ns:key.pathemoji 👍🏽 mix","post":true}
+{"fn":"workflowFolderName","args":["hello日本語のテキスト"],"ok":"hello日本語のテキスト","post":true}
+{"fn":"workflowFolderName","args":["./x/**/*.jsontrailing."],"ok":"./x/**/*.jsontrailing.","post":true}
+{"fn":"workflowFolderName","args":[":straße"],"ok":":straße","post":true}
+{"fn":"workflowFolderName","args":[":emoji 👍🏽 mix"],"ok":":emoji 👍🏽 mix","post":true}
+{"fn":"workflowFolderName","args":["İstanbulhello world"],"ok":"İstanbulhello world","post":true}
+{"fn":"workflowFolderName","args":["straßesrc/a/b.ts"],"ok":"straßesrc/a/b.ts","post":true}
+{"fn":"workflowFolderName","args":["ΣΊΣΥΦΟΣé"],"ok":"ΣΊΣΥΦΟΣé","post":true}
+{"fn":"workflowFolderName","args":["a..ba"],"ok":"a..ba","post":true}
+{"fn":"workflowFolderName","args":["{name} has {count} items{name} has {count} items"],"ok":"{name} has {count} items{name} has {count} items","post":true}
+{"fn":"workflowFolderName","args":["src/a/b.tssrc/a/b.ts"],"ok":"src/a/b.tssrc/a/b.ts","post":true}
+{"fn":"workflowFolderName","args":["trailing../x/**/*.json"],"ok":"trailing../x/**/*.json","post":true}
+{"fn":"workflowFolderName","args":["{name} has {count} itemsemoji 👍🏽 mix"],"ok":"{name} has {count} itemsemoji 👍🏽 mix","post":true}
+{"fn":"workflowFolderName","args":["  padded  a.b.c"],"ok":"padded  a.b.c","post":true}
+{"fn":"workflowFolderName","args":["tab\tseparated.leading"],"ok":"tab\tseparated.leading","post":true}
+{"fn":"workflowFolderName","args":["  padded  {name} has {count} items"],"ok":"padded  {name} has {count} items","post":true}
+{"fn":"workflowFolderName","args":["./x/**/*.json{name} has {count} items"],"ok":"./x/**/*.json{name} has {count} items","post":true}
+{"fn":"workflowFolderName","args":["ünïcödéa😀b😀c"],"ok":"ünïcödéa😀b😀c","post":true}
+{"fn":"workflowFolderName","args":["éstraße"],"ok":"éstraße","post":true}
+{"fn":"workflowFolderName","args":["a:b:cemoji 👍🏽 mix"],"ok":"a:b:cemoji 👍🏽 mix","post":true}
+{"fn":"workflowFolderName","args":["ns:key.pathab"],"ok":"ns:key.pathab","post":true}
+{"fn":"workflowFolderName","args":["key_name-1hello"],"ok":"key_name-1hello","post":true}
+{"fn":"workflowFolderName","args":["a.b.cé"],"ok":"a.b.cé","post":true}
+{"fn":"workflowFolderName","args":["a.b.cHELLO"],"ok":"a.b.cHELLO","post":true}
+{"fn":"workflowFolderName","args":["a😀b😀csrc/a/b.ts"],"ok":"a😀b😀csrc/a/b.ts","post":true}
+{"fn":"workflowFolderName","args":["./x/**/*.json日本語のテキスト"],"ok":"./x/**/*.json日本語のテキスト","post":true}
+{"fn":"workflowFolderName","args":["key_name-1a:b:c"],"ok":"key_name-1a:b:c","post":true}
+{"fn":"workflowFolderName","args":["é./x/**/*.json"],"ok":"é./x/**/*.json","post":true}
+{"fn":"workflowFolderName","args":["İstanbulünïcödé"],"ok":"İstanbulünïcödé","post":true}
+{"fn":"workflowFolderName","args":["HELLOa:b:c"],"ok":"HELLOa:b:c","post":true}
+{"fn":"workflowFolderName","args":["tab\tseparatedkey_name-1"],"ok":"tab\tseparatedkey_name-1","post":true}
+{"fn":"workflowFolderName","args":["key_name-1ünïcödé"],"ok":"key_name-1ünïcödé","post":true}
+{"fn":"workflowFolderName","args":["{name} has {count} items😀"],"ok":"{name} has {count} items😀","post":true}
+{"fn":"workflowFolderName","args":["éabc"],"ok":"éabc","post":true}
+{"fn":"workflowFolderName","args":["  padded  abc"],"ok":"padded  abc","post":true}
+{"fn":"workflowFolderName","args":["ab😀"],"ok":"ab😀","post":true}
+{"fn":"workflowFolderName","args":["日本語のテキストstraße"],"ok":"日本語のテキストstraße","post":true}
+{"fn":"workflowFolderName","args":["ns:key.path./x/**/*.json"],"ok":"ns:key.path./x/**/*.json","post":true}
+{"fn":"workflowFolderName","args":["helloa.b.c"],"ok":"helloa.b.c","post":true}
+{"fn":"workflowFolderName","args":["emoji 👍🏽 mixünïcödé"],"ok":"emoji 👍🏽 mixünïcödé","post":true}
+{"fn":"workflowFolderName","args":["a.b.ca:b:c"],"ok":"a.b.ca:b:c","post":true}
+{"fn":"workflowFolderName","args":["line1\nline2line1\nline2"],"ok":"line1\nline2line1\nline2","post":true}
+{"fn":"workflowFolderName","args":["a:b:cé"],"ok":"a:b:cé","post":true}
+{"fn":"workflowFolderName","args":["😀日本語のテキスト"],"ok":"😀日本語のテキスト","post":true}
+{"fn":"workflowFolderName","args":["trailing.é"],"ok":"trailing.é","post":true}
+{"fn":"workflowFolderName","args":["a:b:ctab\tseparated"],"ok":"a:b:ctab\tseparated","post":true}
+{"fn":"workflowFolderName","args":["a.b.chello world"],"ok":"a.b.chello world","post":true}
+{"fn":"workflowFolderName","args":["é.leading"],"ok":"é.leading","post":true}
+{"fn":"workflowFolderName","args":["a:b:c日本語のテキスト"],"ok":"a:b:c日本語のテキスト","post":true}
+{"fn":"workflowFolderName","args":["straßekey_name-1"],"ok":"straßekey_name-1","post":true}
+{"fn":"workflowFolderName","args":["{name} has {count} itemsns:key.path"],"ok":"{name} has {count} itemsns:key.path","post":true}
+{"fn":"workflowFolderName","args":["a:b:c:"],"ok":"a:b:c:","post":true}
+{"fn":"workflowFolderName","args":["İstanbula.b.c"],"ok":"İstanbula.b.c","post":true}
+{"fn":"workflowFolderName","args":["trailing.HELLO"],"ok":"trailing.HELLO","post":true}
+{"fn":"workflowFolderName","args":["😀hello world"],"ok":"😀hello world","post":true}
+{"fn":"workflowFolderName","args":["aHello World"],"ok":"aHello World","post":true}
+{"fn":"workflowFolderName","args":["{name} has {count} items./x/**/*.json"],"ok":"{name} has {count} items./x/**/*.json","post":true}
+{"fn":"workflowFolderName","args":["tab\tseparated😀"],"ok":"tab\tseparated😀","post":true}
+{"fn":"workflowFolderName","args":["emoji 👍🏽 mixHello World"],"ok":"emoji 👍🏽 mixHello World","post":true}
+{"fn":"workflowFolderName","args":["hello worldΣΊΣΥΦΟΣ"],"ok":"hello worldΣΊΣΥΦΟΣ","post":true}
+{"fn":"workflowFolderName","args":["日本語のテキストhello world"],"ok":"日本語のテキストhello world","post":true}
+{"fn":"workflowFolderName","args":["straßeline1\nline2"],"ok":"straßeline1\nline2","post":true}
+{"fn":"workflowFolderName","args":["straßea..b"],"ok":"straßea..b","post":true}
+{"fn":"workflowFolderName","args":["  padded  ./x/**/*.json"],"ok":"padded  ./x/**/*.json","post":true}
+{"fn":"workflowFolderName","args":["😀line1\nline2"],"ok":"😀line1\nline2","post":true}
+{"fn":"workflowFolderName","args":["日本語のテキストab"],"ok":"日本語のテキストab","post":true}
+{"fn":"workflowFolderName","args":["ΣΊΣΥΦΟΣΣΊΣΥΦΟΣ"],"ok":"ΣΊΣΥΦΟΣΣΊΣΥΦΟΣ","post":true}
+{"fn":"workflowFolderName","args":["hellostraße"],"ok":"hellostraße","post":true}
+{"fn":"workflowFolderName","args":["tab\tseparatedsrc/a/b.ts"],"ok":"tab\tseparatedsrc/a/b.ts","post":true}
+{"fn":"workflowFolderName","args":["ns:key.patha:b:c"],"ok":"ns:key.patha:b:c","post":true}
+{"fn":"workflowFolderName","args":["a..babc"],"ok":"a..babc","post":true}
+{"fn":"workflowFolderName","args":["ünïcödéabc"],"ok":"ünïcödéabc","post":true}
+{"fn":"workflowFolderName","args":["a😀b😀c﻿bom"],"ok":"a😀b😀c﻿bom","post":true}
+{"fn":"workflowFolderName","args":["src/a/b.tsline1\nline2"],"ok":"src/a/b.tsline1\nline2","post":true}
+{"fn":"workflowFolderName","args":["hello worldkey_name-1"],"ok":"hello worldkey_name-1","post":true}
+{"fn":"workflowFolderName","args":["a😀b😀c{name} has {count} items"],"ok":"a😀b😀c{name} has {count} items","post":true}
+{"fn":"workflowFolderName","args":["Hello World./x/**/*.json"],"ok":"Hello World./x/**/*.json","post":true}
+{"fn":"workflowFolderName","args":["src/a/b.ts.leading"],"ok":"src/a/b.ts.leading","post":true}
+{"fn":"workflowFolderName","args":["Hello World  padded  "],"ok":"Hello World  padded","post":true}
+{"fn":"workflowFolderName","args":["straßens:key.path"],"ok":"straßens:key.path","post":true}
+{"fn":"workflowFolderName","args":["line1\nline2ünïcödé"],"ok":"line1\nline2ünïcödé","post":true}
+{"fn":"workflowFolderName","args":["./x/**/*.jsona😀b😀c"],"ok":"./x/**/*.jsona😀b😀c","post":true}
+{"fn":"workflowFolderName","args":["trailing.hello"],"ok":"trailing.hello","post":true}
+{"fn":"workflowFolderName","args":["hellosrc/a/b.ts"],"ok":"hellosrc/a/b.ts","post":true}
+{"fn":"workflowFolderName","args":["ΣΊΣΥΦΟΣİstanbul"],"ok":"ΣΊΣΥΦΟΣİstanbul","post":true}
+{"fn":"workflowFolderName","args":["ns:key.path:"],"ok":"ns:key.path:","post":true}
+{"fn":"workflowFolderName","args":["abΣΊΣΥΦΟΣ"],"ok":"abΣΊΣΥΦΟΣ","post":true}
+{"fn":"workflowFolderName","args":["ünïcödéa"],"ok":"ünïcödéa","post":true}
+{"fn":"workflowFolderName","args":["Hello Worldemoji 👍🏽 mix"],"ok":"Hello Worldemoji 👍🏽 mix","post":true}
+{"fn":"workflowFolderName","args":["abtab\tseparated"],"ok":"abtab\tseparated","post":true}
+{"fn":"workflowFolderName","args":["hello worldİstanbul"],"ok":"hello worldİstanbul","post":true}
+{"fn":"workflowFolderName","args":["astraße"],"ok":"astraße","post":true}
+{"fn":"workflowFolderName","args":["line1\nline2straße"],"ok":"line1\nline2straße","post":true}
+{"fn":"workflowFolderName","args":["a😀b😀chello"],"ok":"a😀b😀chello","post":true}
+{"fn":"workflowFolderName","args":["helloa"],"ok":"helloa","post":true}
+{"fn":"workflowFolderName","args":["😀straße"],"ok":"😀straße","post":true}
+{"fn":"workflowFolderName","args":["hello﻿bom"],"ok":"hello﻿bom","post":true}
+{"fn":"workflowFolderName","args":["héllo wörld"],"ok":"héllo wörld","post":true}
+{"fn":"workflowFolderName","args":["👍🏽 thumbs"],"ok":"👍🏽 thumbs","post":true}
+{"fn":"workflowFolderName","args":["日本語"],"ok":"日本語","post":true}
+{"fn":"workflowFolderName","args":["ılık ırmak"],"ok":"ılık ırmak","post":true}
+{"fn":"workflowFolderName","args":["👨‍👩‍👧 family"],"ok":"👨‍👩‍👧 family","post":true}
+{"fn":"workflowFolderName","args":["a b"],"ok":"a b","post":true}
+{"fn":"workflowFolderName","args":["a😀b"],"ok":"a😀b","post":true}
+{"fn":"workflowFolderName","args":["a²b x½ y①"],"ok":"a²b x½ y①","post":true}
+{"fn":"workflowFolderName","args":["aⅠb Ⅻ"],"ok":"aⅠb Ⅻ","post":true}
+{"fn":"workflowFolderName","args":["a𐐀b 𝐀bc"],"ok":"a𐐀b 𝐀bc","post":true}
+{"fn":"workflowFolderName","args":["कि ٣٤"],"ok":"कि ٣٤","post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["é","日本語のテキスト","{name} has {count} items"],"folderId":null}],"ok":["é","日本語のテキスト","{name} has {count} items"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":[":","日本語のテキスト"],"folderId":"ab"}],"ok":[":","日本語のテキスト"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["./x/**/*.jsonİstanbul"],"folderId":"İstanbulkey_name-1"}],"ok":["./x/**/*.jsonİstanbul"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["﻿bom","ünïcödé","😀key_name-1"],"folderId":"./x/**/*.json"}],"ok":["﻿bom","ünïcödé","😀key_name-1"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"delete","folderId":"line1\nline2"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"delete","folderId":"tab\tseparated"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"ünïcödé","name":"😀","workflowIds":[]}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"delete","folderId":"straße"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"key_name-1","name":"HELLO"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["trailing."],"folderId":null}],"ok":["trailing."],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"a😀b😀c","name":"日本語のテキスト"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"tab\tseparatedsrc/a/b.ts","name":"﻿bomsrc/a/b.ts","workflowIds":["Hello World"]}],"ok":["Hello World"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"delete","folderId":".leading"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["😀"],"folderId":"helloé"}],"ok":["😀"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["./x/**/*.json","Hello World","{name} has {count} itemsa..b"],"folderId":null}],"ok":["./x/**/*.json","Hello World","{name} has {count} itemsa..b"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"delete","folderId":""}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"delete","folderId":"﻿boma😀b😀c"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"ab","name":"a:b:c"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[null],"error":"Cannot read properties of null (reading 'type')","error_type":"TypeError","post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"delete","folderId":"a..b"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"a😀b😀c","name":"key_name-1"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"İstanbul","name":"a😀b😀ca😀b😀c","workflowIds":["Hello World","tab\tseparateda.b.c"]}],"ok":["Hello World","tab\tseparateda.b.c"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":":","name":"😀"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"","name":"straße"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[0],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"a.b.c","name":"tab\tseparated"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"﻿bom","name":"a..b"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"abc","name":"Hello World"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"a:b:c","name":"😀"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"delete","folderId":"trailing."}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[[]],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"HELLO","name":"src/a/b.ts","workflowIds":["a😀b😀c","ab"]}],"ok":["a😀b😀c","ab"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"hello world","name":"src/a/b.ts"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"delete","folderId":"emoji 👍🏽 mix"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["trailing.","{name} has {count} items"],"folderId":null}],"ok":["trailing.","{name} has {count} items"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["İstanbul","😀","  padded  "],"folderId":null}],"ok":["İstanbul","😀","  padded  "],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"key_name-1","name":"./x/**/*.json"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"a.b.c","name":"İstanbul"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"emoji 👍🏽 mix","name":"İstanbulsrc/a/b.ts"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"  padded  ","name":"ünïcödé﻿bom"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"a:b:c","name":"HELLO","workflowIds":[":",":","日本語のテキスト"]}],"ok":[":",":","日本語のテキスト"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"İstanbul","name":"line1\nline2"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"delete","folderId":"İstanbul"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"delete","folderId":"./x/**/*.json"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"delete","folderId":":"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["ns:key.path"],"folderId":null}],"ok":["ns:key.path"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"é:","name":"straße"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"HELLO","name":"  padded  "}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":[],"folderId":null}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"emoji 👍🏽 mix日本語のテキスト","name":"hello world","workflowIds":["./x/**/*.jsona:b:c","ab","é"]}],"ok":["./x/**/*.jsona:b:c","ab","é"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"straße  padded  ","name":"a..b"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"delete","folderId":"a😀b😀c"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"delete","folderId":"a:b:c"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"  padded  ","name":".leadinga"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":":","name":":","workflowIds":["  padded  hello","a..b"]}],"ok":["  padded  hello","a..b"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"hello world","name":""}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"straße","name":"key_name-1﻿bom"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"","name":"src/a/b.ts","workflowIds":["src/a/b.ts","hello world"]}],"ok":["src/a/b.ts","hello world"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"ab","name":"a:b:cHELLO"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"tab\tseparated","name":"line1\nline2"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"./x/**/*.json","name":"  padded  ","workflowIds":[]}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"a":{"b":"c"}}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["straße"],"folderId":null}],"ok":["straße"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"delete","folderId":"  padded  "}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"a.b.c﻿bom","name":"a.b.c"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":":","name":"  padded  ","workflowIds":[]}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"  padded  ","name":"a:b:c"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"ΣΊΣΥΦΟΣ","name":"日本語のテキスト"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"delete","folderId":".leading{name} has {count} items"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"ΣΊΣΥΦΟΣa","name":"a:b:c","workflowIds":["😀","Hello World","ns:key.path"]}],"ok":["😀","Hello World","ns:key.path"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"aline1\nline2","name":"hello world"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":["x"],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":[],"folderId":"  padded  a:b:c"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"delete","folderId":"日本語のテキスト"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["İstanbultab\tseparated"],"folderId":"  padded  trailing."}],"ok":["İstanbultab\tseparated"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["hellotab\tseparated","straße","trailing.straße"],"folderId":".leadingİstanbul"}],"ok":["hellotab\tseparated","straße","trailing.straße"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"{name} has {count} items","name":".leading"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":[":./x/**/*.json","a..b","ns:key.path"],"folderId":null}],"ok":[":./x/**/*.json","a..b","ns:key.path"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"a😀b😀c","name":"a😀b😀c","workflowIds":["a..b","Hello World.leading"]}],"ok":["a..b","Hello World.leading"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"ns:key.path","name":"😀","workflowIds":["a.b.c","Hello World","a:b:c"]}],"ok":["a.b.c","Hello World","a:b:c"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[["a",1]],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"delete","folderId":"  padded  a😀b😀c"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["HELLO"],"folderId":null}],"ok":["HELLO"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["日本語のテキスト  padded  "],"folderId":null}],"ok":["日本語のテキスト  padded  "],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"ns:key.path","name":"{name} has {count} itemsabc"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["a..b","hello world","﻿bom﻿bom"],"folderId":".leading"}],"ok":["a..b","hello world","﻿bom﻿bom"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"ünïcödé","name":"a:b:c","workflowIds":[]}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"a.b.ca.b.c","name":"key_name-1"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"abc","name":"src/a/b.ts"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"emoji 👍🏽 mix","name":"😀a.b.c"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["emoji 👍🏽 mix"],"folderId":null}],"ok":["emoji 👍🏽 mix"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"  padded  {name} has {count} items","name":"a..b"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"tab\tseparated","name":"ab"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"trailing.abc","name":"hello"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"./x/**/*.json","name":"  padded  "}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"delete","folderId":"straße.leading"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"trailing.","name":"Hello World"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"delete","folderId":"ünïcödéhello world"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"delete","folderId":"abc:"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"emoji 👍🏽 mix","name":"a.b.cabc"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"key_name-1.leading","name":"aab"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["😀","line1\nline2trailing.","  padded  :"],"folderId":null}],"ok":["😀","line1\nline2trailing.","  padded  :"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"delete","folderId":"ab"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["","日本語のテキスト","a.b.c"],"folderId":null}],"ok":["","日本語のテキスト","a.b.c"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"key_name-1","name":"ns:key.path"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"ns:key.pathé","name":"a.b.c"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":[],"folderId":"emoji 👍🏽 mix"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["﻿bom"],"folderId":null}],"ok":["﻿bom"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"delete","folderId":"a😀b😀ctab\tseparated"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["./x/**/*.json","😀","ünïcödé"],"folderId":"﻿bom"}],"ok":["./x/**/*.json","😀","ünïcödé"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[true],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"Hello Worldsrc/a/b.ts","name":"src/a/b.ts"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"emoji 👍🏽 mix","name":"HELLO","workflowIds":["hello world","emoji 👍🏽 mix"]}],"ok":["hello world","emoji 👍🏽 mix"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"a":"b"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["ab","ΣΊΣΥΦΟΣ"],"folderId":"  padded  "}],"ok":["ab","ΣΊΣΥΦΟΣ"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"日本語のテキスト","name":"straße"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"tab\tseparated","name":"straße","workflowIds":["a..b"]}],"ok":["a..b"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["line1\nline2","ab","a.b.ca😀b😀c"],"folderId":null}],"ok":["line1\nline2","ab","a.b.ca😀b😀c"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"delete","folderId":"a"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"HELLO","name":"é","workflowIds":["HELLO",":","ΣΊΣΥΦΟΣΣΊΣΥΦΟΣ"]}],"ok":["HELLO",":","ΣΊΣΥΦΟΣΣΊΣΥΦΟΣ"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"key_name-1:","name":"src/a/b.ts  padded  ","workflowIds":["hello","tab\tseparated","é😀"]}],"ok":["hello","tab\tseparated","é😀"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["a:b:c","emoji 👍🏽 mix","é"],"folderId":null}],"ok":["a:b:c","emoji 👍🏽 mix","é"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"HELLO","name":"abc","workflowIds":[":","Hello World"]}],"ok":[":","Hello World"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"{name} has {count} items","name":"a","workflowIds":["abc","日本語のテキスト","emoji 👍🏽 mix"]}],"ok":["abc","日本語のテキスト","emoji 👍🏽 mix"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"HELLO","name":"hello world"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"delete","folderId":"﻿bomkey_name-1"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["{name} has {count} items","😀İstanbul","a😀b😀c"],"folderId":"﻿bom"}],"ok":["{name} has {count} items","😀İstanbul","a😀b😀c"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["src/a/b.ts"],"folderId":"./x/**/*.json"}],"ok":["src/a/b.ts"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"./x/**/*.json","name":"line1\nline2"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["ab"],"folderId":null}],"ok":["ab"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"a..b","name":"./x/**/*.jsonİstanbul"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"Hello World","name":":","workflowIds":["日本語のテキスト.leading","İstanbul","HELLO"]}],"ok":["日本語のテキスト.leading","İstanbul","HELLO"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"  padded  ","name":"{name} has {count} items","workflowIds":[".leadingemoji 👍🏽 mix"]}],"ok":[".leadingemoji 👍🏽 mix"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"delete","folderId":"abc"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"{name} has {count} items","name":"a:b:c"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["line1\nline2"],"folderId":"hello"}],"ok":["line1\nline2"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"src/a/b.ts","name":":","workflowIds":[]}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"ünïcödé","name":"hello"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["é","trailing.","日本語のテキスト"],"folderId":"emoji 👍🏽 mix"}],"ok":["é","trailing.","日本語のテキスト"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"Hello World","name":"straße"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["  padded  "],"folderId":null}],"ok":["  padded  "],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"straße","name":":","workflowIds":[]}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"Hello World😀","name":"é"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["  padded  hello world","a:b:cemoji 👍🏽 mix","hello world"],"folderId":"tab\tseparated"}],"ok":["  padded  hello world","a:b:cemoji 👍🏽 mix","hello world"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"delete","folderId":"é"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":[],"folderId":"ünïcödé"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"trailing.","name":"é"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"straßesrc/a/b.ts","name":"trailing."}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":[],"folderId":".leading"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":[],"folderId":"  padded  src/a/b.ts"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["tab\tseparated"],"folderId":"HELLO"}],"ok":["tab\tseparated"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["日本語のテキスト"],"folderId":"😀"}],"ok":["日本語のテキスト"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"hello","name":"src/a/b.ts","workflowIds":["Hello WorldHELLO"]}],"ok":["Hello WorldHELLO"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":[],"folderId":"hello world"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"hello","name":"src/a/b.ts"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"delete","folderId":"key_name-1"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"HELLO","name":"Hello World"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"trailing.","name":""}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["abc","a.b.c"],"folderId":"a:b:c"}],"ok":["abc","a.b.c"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["./x/**/*.json","a..b.leading",".leading"],"folderId":"line1\nline2line1\nline2"}],"ok":["./x/**/*.json","a..b.leading",".leading"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":[],"folderId":"a:b:c"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"./x/**/*.json","name":"{name} has {count} items"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"a","name":"é"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"é","name":"é{name} has {count} items"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"delete","folderId":"hello world"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"Hello Worldkey_name-1","name":"a.b.c"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"delete","folderId":".leadingé"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["tab\tseparated"],"folderId":null}],"ok":["tab\tseparated"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"日本語のテキストemoji 👍🏽 mix","name":"straße"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["./x/**/*.json"],"folderId":"key_name-1"}],"ok":["./x/**/*.json"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"delete","folderId":"emoji 👍🏽 mixemoji 👍🏽 mix"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"a:b:c:","name":""}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["éabc","a"],"folderId":"line1\nline2"}],"ok":["éabc","a"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"hello world","name":"Hello World","workflowIds":[]}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":[":ab"],"folderId":"a./x/**/*.json"}],"ok":[":ab"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"﻿bom","name":":","workflowIds":["  padded  ","İstanbul","a.b.ca😀b😀c"]}],"ok":["  padded  ","İstanbul","a.b.ca😀b😀c"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"😀","name":"hello"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"ΣΊΣΥΦΟΣ","name":"key_name-1HELLO","workflowIds":[]}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"ünïcödé","name":"tab\tseparated","workflowIds":["Hello World","日本語のテキスト"]}],"ok":["Hello World","日本語のテキスト"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"İstanbulline1\nline2","name":"abc"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"tab\tseparatedline1\nline2","name":"hello world"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"a😀b😀c","name":".leading"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"{name} has {count} items","name":"./x/**/*.json","workflowIds":["a:b:cé","HELLO"]}],"ok":["a:b:cé","HELLO"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"delete","folderId":"src/a/b.ts"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"src/a/b.ts","name":"ab😀"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"tab\tseparated{name} has {count} items","name":"line1\nline2"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["hello world"],"folderId":"İstanbul"}],"ok":["hello world"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"😀","name":".leadinga:b:c"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"😀","name":"İstanbul","workflowIds":["./x/**/*.json",":","a"]}],"ok":["./x/**/*.json",":","a"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"delete","folderId":"a.b.cé"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["﻿bom"],"folderId":"straße"}],"ok":["﻿bom"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"  padded  ","name":"key_name-1"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["helloé"],"folderId":"é"}],"ok":["helloé"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"delete","folderId":"Hello World"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"Hello World日本語のテキスト","name":"a.b.c","workflowIds":["","trailing.","hello"]}],"ok":["","trailing.","hello"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["é","line1\nline2a.b.c"],"folderId":null}],"ok":["é","line1\nline2a.b.c"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":".leading","name":"Hello World{name} has {count} items"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"abc","name":"﻿bom"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":":é","name":"  padded  HELLO","workflowIds":[]}],"ok":[],"post":true}
+{"fn":"decodeWorkflowFoldersSnapshot","args":[{}],"error":"Invalid workflow folders revision.","error_type":"Error","post":true}
+{"fn":"decodeWorkflowFoldersSnapshot","args":[[]],"error":"Invalid workflow folders.","error_type":"Error","post":true}
+{"fn":"decodeWorkflowFoldersSnapshot","args":[["a",1]],"error":"Invalid workflow folders.","error_type":"Error","post":true}
+{"fn":"decodeWorkflowFoldersSnapshot","args":[{"a":"b"}],"error":"Invalid workflow folders revision.","error_type":"Error","post":true}
+{"fn":"decodeWorkflowFoldersSnapshot","args":[{"a":{"b":"c"}}],"error":"Invalid workflow folders revision.","error_type":"Error","post":true}
+{"fn":"decodeWorkflowFoldersSnapshot","args":[true],"error":"Invalid workflow folders.","error_type":"Error","post":true}
+{"fn":"decodeWorkflowFoldersSnapshot","args":[0],"error":"Invalid workflow folders.","error_type":"Error","post":true}
+{"fn":"decodeWorkflowFoldersSnapshot","args":["x"],"error":"Invalid workflow folders.","error_type":"Error","post":true}
+{"fn":"decodeWorkflowFoldersSnapshot","args":[null],"error":"Invalid workflow folders.","error_type":"Error","post":true}
+{"fn":"decodeWorkflowFoldersSnapshot","args":[{"2":4,"10":3,"zebra":1,"apple":2,"é":5,"Apple":6}],"error":"Invalid workflow folders revision.","error_type":"Error","post":true}
+{"fn":"decodeWorkflowFoldersSnapshot","args":[{"n":9007199254740992,"f":1e+21,"t":0.1,"neg":-7}],"error":"Invalid workflow folders revision.","error_type":"Error","post":true}
+{"fn":"decodeWorkflowFoldersSnapshot","args":[[3,1,2]],"error":"Invalid workflow folders.","error_type":"Error","post":true}
+{"fn":"parseWorkflowFolderAction","args":[0],"error":"Invalid workflow folder action.","error_type":"Error","post":true}
+{"fn":"parseWorkflowFolderAction","args":["x"],"error":"Invalid workflow folder action.","error_type":"Error","post":true}
+{"fn":"parseWorkflowFolderAction","args":[{}],"error":"Invalid workflow folder action.","error_type":"Error","post":true}
+{"fn":"parseWorkflowFolderAction","args":[null],"error":"Invalid workflow folder action.","error_type":"Error","post":true}
+{"fn":"parseWorkflowFolderAction","args":[[]],"error":"Invalid workflow folder action.","error_type":"Error","post":true}
+{"fn":"parseWorkflowFolderAction","args":[["a",1]],"error":"Invalid workflow folder action.","error_type":"Error","post":true}
+{"fn":"parseWorkflowFolderAction","args":[{"a":{"b":"c"}}],"error":"Invalid workflow folder action.","error_type":"Error","post":true}
+{"fn":"parseWorkflowFolderAction","args":[{"a":"b"}],"error":"Invalid workflow folder action.","error_type":"Error","post":true}
+{"fn":"parseWorkflowFolderAction","args":[true],"error":"Invalid workflow folder action.","error_type":"Error","post":true}
+{"fn":"parseWorkflowFolderAction","args":[{"2":4,"10":3,"zebra":1,"apple":2,"é":5,"Apple":6}],"error":"Invalid workflow folder action.","error_type":"Error","post":true}
+{"fn":"parseWorkflowFolderAction","args":[{"n":9007199254740992,"f":1e+21,"t":0.1,"neg":-7}],"error":"Invalid workflow folder action.","error_type":"Error","post":true}
+{"fn":"parseWorkflowFolderAction","args":[[3,1,2]],"error":"Invalid workflow folder action.","error_type":"Error","post":true}
+{"fn":"workflowFolderName","args":["  Marketing  "],"ok":"Marketing","post":true}
+{"fn":"workflowFolderName","args":[" ﻿"],"error":"Workflow folder change refused: name.","error_type":"WorkflowFolderRefusal","post":true}
+{"fn":"workflowFolderName","args":["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],"error":"Workflow folder change refused: name.","error_type":"WorkflowFolderRefusal","post":true}
+{"fn":"workflowFolderName","args":["😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"],"error":"Workflow folder change refused: name.","error_type":"WorkflowFolderRefusal","post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"place","workflowIds":["a","b"],"folderId":null}],"ok":["a","b"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"f","name":"x"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"create","id":"f","name":"x","workflowIds":["w1"]}],"ok":["w1"],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"rename","folderId":"f","name":"y"}],"ok":[],"post":true}
+{"fn":"workflowFolderActionWorkflowIds","args":[{"type":"delete","folderId":"f"}],"ok":[],"post":true}
+{"fn":"decodeWorkflowFoldersSnapshot","args":[{"revision":3,"folders":[{"id":"f1","name":"A"},{"id":"f1","name":"B"},{"id":"f2","name":"C"}],"placement":{"2":"f1","10":"f2","w1":"f1","w2":"gone"}}],"ok":{"revision":3,"folders":[{"id":"f1","name":"A"},{"id":"f2","name":"C"}],"placement":{"2":"f1","10":"f2","w1":"f1"}},"post":true}
+{"fn":"decodeWorkflowFoldersSnapshot","args":[{"revision":-1,"folders":[],"placement":{}}],"error":"Invalid workflow folders revision.","error_type":"Error","post":true}
+{"fn":"decodeWorkflowFoldersSnapshot","args":[{"revision":1.5,"folders":[],"placement":{}}],"error":"Invalid workflow folders revision.","error_type":"Error","post":true}
+{"fn":"decodeWorkflowFoldersSnapshot","args":[{"revision":0,"folders":[{"id":"","name":"A"}],"placement":{}}],"error":"Invalid workflow folder.","error_type":"Error","post":true}
+{"fn":"decodeWorkflowFoldersSnapshot","args":[{"revision":0,"folders":[{"id":"f","name":""}],"placement":{}}],"error":"Invalid workflow folder name.","error_type":"Error","post":true}
+{"fn":"decodeWorkflowFoldersSnapshot","args":[{"revision":0,"folders":[],"placement":[]}],"error":"Invalid workflow folder placement.","error_type":"Error","post":true}
+{"fn":"decodeWorkflowFoldersSnapshot","args":[{"revision":0,"folders":[],"placement":{"":"f"}}],"error":"Invalid workflow folder workflow.","error_type":"Error","post":true}
+{"fn":"decodeWorkflowFoldersSnapshot","args":[{"revision":0,"folders":[],"placement":{"w":5}}],"error":"Invalid workflow folder.","error_type":"Error","post":true}
+{"fn":"decodeWorkflowFoldersSnapshot","args":[{"revision":0,"folders":"x","placement":{}}],"error":"Invalid workflow folders.","error_type":"Error","post":true}
+{"fn":"decodeWorkflowFoldersSnapshot","args":[[]],"error":"Invalid workflow folders.","error_type":"Error","post":true}
+{"fn":"decodeWorkflowFoldersSnapshot","args":[{"revision":9007199254740991,"folders":[{"id":"f","name":"Long name with spaces  "}],"placement":{"w":"f"}}],"ok":{"revision":9007199254740991,"folders":[{"id":"f","name":"Long name with spaces  "}],"placement":{"w":"f"}},"post":true}
+{"fn":"parseWorkflowFolderAction","args":[{"type":"create","id":"f1","name":"Clients","workflowIds":["w1","w2"]}],"ok":{"type":"create","id":"f1","name":"Clients","workflowIds":["w1","w2"]},"post":true}
+{"fn":"parseWorkflowFolderAction","args":[{"type":"create","id":"f1","name":"Clients"}],"ok":{"type":"create","id":"f1","name":"Clients"},"post":true}
+{"fn":"parseWorkflowFolderAction","args":[{"type":"create","id":"f1","name":"Clients","extra":1}],"error":"Invalid workflow folder action.","error_type":"Error","post":true}
+{"fn":"parseWorkflowFolderAction","args":[{"type":"create","id":"f1","name":"Clients","workflowIds":"w1"}],"error":"Invalid workflow folder workflows.","error_type":"Error","post":true}
+{"fn":"parseWorkflowFolderAction","args":[{"type":"create","id":"f1","name":"Clients","workflowIds":[""]}],"error":"Invalid workflow folder workflow.","error_type":"Error","post":true}
+{"fn":"parseWorkflowFolderAction","args":[{"type":"create","id":"","name":"Clients"}],"error":"Invalid workflow folder.","error_type":"Error","post":true}
+{"fn":"parseWorkflowFolderAction","args":[{"type":"create","id":"f1","name":""}],"error":"Invalid workflow folder name.","error_type":"Error","post":true}
+{"fn":"parseWorkflowFolderAction","args":[{"type":"rename","folderId":"f1","name":"New"}],"ok":{"type":"rename","folderId":"f1","name":"New"},"post":true}
+{"fn":"parseWorkflowFolderAction","args":[{"type":"rename","folderId":3,"name":"New"}],"error":"Invalid workflow folder.","error_type":"Error","post":true}
+{"fn":"parseWorkflowFolderAction","args":[{"type":"delete","folderId":"f1"}],"ok":{"type":"delete","folderId":"f1"},"post":true}
+{"fn":"parseWorkflowFolderAction","args":[{"type":"delete"}],"error":"Invalid workflow folder.","error_type":"Error","post":true}
+{"fn":"parseWorkflowFolderAction","args":[{"type":"place","workflowIds":["w1"],"folderId":null}],"ok":{"type":"place","workflowIds":["w1"],"folderId":null},"post":true}
+{"fn":"parseWorkflowFolderAction","args":[{"type":"place","workflowIds":["w1"],"folderId":"f1"}],"ok":{"type":"place","workflowIds":["w1"],"folderId":"f1"},"post":true}
+{"fn":"parseWorkflowFolderAction","args":[{"type":"place","workflowIds":["w1"]}],"error":"Invalid workflow folder.","error_type":"Error","post":true}
+{"fn":"parseWorkflowFolderAction","args":[{"type":"place","folderId":"f1"}],"error":"Invalid workflow folder workflows.","error_type":"Error","post":true}
+{"fn":"parseWorkflowFolderAction","args":[{"type":"move","folderId":"f1"}],"error":"Invalid workflow folder action.","error_type":"Error","post":true}
+{"fn":"parseWorkflowFolderAction","args":[null],"error":"Invalid workflow folder action.","error_type":"Error","post":true}
+{"fn":"parseWorkflowFolderAction","args":["create"],"error":"Invalid workflow folder action.","error_type":"Error","post":true}
