@@ -336,8 +336,9 @@ fn search(ob: &Ob, p: &Value) -> Result<Value, String> {
     let matches: Vec<Message> = rows
         .into_iter()
         .filter(|m| {
-            let collapsed = m.content.split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_lowercase();
-            m.content.to_ascii_lowercase().contains(&normalized) || collapsed.contains(&normalized)
+            let content = crate::attention::plain(m);
+            let collapsed = content.split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_lowercase();
+            content.to_ascii_lowercase().contains(&normalized) || collapsed.contains(&normalized)
         })
         .filter(|m| !(m.role == "system" && m.content == crate::ob::CONTEXT_RESET))
         .collect();

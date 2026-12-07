@@ -113,7 +113,7 @@ impl Ob {
             .find(|m| !matches!(m.role.as_str(), "event" | "system" | "tool" | crate::routines::ROUTINE_ROLE));
         let preview = last
             .as_ref()
-            .map(|l| crate::providers::short(&l.content, 160))
+            .map(|l| crate::providers::short(&crate::attention::plain(l), 160))
             .unwrap_or_default();
         let mut v = json!({
             "id": a.id,
@@ -125,7 +125,7 @@ impl Ob {
             "model": model_id(a),
             "reasoningEffort": str_of(&m, "reasoningEffort").unwrap_or("medium"),
             "access": m.get("access").and_then(Value::as_str).filter(|a| *a == "workspace").unwrap_or("full"),
-            "threadId": a.session_id.as_deref().and_then(ident).unwrap_or_else(|| format!("thread-{}", a.id)),
+            "threadId": public_thread(a),
             "workspacePath": a.workspace,
             "preview": preview,
             "updatedAt": last.as_ref().map(|l| iso(l.created_at)),
@@ -192,6 +192,7 @@ impl Ob {
                 }
                 v
             }
+            crate::attention::PROMPT_ROLE => return crate::attention::message_json(&id, &m.content, &created),
             _ => return None, // tool lines are summarised into the turn trace
         };
         let _ = agent;
@@ -333,6 +334,7 @@ impl Ob {
                 crate::memories::discard_pending(&self.store.db(), &agent_id);
             }
             RtEvent::TurnEnded { agent_id, turn_id, item_id, status, error, answer } => {
+                crate::attention::clear_for_turn(self, &agent_id, &turn_id, status == "completed");
                 self.last_progress.lock().unwrap_or_else(|e| e.into_inner()).remove(&agent_id);
                 let finished = crate::memories::finish_turn(&self.store.db(), &agent_id, &turn_id, status == "completed");
                 match finished {
@@ -522,6 +524,7 @@ impl Ob {
         self.store.delete_agent(id);
         crate::sidebar_layout::remove_agent(self, id);
         crate::agent_duplicate::forget(id);
+        crate::attention::forget_agent(self, id);
         self.event(json!({"type": "agents-changed", "agents": self.agents()}));
         Ok(Value::Null)
     }
@@ -536,6 +539,7 @@ impl Ob {
             return Err("A mensagem está vazia.".into());
         }
         let reply = crate::message_marks::reply_target(p)?;
+        crate::attention::user_message(self, id);
         let qid = self.store.enqueue(id, "Você", "user", text);
         if let Some(reply) = &reply {
             crate::message_marks::set_queue_reply(&self.store, qid, reply);
@@ -548,6 +552,11 @@ impl Ob {
             "deliveries": [{"id": format!("q{qid}"), "recipientAgentId": id, "status": "queued", "position": position}],
         }))
     }
+}
+
+/// The chat's thread id, as the agent summary gives it (the provider session when there is one).
+pub(crate) fn public_thread(a: &Agent) -> String {
+    a.session_id.as_deref().and_then(ident).unwrap_or_else(|| format!("thread-{}", a.id))
 }
 
 pub(crate) fn valid_seed(s: &str) -> bool {

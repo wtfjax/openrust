@@ -11,6 +11,7 @@ mod agent_folders;
 mod agent_instructions;
 mod agent_settings;
 mod app_channels;
+mod attention;
 mod cli;
 mod conversation_reads;
 mod detect;

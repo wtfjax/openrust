@@ -1,9 +1,13 @@
-//! Claude Code over `claude -p --output-format stream-json`.
+//! Claude Code over `claude -p --input-format stream-json --output-format stream-json`, with the SDK
+//! control protocol (`--permission-prompt-tool stdio`): Claude asks before each tool, and the answer
+//! follows OpenBot's `canUseTool` (claude-client.ts): questions and plan approvals go to the person,
+//! writes outside a workspace-only agent's folders need an approval, and everything else runs.
 
 use super::{Ev, TurnInput, TurnResult, drain_stderr, for_each_json_line, short};
 use crate::proc::{self, Cancel};
 use serde_json::{Value, json};
 use std::io::Write;
+use std::path::{Path, PathBuf};
 
 pub fn run(input: &TurnInput, sink: &mut dyn FnMut(Ev), cancel: &Cancel) -> TurnResult {
     let first = attempt(input, input.agent.session_id.as_deref(), sink, cancel);
@@ -25,7 +29,17 @@ fn attempt(input: &TurnInput, resume: Option<&str>, sink: &mut dyn FnMut(Ev), ca
     let exe = super::resolve_exe(super::def("claude"))?;
     let agent = input.agent;
     let mut cmd = proc::command(&exe);
-    cmd.current_dir(&agent.workspace).args(["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"]);
+    cmd.current_dir(&agent.workspace).args([
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--include-partial-messages",
+        "--permission-prompt-tool",
+        "stdio",
+    ]);
     if super::workspace_only(agent) {
         // Workspace only (claudeWorkspaceSandbox): edits go only to the writable roots, and commands run
         // in Claude's sandbox, which refuses to start where it is not available.
@@ -49,7 +63,8 @@ fn attempt(input: &TurnInput, resume: Option<&str>, sink: &mut dyn FnMut(Ev), ca
         });
         cmd.arg("--settings").arg(json!({ "sandbox": sandbox }).to_string());
     } else {
-        cmd.arg("--dangerously-skip-permissions");
+        // permissionMode "default": every tool asks, and `can_use_tool` lets it run.
+        cmd.args(["--permission-mode", "default"]);
     }
     let system = format!("{}\n{}", super::system_preamble(agent), agent.instructions.trim());
     cmd.arg("--append-system-prompt").arg(system);
@@ -67,9 +82,13 @@ fn attempt(input: &TurnInput, resume: Option<&str>, sink: &mut dyn FnMut(Ev), ca
         .spawn()
         .map_err(|e| format!("Falha ao iniciar o Claude Code: {e}"))?;
     cancel.attach(child.id());
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(input.prompt.as_bytes());
+    let mut stdin = child.stdin.take();
+    if let Some(pipe) = stdin.as_mut() {
+        let message = json!({ "type": "user", "message": { "role": "user", "content": input.prompt } });
+        let _ = writeln!(pipe, "{message}");
+        let _ = pipe.flush();
     }
+    let gate = Gate::new(agent);
     let err_tail = drain_stderr(child.stderr.take().unwrap());
     let stdout = child.stdout.take().unwrap();
 
@@ -78,6 +97,15 @@ fn attempt(input: &TurnInput, resume: Option<&str>, sink: &mut dyn FnMut(Ev), ca
     let mut result: Option<Value> = None;
     for_each_json_line(stdout, |v| {
         match v["type"].as_str().unwrap_or("") {
+            "control_request" => {
+                let reply = control_reply(&gate, &v, cancel);
+                if let Some(pipe) = stdin.as_mut() {
+                    for line in reply {
+                        let _ = writeln!(pipe, "{line}");
+                    }
+                    let _ = pipe.flush();
+                }
+            }
             "system" => {
                 if let Some(sid) = v["session_id"].as_str() {
                     sink(Ev::Session(sid.to_string()));
@@ -136,6 +164,8 @@ fn attempt(input: &TurnInput, resume: Option<&str>, sink: &mut dyn FnMut(Ev), ca
         }
         true
     });
+    // The turn is over: closing the input lets Claude exit.
+    drop(stdin);
     let _ = child.wait();
     let tail = err_tail.join().unwrap_or_default();
 
@@ -157,13 +187,269 @@ fn attempt(input: &TurnInput, resume: Option<&str>, sink: &mut dyn FnMut(Ev), ca
         sink(Ev::Note(format!("passos: {turns} · US$ {cost:.4}")));
     }
     if res["is_error"].as_bool().unwrap_or(false) {
-        let msg = res["result"].as_str().unwrap_or("Erro no Claude Code.").to_string();
-        return Err(msg);
+        let msg = res["result"].as_str().filter(|r| !r.trim().is_empty()).map(String::from);
+        let msg = msg.or_else(|| (!tail.trim().is_empty()).then(|| tail.trim().to_string()));
+        return Err(turn_error(msg.unwrap_or_else(|| "Erro no Claude Code.".into())));
     }
     if text.trim().is_empty() {
         text = res["result"].as_str().unwrap_or("").to_string();
     }
     Ok(text)
+}
+
+/// claudeTurnError: a refused sandbox reads as OpenBot's "claudeNoSandbox" (both wordings of the
+/// Claude CLI: "Sandbox required but unavailable: … Set sandbox.failIfUnavailable=false" and the newer
+/// "sandbox required but unavailable: … refusing to start").
+fn turn_error(text: String) -> String {
+    if text.to_lowercase().contains("sandbox required but unavailable") {
+        return "Claude cannot use a sandbox on this computer, so Workspace only does not work for it. Choose Full access or another provider in the agent settings.".into();
+    }
+    text
+}
+
+// ---- canUseTool -----------------------------------------------------------------------------------
+
+/// The plan approval answers (plan-approval.ts).
+const PLAN_APPROVE: &str = "Approve";
+const PLAN_STOP: &str = "Stop planning";
+const PLAN_MODE_OFF: &str = "Plan mode is off. Do not edit files until the user approves the plan.";
+const PLAN_STOPPED: &str =
+    "The user stopped planning, so plan mode is off. Do not edit files yet. Wait for the user's next message.";
+const PLAN_UNANSWERED: &str = "The user did not answer the plan approval, so plan mode is off. Do not edit files yet. Show the plan to the user and wait for their reply.";
+const WRITE_TOOLS: [&str; 4] = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
+const PROMPT_QUESTION: usize = 2_000;
+
+/// What `canUseTool` needs to know about the agent.
+struct Gate {
+    agent_id: String,
+    cwd: PathBuf,
+    workspace_only: bool,
+    roots: Vec<String>,
+    excluded: Vec<String>,
+}
+
+impl Gate {
+    fn new(agent: &crate::store::Agent) -> Gate {
+        let workspace_only = super::workspace_only(agent);
+        Gate {
+            agent_id: agent.id.clone(),
+            cwd: PathBuf::from(&agent.workspace),
+            workspace_only,
+            roots: if workspace_only { super::writable_roots(agent) } else { Vec::new() },
+            excluded: super::excluded_folders(agent),
+        }
+    }
+}
+
+enum Permission {
+    Allow(Value),
+    Deny(String),
+}
+
+/// The control protocol answer to one `control_request` line, plus any request of ours to send
+/// after it (the plan approval turns plan mode off).
+fn control_reply(gate: &Gate, v: &Value, cancel: &Cancel) -> Vec<Value> {
+    let id = v["request_id"].clone();
+    let request = &v["request"];
+    if request["subtype"] != "can_use_tool" {
+        return vec![json!({ "type": "control_response", "response": { "subtype": "error", "request_id": id, "error": "Unsupported control request." } })];
+    }
+    let tool = request["tool_name"].as_str().unwrap_or_default();
+    let input = request["input"].clone();
+    let mut extra = Vec::new();
+    let permission = can_use_tool(gate, tool, input, cancel, &mut extra);
+    let response = match permission {
+        Permission::Allow(updated) => json!({ "behavior": "allow", "updatedInput": updated }),
+        Permission::Deny(message) => json!({ "behavior": "deny", "message": message }),
+    };
+    let mut out = vec![json!({ "type": "control_response", "response": { "subtype": "success", "request_id": id, "response": response } })];
+    out.extend(extra);
+    out
+}
+
+fn can_use_tool(gate: &Gate, tool: &str, input: Value, cancel: &Cancel, extra: &mut Vec<Value>) -> Permission {
+    if gate.workspace_only {
+        if let Some(path) = write_in_excluded(tool, &input, &gate.cwd, &gate.excluded) {
+            return Permission::Deny(format!(
+                "Workspace only: the user excluded the folder that holds {path}. Do not write there."
+            ));
+        }
+        if let Some(path) = write_outside_roots(tool, &input, &gate.cwd, &gate.roots) {
+            // requestWriteApproval: `item/fileChange/requestApproval`.
+            let reason =
+                format!("Write {path}, outside the agent's workspace, the shared folder and the temporary folders.");
+            let decision = crate::attention::approve(&gate.agent_id, "file-change", json!({ "reason": reason }), cancel);
+            return if decision == "accept" {
+                Permission::Allow(input)
+            } else {
+                Permission::Deny("The user did not allow this write outside the workspace.".into())
+            };
+        }
+    }
+    match tool {
+        "ExitPlanMode" => plan_approval(gate, input, cancel, extra),
+        "AskUserQuestion" => user_input(gate, input, cancel),
+        _ => Permission::Allow(input),
+    }
+}
+
+/// requestUserInput: Claude's questions become the chat's question card.
+fn user_input(gate: &Gate, input: Value, cancel: &Cancel) -> Permission {
+    let raw: Vec<Value> = input["questions"].as_array().into_iter().flatten().filter(|q| q.is_object()).cloned().collect();
+    let questions: Vec<Value> = raw
+        .iter()
+        .enumerate()
+        .map(|(index, q)| {
+            let mut out = json!({
+                "id": format!("question-{index}"),
+                "header": q["header"].as_str().unwrap_or("Question"),
+                "question": q["question"].as_str().unwrap_or("Claude needs more information."),
+            });
+            if q["options"].is_array() {
+                out["options"] = q["options"].clone();
+            }
+            if q["multiSelect"] == true {
+                out["multiSelect"] = json!(true);
+            }
+            out
+        })
+        .collect();
+    let result = crate::attention::ask(&gate.agent_id, &json!({ "questions": questions }), cancel);
+    let note = result["note"].as_str().unwrap_or_default();
+    let mut answers = serde_json::Map::new();
+    for q in &questions {
+        let given: Vec<&str> = result["answers"][q["id"].as_str().unwrap_or_default()]["answers"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        let text = if given.is_empty() { note.to_string() } else { given.join(", ") };
+        answers.insert(q["question"].as_str().unwrap_or_default().to_string(), json!(text));
+    }
+    Permission::Allow(json!({ "questions": input["questions"], "answers": answers }))
+}
+
+/// planApprovalQuestion.
+fn plan_question(plan: &Value) -> Value {
+    let plan = plan.as_str().map(crate::js::trim).unwrap_or_default();
+    let question = if plan.is_empty() {
+        "The agent did not write a plan.".to_string()
+    } else if crate::js::len(plan) > PROMPT_QUESTION {
+        format!("{}…", crate::js::slice(plan, PROMPT_QUESTION - 1))
+    } else {
+        plan.to_string()
+    };
+    json!({
+        "id": "question-0",
+        "header": "Plan approval",
+        "question": question,
+        "detail": "Approve the plan to let the agent build it. To change it, write what to change.",
+        "options": [
+            { "label": PLAN_APPROVE, "description": "The agent starts to build the plan." },
+            { "label": PLAN_STOP, "description": "Plan mode turns off, and the agent waits for your next message." },
+        ],
+    })
+}
+
+/// requestPlanApproval.
+fn plan_approval(gate: &Gate, input: Value, cancel: &Cancel, extra: &mut Vec<Value>) -> Permission {
+    let question = plan_question(&input["plan"]);
+    let result = crate::attention::ask(&gate.agent_id, &json!({ "questions": [question] }), cancel);
+    let chosen = result["answers"]["question-0"]["answers"].as_array().and_then(|l| l.iter().find_map(Value::as_str));
+    let answer = chosen.map(crate::js::trim).unwrap_or_default().to_string();
+    let note = result["note"].as_str().unwrap_or_default();
+    if answer == PLAN_APPROVE {
+        return Permission::Allow(input);
+    }
+    if !answer.is_empty() && answer != PLAN_STOP {
+        return Permission::Deny(format!("The user wants changes to the plan: {answer}"));
+    }
+    extra.push(json!({
+        "type": "control_request",
+        "request_id": uuid::Uuid::new_v4().to_string(),
+        "request": { "subtype": "set_permission_mode", "mode": "default" },
+    }));
+    Permission::Deny(if !answer.is_empty() {
+        PLAN_STOPPED.into()
+    } else if !note.is_empty() {
+        format!("{PLAN_MODE_OFF} {note}")
+    } else {
+        PLAN_UNANSWERED.into()
+    })
+}
+
+fn write_path(input: &Value) -> Option<String> {
+    let v = if input["file_path"].is_null() { &input["notebook_path"] } else { &input["file_path"] };
+    v.as_str().filter(|s| !s.is_empty()).map(String::from)
+}
+
+/// resolveExisting: the real path of the deepest part that exists, with the rest joined back.
+fn resolve_existing(path: &Path) -> PathBuf {
+    if let Ok(real) = std::fs::canonicalize(path) {
+        return plain_path(real);
+    }
+    match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) if parent != path => resolve_existing(parent).join(name),
+        _ => path.to_path_buf(),
+    }
+}
+
+/// Drops Windows' `\\?\` verbatim prefix, which `canonicalize` adds.
+fn plain_path(p: PathBuf) -> PathBuf {
+    let s = p.to_string_lossy();
+    match s.strip_prefix(r"\\?\UNC\") {
+        Some(rest) => PathBuf::from(format!(r"\\{rest}")),
+        None => s.strip_prefix(r"\\?\").map(PathBuf::from).unwrap_or(p.clone()),
+    }
+}
+
+/// isPathInside (Windows paths compare without case, as `path.relative` does there).
+fn inside(root: &Path, target: &Path) -> bool {
+    if cfg!(windows) {
+        let lower = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+        lower(target).starts_with(lower(root))
+    } else {
+        target.starts_with(root)
+    }
+}
+
+/// isClaudeSettingsFile.
+fn claude_settings_file(path: &Path) -> bool {
+    let dir = path.parent().and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned());
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    dir.as_deref() == Some(".claude") && (name == "settings.json" || name == "settings.local.json")
+}
+
+/// claudeWriteOutsideRoots.
+fn write_outside_roots(tool: &str, input: &Value, cwd: &Path, roots: &[String]) -> Option<String> {
+    if !WRITE_TOOLS.contains(&tool) {
+        return None;
+    }
+    let Some(path) = write_path(input) else { return Some("an unknown path".into()) };
+    let target = resolve_existing(&cwd.join(&path));
+    if claude_settings_file(&target) {
+        return Some(path);
+    }
+    let given: Vec<PathBuf> =
+        roots.iter().cloned().chain(super::temporary_paths()).map(PathBuf::from).collect();
+    let allowed = given.iter().flat_map(|root| [root.clone(), resolve_existing(root)]);
+    for root in allowed {
+        if inside(&root, &target) {
+            return None;
+        }
+    }
+    Some(path)
+}
+
+/// claudeWriteInExcluded.
+fn write_in_excluded(tool: &str, input: &Value, cwd: &Path, excluded: &[String]) -> Option<String> {
+    if excluded.is_empty() || !WRITE_TOOLS.contains(&tool) {
+        return None;
+    }
+    let path = write_path(input)?;
+    let target = resolve_existing(&cwd.join(&path));
+    excluded.iter().any(|folder| inside(&resolve_existing(Path::new(folder)), &target)).then_some(path)
 }
 
 /// One readable line for a tool input: command, path, pattern, url…

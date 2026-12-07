@@ -54,6 +54,8 @@ não mostra dados de exemplo:
   GitHub Copilot, Mistral Vibe, Hermes e ACP personalizado).
 - **Detecção real** dos CLIs instalados e das versões. O seletor de modelos mostra só os provedores instalados.
 - **Fila FIFO por agente**, à prova de falhas: se o app fechar no meio de um turno, o item volta para a fila.
+- **Perguntas e aprovação de plano** do Claude no cartão "precisa de você" do OpenBot, com a resposta guardada
+  no chat.
 - **Mensagens entre agentes** com o servidor MCP `openrust mcp` (`list_agents` e `send_message`).
 - **CLI sem interface**: `openrust ask`, `new`, `agents` e `send`.
 - **Uma instância por vez**: abrir de novo só traz a janela aberta para a frente.
@@ -123,12 +125,12 @@ openrust agents
 O contrato entre a interface e o backend do OpenBot tem **1004 canais IPC**
 (`packages/contracts/src/ipc-endpoints.ts`). Portar o OpenBot é responder a cada um deles em Rust.
 
-**257 de 1004 canais (26%) já respondem em Rust.** O andamento canal por canal está em
+**261 de 1004 canais (26%) já respondem em Rust.** O andamento canal por canal está em
 [docs/COVERAGE.md](docs/COVERAGE.md), gerado por `bun ui/coverage.ts`.
 
 | Área | Em Rust | Faltam |
 |---|---:|---:|
-| `agent` (agentes, conversa, fila, rotinas, memórias, pastas…) | 95 | 109 |
+| `agent` (agentes, conversa, fila, rotinas, memórias, pastas, perguntas…) | 99 | 105 |
 | `app` | 37 | 37 |
 | `servers` | 7 | 48 |
 | `host-admin` | 7 | 47 |
@@ -144,9 +146,9 @@ O que cada parte já em Rust faz, com as lacunas de cada uma, está em [docs/ROA
 
 Em ordem de prioridade:
 
-1. **Aprovações e perguntas do agente** (`agent:respond-to-approval`, `respond-to-prompt`,
-   `read-pending-approval`, `list-pending-prompts`). Sem elas, a opção "Perguntar antes" não tem efeito, e a
-   ferramenta de perguntas do agente (`AskUserQuestion`) e a aprovação de plano não aparecem. *Em andamento.*
+1. **"Perguntar antes" no Codex.** As perguntas e aprovações já funcionam no Claude: a ferramenta de
+   perguntas (`AskUserQuestion`), a aprovação de plano e as gravações fora da pasta no modo "Somente o espaço
+   de trabalho". O Codex precisa rodar pelo `codex app-server`, como no OpenBot, para pedir aprovações.
 2. **Modelos reserva**: hoje são salvos, mas ainda não entram em uso quando o limite de uso acaba.
 3. **Restante dos canais `agent:*`**:
    - tarefas;

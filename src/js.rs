@@ -28,6 +28,21 @@ pub fn len(s: &str) -> usize {
     s.encode_utf16().count()
 }
 
+/// `String.prototype.slice(0, n)`: the first `n` UTF-16 code units. A surrogate pair cut in half
+/// is dropped, since a Rust string cannot hold a lone surrogate.
+pub fn slice(s: &str, n: usize) -> String {
+    let mut units = 0;
+    let mut out = String::new();
+    for c in s.chars() {
+        units += c.len_utf16();
+        if units > n {
+            break;
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// A line terminator, which a JavaScript `.` does not match.
 pub fn is_line_end(c: char) -> bool {
     matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}')

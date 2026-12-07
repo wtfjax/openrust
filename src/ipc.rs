@@ -39,6 +39,7 @@ impl Backend {
         );
         let ob = Ob::new(store.clone(), rt, emit);
         let _ = ob_cell.set(ob.clone());
+        crate::attention::init(ob.clone());
         crate::personality::load(&store);
         crate::memories::init(store.clone());
         crate::routines::start(ob.clone());
@@ -175,6 +176,9 @@ impl Backend {
             return result;
         }
         if let Some(result) = crate::agent_duplicate::handle(&self.ob, channel, &payload) {
+            return result;
+        }
+        if let Some(result) = crate::attention::handle(&self.ob, channel, &payload) {
             return result;
         }
         if let Some(result) = crate::sidebar::handle(&self.ob, channel, &payload) {

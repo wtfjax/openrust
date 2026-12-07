@@ -130,14 +130,15 @@ pub fn snapshot(ob: &Ob) -> Value {
         .iter()
         .map(|(agent, turn)| json!({ "agentId": agent, "turnId": turn }))
         .collect();
+    let (complete, prompts, approvals) = crate::attention::runtime_attention();
     json!({
         "agents": roster,
         "activeTurns": active,
         "work": work(ob, &agents),
         "latestMessages": latest,
-        "attentionComplete": true,
-        "pendingPrompts": [],
-        "pendingApprovals": [],
+        "attentionComplete": complete,
+        "pendingPrompts": prompts,
+        "pendingApprovals": approvals,
         "pendingBrowserTakeovers": [],
         "failedTurns": failed,
         "usageLimits": [],
