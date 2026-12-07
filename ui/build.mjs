@@ -26,6 +26,8 @@ if (!existsSync(join(ui, "node_modules", "@tauri-apps", "api"))) {
 run("bun", [join(ui, "gen-defaults.ts")], upstream);
 // OpenBot's Store catalog (agents and skills), built offline from OpenBot's own files.
 run("bun", [join(ui, "gen-catalog.ts")], upstream, { TZ: "UTC" });
+// The pieces of OpenBot's chat visual document, for the openbot-visual protocol.
+run("bun", [join(ui, "gen-visual.ts")], upstream);
 copyFileSync(join(ui, "vite.openrust.config.ts"), join(upstream, "vite.openrust.config.ts"));
 const vite = join(upstream, "node_modules", ".bin", process.platform === "win32" ? "vite.exe" : "vite");
 const args = mode === "dev" ? ["--config", "vite.openrust.config.ts"] : ["build", "--config", "vite.openrust.config.ts"];

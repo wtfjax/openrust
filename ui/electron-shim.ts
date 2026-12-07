@@ -14,12 +14,12 @@ const fakeEvent = { sender: null };
 void listen<{ channel: string; value: unknown }>("openbot-ipc", (e) => {
   const set = listeners.get(e.payload.channel);
   if (!set) return;
+  const value = decodeBytes(e.payload.value);
   for (const handler of [...set]) {
     try {
-      handler(fakeEvent, e.payload.value);
+      handler(fakeEvent, value);
     } catch (error) {
-      const value = e.payload.value as { event?: { type?: unknown } } | null;
-      const kind = value?.event?.type ?? "";
+      const kind = (value as { event?: { type?: unknown } } | null)?.event?.type ?? "";
       console.error(`[openrust] listener for ${e.payload.channel} ${String(kind)} failed`, error);
     }
   }
@@ -49,9 +49,28 @@ function encodeBytes(value: unknown): unknown {
   return value;
 }
 
+function fromBase64(text: string): Uint8Array {
+  const binary = atob(text);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+// The way back: { __openrustBytes } from Rust (file previews) becomes a Uint8Array again.
+function decodeBytes(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(decodeBytes);
+  if (value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
+    const record = value as Record<string, unknown>;
+    const keys = Object.keys(record);
+    if (keys.length === 1 && typeof record.__openrustBytes === "string") return fromBase64(record.__openrustBytes);
+    for (const key of keys) record[key] = decodeBytes(record[key]);
+  }
+  return value;
+}
+
 export const ipcRenderer = {
   invoke(channel: string, ...args: unknown[]): Promise<unknown> {
-    return invoke("openbot_ipc", { channel, args: args.map(encodeBytes) }).catch((error: unknown) => {
+    return invoke("openbot_ipc", { channel, args: args.map(encodeBytes) }).then(decodeBytes, (error: unknown) => {
       if (debug()) console.warn(`[openrust] ${channel} failed:`, error);
       throw new Error(typeof error === "string" ? error : String(error));
     });

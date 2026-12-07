@@ -3,11 +3,11 @@
 Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 (`packages/contracts/src/ipc-endpoints.ts`) que o backend em Rust responde.
 
-**261 de 1004 canais (26%).**
+**268 de 1004 canais (27%).**
 
 | Área | Em Rust | Faltam |
 |---|---:|---:|
-| `agent` | 99 | 105 |
+| `agent` | 106 | 98 |
 | `messaging` | 4 | 60 |
 | `servers` | 7 | 48 |
 | `host-admin` | 7 | 47 |
@@ -139,13 +139,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `agent:open-attachment`
 - `agent:stop-attachment-download`
 - `agent:attachment-download`
-- `agent:open-shared-file`
-- `agent:open-workspace-file`
-- `agent:preview-shared-file`
-- `agent:preview-workspace-file`
-- `agent:release-file-preview`
-- `agent:add-preview-page`
-- `agent:list-workspace-directory`
 - `agent:import-attachments`
 - `agent:attachment-import-progress`
 - `agent:admin:preview-template`

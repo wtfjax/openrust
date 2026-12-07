@@ -64,6 +64,9 @@ não mostra dados de exemplo:
   - sem troca automática, o agente espera, com o horário de reinício na barra lateral e o cartão do OpenBot
     para enviar a mensagem a outro modelo;
   - quando o limite termina, o agente volta ao próprio modelo, com a nota da troca no chat.
+- **Arquivos do agente**: o painel "Arquivos" do OpenBot navega pela pasta do agente e mostra a
+  pré-visualização de páginas HTML (com o tema do app e as imagens ao lado), PDF, markdown, imagens e texto.
+  Também abre, mostra no Explorador ou baixa cada arquivo.
 - **Mensagens entre agentes** com o servidor MCP `openrust mcp` (`list_agents` e `send_message`).
 - **CLI sem interface**: `openrust ask`, `new`, `agents` e `send`.
 - **Uma instância por vez**: abrir de novo só traz a janela aberta para a frente.
@@ -133,7 +136,7 @@ openrust agents
 O contrato entre a interface e o backend do OpenBot tem **1004 canais IPC**
 (`packages/contracts/src/ipc-endpoints.ts`). Portar o OpenBot é responder a cada um deles em Rust.
 
-**261 de 1004 canais (26%) já respondem em Rust.** O andamento canal por canal está em
+**268 de 1004 canais (27%) já respondem em Rust.** O andamento canal por canal está em
 [docs/COVERAGE.md](docs/COVERAGE.md), gerado por `bun ui/coverage.ts`.
 
 | Área | Em Rust | Faltam |
@@ -156,7 +159,7 @@ Em ordem de prioridade:
 
 1. **Restante dos canais `agent:*`**:
    - tarefas;
-   - anexos e arquivos da pasta do agente;
+   - anexos no chat (escolher, colar, enviar ao provedor e abrir) e a lista de arquivos do chat;
    - canais compartilhados entre agentes;
    - regras de notificação;
    - perfis de navegador e proxies;

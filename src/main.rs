@@ -50,6 +50,7 @@ mod workflow_folders;
 mod workflow_graph;
 mod workflow_runs;
 mod workflows;
+mod workspace_files;
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -148,6 +149,15 @@ fn main() {
                 }
                 response.body(body).unwrap_or_default()
             }
+        })
+        // File preview pages (OpenBot's `openbot-visual:` protocol).
+        .register_uri_scheme_protocol("openbot-visual", |_ctx, request| {
+            let served = workspace_files::serve(request.method().as_str(), &request.uri().to_string());
+            let mut response = tauri::http::Response::builder().status(served.status);
+            for (name, value) in served.headers {
+                response = response.header(name, value);
+            }
+            response.body(served.body).unwrap_or_default()
         })
         .setup(move |app| {
             if bench {

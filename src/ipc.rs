@@ -194,6 +194,9 @@ impl Backend {
         if let Some(result) = crate::app_channels::handle(self, channel, &payload) {
             return result;
         }
+        if let Some(result) = crate::workspace_files::handle(self, channel, &payload) {
+            return result;
+        }
         if let Some(result) = crate::prefs::handle(self, channel, &payload) {
             return result;
         }

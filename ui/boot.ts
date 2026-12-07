@@ -35,6 +35,28 @@ window.addEventListener("error", (e) => report("error", [e.error ?? e.message]))
 window.addEventListener("unhandledrejection", (e) => report("error", ["unhandled rejection", e.reason]));
 
 
+// OpenBot serves file preview pages at openbot-visual://preview/<id>. WebView2 reaches a custom
+// protocol at http://<scheme>.localhost/, so iframes that load such a page get that address.
+const VISUAL = /^openbot-visual:\/\//u;
+const visualAddress = (value: string) => value.replace(VISUAL, "http://openbot-visual.localhost/");
+if (navigator.userAgent.includes("Windows")) {
+  const src = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "src");
+  if (src?.set && src.get) {
+    const set = src.set;
+    Object.defineProperty(HTMLIFrameElement.prototype, "src", {
+      ...src,
+      set(this: HTMLIFrameElement, value: string) {
+        set.call(this, visualAddress(String(value)));
+      },
+    });
+  }
+  const setAttribute = Element.prototype.setAttribute;
+  Element.prototype.setAttribute = function (this: Element, name: string, value: string) {
+    const shown = this instanceof HTMLIFrameElement && name.toLowerCase() === "src" ? visualAddress(String(value)) : value;
+    setAttribute.call(this, name, shown);
+  };
+}
+
 // OpenBot's promo cards and prompts (mobile app, Chrome extension, OpenBot's
 // Discord/X community, "star us on GitHub", "share on social media") point to
 // OpenBot's own services and pages: keep them closed in OpenRust.

@@ -32,7 +32,7 @@
         "media-src": "'self' blob:",
         "connect-src": "'self' ipc: http://ipc.localhost",
         "object-src": "'none'",
-        "frame-src": "'self'",
+        "frame-src": "'self' http://openbot-visual.localhost openbot-visual:",
         "base-uri": "'none'"
       },
       "dangerousDisableAssetCspModification": [
