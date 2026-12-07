@@ -48,6 +48,8 @@ pub struct Agent {
     pub command: String,
     pub created_at: i64,
     pub position: i64,
+    /// OpenBot interface fields (avatar, title, description, reasoning…) as JSON.
+    pub meta: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -59,6 +61,9 @@ pub struct Message {
     pub author: String,
     pub content: String,
     pub created_at: i64,
+    /// Id the renderer already knows this message by (the queue delivery
+    /// `q<id>` for user messages), so its optimistic copy is replaced.
+    pub ext_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -118,7 +123,19 @@ CREATE TABLE IF NOT EXISTS settings (
 PRAGMA user_version = 1;
 "#;
 
-const AGENT_COLS: &str = "id, name, provider, model, instructions, workspace, session_id, paused, endpoint, api_key, command, created_at, position";
+const AGENT_COLS: &str = "id, name, provider, model, instructions, workspace, session_id, paused, endpoint, api_key, command, created_at, position, meta";
+
+fn migrate(conn: &Connection) {
+    let has_meta = conn
+        .prepare("SELECT meta FROM agents LIMIT 0")
+        .is_ok();
+    if !has_meta {
+        let _ = conn.execute_batch("ALTER TABLE agents ADD COLUMN meta TEXT NOT NULL DEFAULT '{}'");
+    }
+    if conn.prepare("SELECT ext_id FROM messages LIMIT 0").is_err() {
+        let _ = conn.execute_batch("ALTER TABLE messages ADD COLUMN ext_id TEXT");
+    }
+}
 
 fn row_agent(r: &rusqlite::Row) -> rusqlite::Result<Agent> {
     Ok(Agent {
@@ -135,6 +152,7 @@ fn row_agent(r: &rusqlite::Row) -> rusqlite::Result<Agent> {
         command: r.get(10)?,
         created_at: r.get(11)?,
         position: r.get(12)?,
+        meta: r.get(13)?,
     })
 }
 
@@ -144,6 +162,7 @@ impl Store {
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;")?;
         conn.execute_batch(SCHEMA)?;
+        migrate(&conn);
         Ok(Store { conn: Mutex::new(conn) })
     }
 
@@ -151,6 +170,7 @@ impl Store {
     pub fn memory() -> Store {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(SCHEMA).unwrap();
+        migrate(&conn);
         Store { conn: Mutex::new(conn) }
     }
 
@@ -209,10 +229,11 @@ impl Store {
             .query_row("SELECT COALESCE(MAX(position),0)+1 FROM agents", [], |r| r.get(0))
             .unwrap_or(0);
         db.execute(
-            &format!("INSERT INTO agents ({AGENT_COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)"),
+            &format!("INSERT INTO agents ({AGENT_COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)"),
             params![
                 a.id, a.name, a.provider, a.model, a.instructions, a.workspace, a.session_id,
-                a.paused as i64, a.endpoint, a.api_key, a.command, a.created_at, pos
+                a.paused as i64, a.endpoint, a.api_key, a.command, a.created_at, pos,
+                if a.meta.is_empty() { "{}" } else { a.meta.as_str() }
             ],
         )?;
         Ok(())
@@ -221,10 +242,11 @@ impl Store {
     pub fn update_agent(&self, a: &Agent) -> rusqlite::Result<()> {
         self.db().execute(
             "UPDATE agents SET name=?2, provider=?3, model=?4, instructions=?5, workspace=?6, session_id=?7,
-             paused=?8, endpoint=?9, api_key=?10, command=?11 WHERE id=?1",
+             paused=?8, endpoint=?9, api_key=?10, command=?11, meta=?12 WHERE id=?1",
             params![
                 a.id, a.name, a.provider, a.model, a.instructions, a.workspace, a.session_id,
-                a.paused as i64, a.endpoint, a.api_key, a.command
+                a.paused as i64, a.endpoint, a.api_key, a.command,
+                if a.meta.is_empty() { "{}" } else { a.meta.as_str() }
             ],
         )?;
         Ok(())
@@ -243,19 +265,13 @@ impl Store {
             .execute("UPDATE agents SET session_id=?2 WHERE id=?1", params![id, session]);
     }
 
-    pub fn set_paused(&self, id: &str, paused: bool) {
-        let _ = self
-            .db()
-            .execute("UPDATE agents SET paused=?2 WHERE id=?1", params![id, paused as i64]);
-    }
-
     // ---- messages -----------------------------------------------------------
 
     pub fn messages(&self, agent_id: &str, limit: usize) -> Vec<Message> {
         let db = self.db();
         let mut st = db
             .prepare(
-                "SELECT id, agent_id, role, author, content, created_at FROM
+                "SELECT id, agent_id, role, author, content, created_at, ext_id FROM
                  (SELECT * FROM messages WHERE agent_id=?1 ORDER BY id DESC LIMIT ?2) ORDER BY id",
             )
             .unwrap();
@@ -267,6 +283,7 @@ impl Store {
                 author: r.get(3)?,
                 content: r.get(4)?,
                 created_at: r.get(5)?,
+                ext_id: r.get(6)?,
             })
         })
         .map(|rows| rows.filter_map(Result::ok).collect())
@@ -274,10 +291,14 @@ impl Store {
     }
 
     pub fn add_message(&self, agent_id: &str, role: &str, author: &str, content: &str) -> i64 {
+        self.add_message_ext(agent_id, role, author, content, None)
+    }
+
+    pub fn add_message_ext(&self, agent_id: &str, role: &str, author: &str, content: &str, ext_id: Option<&str>) -> i64 {
         let db = self.db();
         let _ = db.execute(
-            "INSERT INTO messages (agent_id, role, author, content, created_at) VALUES (?1,?2,?3,?4,?5)",
-            params![agent_id, role, author, content, now_ms()],
+            "INSERT INTO messages (agent_id, role, author, content, created_at, ext_id) VALUES (?1,?2,?3,?4,?5,?6)",
+            params![agent_id, role, author, content, now_ms(), ext_id],
         );
         db.last_insert_rowid()
     }

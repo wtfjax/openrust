@@ -15,6 +15,8 @@ const HISTORY: usize = 40;
 #[derive(Clone)]
 pub struct Live {
     pub started: Instant,
+    pub turn_id: String,
+    pub item_id: i64,
     pub text: String,
     pub thought: String,
     pub tools: Vec<String>,
@@ -22,7 +24,18 @@ pub struct Live {
     pub cancel: Cancel,
 }
 
-pub type Repaint = Arc<dyn Fn() + Send + Sync>;
+/// What changed, so the interface can refresh just that.
+#[derive(Clone, Debug)]
+pub enum RtEvent {
+    /// Database changed (agents, queue or messages), possibly by another process.
+    Changed,
+    TurnStarted { agent_id: String },
+    /// Streaming text, reasoning, tool lines or notes changed.
+    Progress { agent_id: String },
+    TurnEnded { agent_id: String, turn_id: String, status: &'static str },
+}
+
+pub type Repaint = Arc<dyn Fn(RtEvent) + Send + Sync>;
 
 pub struct Runtime {
     pub store: Arc<Store>,
@@ -52,14 +65,9 @@ impl Runtime {
         rt
     }
 
-    /// Bumped on every change the UI should reload from the database.
-    pub fn version(&self) -> u64 {
-        self.version.load(Ordering::SeqCst)
-    }
-
     pub fn changed(&self) {
         self.version.fetch_add(1, Ordering::SeqCst);
-        (self.repaint)();
+        (self.repaint)(RtEvent::Changed);
     }
 
     pub fn notify(&self) {
@@ -108,6 +116,8 @@ impl Runtime {
                         agent.id.clone(),
                         Live {
                             started: Instant::now(),
+                            turn_id: format!("turn-{}", item.id),
+                            item_id: item.id,
                             text: String::new(),
                             thought: String::new(),
                             tools: Vec::new(),
@@ -115,6 +125,7 @@ impl Runtime {
                             cancel: Cancel::default(),
                         },
                     );
+                    (self.repaint)(RtEvent::TurnStarted { agent_id: agent.id.clone() });
                     std::thread::spawn(move || rt.run_item(item));
                 }
             }
@@ -134,23 +145,26 @@ impl Runtime {
         if let Some(l) = self.live.lock().unwrap_or_else(|e| e.into_inner()).get_mut(agent_id) {
             f(l);
         }
-        (self.repaint)();
+        (self.repaint)(RtEvent::Progress { agent_id: agent_id.to_string() });
     }
 
     fn run_item(self: Arc<Self>, item: QueueItem) {
         let id = item.agent_id.clone();
-        let Some(agent) = self.store.agent(&id) else {
+        let Some(mut agent) = self.store.agent(&id) else {
             self.store.finish_item(item.id);
             self.live.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
             return;
         };
+        if agent.model == "default" {
+            agent.model.clear();
+        }
         let history = self.store.messages(&id, HISTORY);
         let (role, prompt) = if item.kind == "agent" {
             ("agent", format!("[Message from {}]\n{}", item.author, item.content))
         } else {
             ("user", item.content.clone())
         };
-        self.store.add_message(&id, role, &item.author, &item.content);
+        self.store.add_message_ext(&id, role, &item.author, &item.content, Some(&format!("q{}", item.id)));
         self.changed();
 
         let cancel = self
@@ -167,6 +181,13 @@ impl Runtime {
             Ev::Session(s) => store.set_session(&id, Some(&s)),
         };
         let result = providers::run_turn(&input, &mut sink, &cancel);
+        let status: &'static str = if cancel.is_cancelled() {
+            "interrupted"
+        } else if result.is_err() {
+            "failed"
+        } else {
+            "completed"
+        };
 
         let live = self.live(&id);
         if let Some(l) = &live {
@@ -192,8 +213,15 @@ impl Runtime {
             }
         }
         self.store.finish_item(item.id);
-        self.live.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
-        self.changed();
+        let turn_id = self
+            .live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&id)
+            .map(|l| l.turn_id)
+            .unwrap_or_default();
+        self.version.fetch_add(1, Ordering::SeqCst);
+        (self.repaint)(RtEvent::TurnEnded { agent_id: id.clone(), turn_id, status });
         self.notify();
     }
 }

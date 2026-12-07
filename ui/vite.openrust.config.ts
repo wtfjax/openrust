@@ -1,0 +1,82 @@
+// OpenRust build of OpenBot's renderer. Copied into the OpenBot checkout
+// (`upstream/`) by ui/build.mjs, so plugins resolve from its node_modules.
+import { resolve } from "node:path";
+import solidPlugin from "@solidjs/vite-plugin";
+import tailwindcss from "@tailwindcss/vite";
+import { defineConfig } from "vite";
+import { lazyLanguageCatalogs } from "./packages/i18n/src/vite-plugin";
+
+const ui = resolve(__dirname, "../ui");
+
+// Interface texts say "OpenRust" instead of "OpenBot" (translation catalogs only;
+// identifiers, storage keys and links are untouched).
+function openRustName() {
+  return {
+    name: "openrust-name",
+    enforce: "pre" as const,
+    resolveId(source: string, importer: string | undefined) {
+      // OpenBot's logo -> OpenRust's mark.
+      if (source === "./AppLogo" && importer?.replaceAll("\\", "/").includes("/packages/brand/src/")) {
+        return resolve(ui, "brand/AppLogo.tsx");
+      }
+      return null;
+    },
+    transform(code: string, id: string) {
+      const path = id.replaceAll("\\", "/");
+      if (!path.includes("/packages/i18n/src/messages/")) return null;
+      // OpenRust has no analytics service: say so where OpenBot describes its own.
+      const noAnalytics = path.includes("/messages/pt/")
+        ? "O OpenRust não envia dados de uso para nenhum serviço. Esta opção não tem efeito."
+        : "OpenRust sends no usage data to any service. This option has no effect.";
+      const renamed = code
+        .replace(
+          /("settings\.analytics\.(?:description|webDescription)":\s*)"(?:[^"\\]|\\.)*"/g,
+          `$1${JSON.stringify(noAnalytics)}`,
+        )
+        .replace(/\bOpenBot\b(?![.-]run)/g, "OpenRust");
+      return { code: renamed, map: null };
+    },
+  };
+}
+
+export default defineConfig({
+  root: resolve(__dirname, "src/renderer"),
+  base: "./",
+  define: { __OPENBOT_PERF_PROBES__: "false" },
+  plugins: [
+    solidPlugin({ performanceTracks: false, observe: false }),
+    tailwindcss({ optimize: false }),
+    lazyLanguageCatalogs(),
+    openRustName(),
+  ],
+  optimizeDeps: {
+    exclude: ["@norbert_bodziony/bloub", "@norbert_bodziony/bloub/plush"],
+  },
+  resolve: {
+    dedupe: ["solid-js", "@solidjs/web"],
+    alias: [
+      { find: /^electron$/, replacement: resolve(ui, "electron-shim.ts") },
+      { find: /^@openbot-preload$/, replacement: resolve(__dirname, "src/preload/index.ts") },
+      { find: /^@openbot-mock$/, replacement: resolve(__dirname, "src/renderer/src/preview/mock-openbot.ts") },
+      { find: /^@openbot-renderer$/, replacement: resolve(__dirname, "src/renderer/src/index.tsx") },
+      // No analytics: OpenBot's OpenPanel client is replaced by a no-op.
+      { find: /^@openpanel\/web$/, replacement: resolve(ui, "stubs/openpanel.ts") },
+      { find: /^@tauri-apps\/api\/(.*)$/, replacement: resolve(ui, "node_modules/@tauri-apps/api/$1.js") },
+      // index.html loads /src/index.tsx; boot through OpenRust's entry instead.
+      { find: /^\/src\/index\.tsx$/, replacement: resolve(ui, "entry.ts") },
+    ],
+  },
+  server: { port: 5173, strictPort: true, fs: { allow: [__dirname, ui] } },
+  build: {
+    outDir: resolve(ui, "dist"),
+    emptyOutDir: true,
+    target: "es2022",
+    chunkSizeWarningLimit: 10_000,
+    rolldownOptions: {
+      input: { index: resolve(__dirname, "src/renderer/index.html") },
+      // Everything the interface needs at startup goes into one file: the
+      // webview then makes a handful of requests instead of ~500.
+      output: { codeSplitting: { groups: [{ name: "app", tags: ["$initial"] }] } },
+    },
+  },
+});

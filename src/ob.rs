@@ -1,0 +1,496 @@
+//! OpenBot protocol adapter: answers OpenBot's agent/conversation/queue IPC
+//! channels from OpenRust's store, queue and provider runtime, in the exact
+//! shapes OpenBot's renderer validates (packages/contracts/src/ipc-*.ts).
+
+use crate::runtime::{Live, Runtime, RtEvent};
+use crate::store::{Agent, Message, Store, new_id, now_ms};
+use serde_json::{Map, Value, json};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+pub const LOCAL_SERVER: &str = "local";
+const PAGE: usize = 200;
+const CONTEXT_RESET: &str = "context-reset";
+
+pub struct Ob {
+    pub store: Arc<Store>,
+    pub rt: Arc<Runtime>,
+    emit: crate::ipc::Emit,
+    revision: AtomicU64,
+    last_progress: Mutex<HashMap<String, Instant>>,
+}
+
+/// RFC 3339 UTC timestamp from Unix milliseconds (no chrono dependency).
+pub fn iso(ms: i64) -> String {
+    let secs = ms.div_euclid(1000);
+    let millis = ms.rem_euclid(1000);
+    let days = secs.div_euclid(86_400);
+    let sod = secs.rem_euclid(86_400);
+    // Civil-from-days (Howard Hinnant).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{millis:03}Z",
+        sod / 3600,
+        (sod % 3600) / 60,
+        sod % 60
+    )
+}
+
+fn meta(a: &Agent) -> Map<String, Value> {
+    serde_json::from_str::<Value>(&a.meta)
+        .ok()
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default()
+}
+
+fn str_of<'a>(m: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
+    m.get(key).and_then(Value::as_str)
+}
+
+fn model_id(a: &Agent) -> String {
+    let m = a.model.trim();
+    let valid = !m.is_empty()
+        && m.len() <= 160
+        && m.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
+        && m.chars().all(|c| c.is_ascii_alphanumeric() || "._:/[],=-".contains(c));
+    if valid { m.to_string() } else { "default".to_string() }
+}
+
+fn ident(s: &str) -> Option<String> {
+    let t = s.trim();
+    (!t.is_empty() && t.len() <= 128).then(|| t.to_string())
+}
+
+fn message_id(m: &Message) -> String {
+    m.ext_id.clone().unwrap_or_else(|| format!("m{}", m.id))
+}
+
+impl Ob {
+    pub fn new(store: Arc<Store>, rt: Arc<Runtime>, emit: crate::ipc::Emit) -> Arc<Ob> {
+        Arc::new(Ob {
+            store,
+            rt,
+            emit,
+            revision: AtomicU64::new(now_ms() as u64),
+            last_progress: Mutex::new(HashMap::new()),
+        })
+    }
+
+    fn next_revision(&self) -> u64 {
+        self.revision.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// Emits any renderer event channel (e.g. a preference change).
+    pub fn emit_channel(&self, channel: &str, value: Value) {
+        (self.emit)(channel, value);
+    }
+
+    pub fn event(&self, event: Value) {
+        (self.emit)("agent:event", json!({ "serverId": LOCAL_SERVER, "event": event }));
+    }
+
+    // ---- shapes ---------------------------------------------------------------
+
+    pub fn summary(&self, a: &Agent) -> Value {
+        let m = meta(a);
+        let last = self.store.messages(&a.id, 1).into_iter().next();
+        let preview = last
+            .as_ref()
+            .map(|l| crate::providers::short(&l.content, 160))
+            .unwrap_or_default();
+        let mut v = json!({
+            "id": a.id,
+            "name": crate::providers::short(&a.name, 80),
+            "title": str_of(&m, "title").unwrap_or(""),
+            "description": str_of(&m, "description").unwrap_or(""),
+            "notifications": m.get("notifications").and_then(Value::as_bool).unwrap_or(true),
+            "provider": a.provider,
+            "model": model_id(a),
+            "reasoningEffort": str_of(&m, "reasoningEffort").unwrap_or("medium"),
+            "access": "full",
+            "threadId": a.session_id.as_deref().and_then(ident).unwrap_or_else(|| format!("thread-{}", a.id)),
+            "workspacePath": a.workspace,
+            "preview": preview,
+            "updatedAt": last.as_ref().map(|l| iso(l.created_at)),
+            "avatarSeed": str_of(&m, "avatarSeed").filter(|s| valid_seed(s)).map(String::from).unwrap_or_else(|| a.id.clone()),
+            "avatarHue": m.get("avatarHue").cloned().unwrap_or(Value::Null),
+            "avatarUrl": Value::Null,
+        });
+        let obj = v.as_object_mut().unwrap();
+        for key in ["avatarColor", "chatColor", "fastMode", "busyMessageMode", "memory", "computerUse"] {
+            if let Some(x) = m.get(key) {
+                if !x.is_null() {
+                    obj.insert(key.into(), x.clone());
+                }
+            }
+        }
+        v
+    }
+
+    pub fn agents(&self) -> Value {
+        Value::Array(self.store.agents().iter().map(|a| self.summary(a)).collect())
+    }
+
+    fn convert(&self, agent: &Agent, m: &Message, turn: &str) -> Option<Value> {
+        let created = iso(m.created_at);
+        let id = message_id(m);
+        let v = match m.role.as_str() {
+            "user" => json!({"id": id, "author": "user", "source": "user", "text": m.content, "createdAt": created, "status": "completed"}),
+            "agent" => {
+                let sender = self.store.agent_by_name(&m.author).map(|a| a.id);
+                let mut v = json!({"id": id, "author": "agent", "source": "agent", "text": m.content, "createdAt": created, "status": "completed"});
+                if let Some(s) = sender {
+                    v["senderAgentId"] = json!(s);
+                }
+                v
+            }
+            "assistant" => json!({"id": id, "turnId": turn, "author": "assistant", "source": "assistant", "text": m.content, "createdAt": created, "status": "completed"}),
+            "error" => json!({"id": id, "turnId": turn, "author": "assistant", "source": "assistant", "text": m.content, "createdAt": created, "status": "failed"}),
+            "system" if m.content == CONTEXT_RESET => json!({"id": id, "author": "system", "source": "system", "text": "Contexto limpo.", "createdAt": created, "status": "completed", "itemType": CONTEXT_RESET}),
+            "system" => json!({"id": id, "author": "system", "source": "system", "text": m.content, "createdAt": created, "status": "completed"}),
+            _ => return None, // tool lines are summarised into the turn trace
+        };
+        let _ = agent;
+        Some(v)
+    }
+
+    fn messages(&self, agent: &Agent, live: Option<&Live>) -> Vec<Value> {
+        let rows = self.store.messages(&agent.id, PAGE);
+        let mut out = Vec::with_capacity(rows.len() + 1);
+        let mut turn = String::new();
+        for m in &rows {
+            if m.role == "user" || m.role == "agent" {
+                turn = format!("turn-m{}", m.id);
+            }
+            if let Some(v) = self.convert(agent, m, &turn) {
+                out.push(v);
+            }
+        }
+        if let Some(l) = live {
+            if !l.text.is_empty() {
+                out.push(json!({
+                    "id": format!("live-{}", l.turn_id),
+                    "turnId": l.turn_id,
+                    "author": "assistant",
+                    "source": "assistant",
+                    "text": l.text,
+                    "createdAt": iso(now_ms() - l.started.elapsed().as_millis() as i64),
+                    "status": "streaming",
+                }));
+            }
+        }
+        out
+    }
+
+    pub fn snapshot(&self, agent_id: &str) -> Value {
+        let Some(agent) = self.store.agent(agent_id) else {
+            return json!({"agentId": agent_id, "threadId": Value::Null, "activeTurnId": Value::Null, "revision": self.next_revision(), "messages": []});
+        };
+        let live = self.rt.live(agent_id);
+        json!({
+            "agentId": agent_id,
+            "threadId": format!("thread-{agent_id}"),
+            "activeTurnId": live.as_ref().map(|l| l.turn_id.clone()),
+            "revision": self.next_revision(),
+            "messages": self.messages(&agent, live.as_ref()),
+        })
+    }
+
+    pub fn queue(&self, agent_id: &str) -> Value {
+        let live = self.rt.live(agent_id);
+        let mut deliveries = Vec::new();
+        if let Some(l) = &live {
+            deliveries.push(json!({
+                "id": format!("q{}", l.item_id), "messageId": format!("q{}", l.item_id),
+                "recipientAgentId": agent_id, "sender": {"kind": "user"},
+                "text": "", "attachments": [], "replyToMessageId": Value::Null,
+                "status": "running", "position": Value::Null, "turnId": l.turn_id,
+                "error": Value::Null, "createdAt": iso(now_ms() - l.started.elapsed().as_millis() as i64),
+            }));
+        }
+        for (i, q) in self.store.queue(agent_id).iter().enumerate() {
+            let sender = if q.kind == "agent" {
+                match self.store.agent_by_name(&q.author) {
+                    Some(a) => json!({"kind": "agent", "agentId": a.id}),
+                    None => json!({"kind": "user"}),
+                }
+            } else {
+                json!({"kind": "user"})
+            };
+            deliveries.push(json!({
+                "id": format!("q{}", q.id), "messageId": format!("q{}", q.id),
+                "recipientAgentId": agent_id, "sender": sender,
+                "text": q.content, "attachments": [], "replyToMessageId": Value::Null,
+                "status": "queued", "position": i + 1, "turnId": Value::Null,
+                "error": Value::Null, "createdAt": iso(q.created_at),
+            }));
+        }
+        json!({"agentId": agent_id, "deliveries": deliveries})
+    }
+
+    // ---- runtime events -> renderer events ------------------------------------
+
+    pub fn on_runtime(&self, ev: RtEvent) {
+        match ev {
+            RtEvent::Changed => {
+                self.event(json!({"type": "agents-changed", "agents": self.agents()}));
+                for a in self.store.agents() {
+                    self.event(json!({"type": "queue-changed", "snapshot": self.queue(&a.id)}));
+                }
+            }
+            RtEvent::TurnStarted { agent_id } => {
+                if let Some(l) = self.rt.live(&agent_id) {
+                    self.event(json!({"type": "turn-started", "agentId": agent_id, "threadId": format!("thread-{agent_id}"), "turnId": l.turn_id, "origin": "user"}));
+                }
+                self.event(json!({"type": "queue-changed", "snapshot": self.queue(&agent_id)}));
+                self.event(json!({"type": "conversation", "snapshot": self.snapshot(&agent_id)}));
+            }
+            RtEvent::Progress { agent_id } => {
+                // Throttle streaming snapshots to ~8 per second.
+                {
+                    let mut last = self.last_progress.lock().unwrap_or_else(|e| e.into_inner());
+                    let now = Instant::now();
+                    if last.get(&agent_id).is_some_and(|t| now.duration_since(*t) < Duration::from_millis(120)) {
+                        return;
+                    }
+                    last.insert(agent_id.clone(), now);
+                }
+                if let Some(l) = self.rt.live(&agent_id) {
+                    if let Some(tool) = l.tools.last() {
+                        self.event(json!({
+                            "type": "turn-progress", "agentId": agent_id, "threadId": format!("thread-{agent_id}"),
+                            "turnId": l.turn_id, "detail": crate::providers::short(tool, 200), "running": true, "activity": "working",
+                        }));
+                    }
+                }
+                self.event(json!({"type": "conversation", "snapshot": self.snapshot(&agent_id)}));
+            }
+            RtEvent::TurnEnded { agent_id, turn_id, status } => {
+                self.last_progress.lock().unwrap_or_else(|e| e.into_inner()).remove(&agent_id);
+                if status != "interrupted" {
+                    self.turn_completed(&agent_id, &turn_id, status);
+                }
+                self.event(json!({"type": "conversation", "snapshot": self.snapshot(&agent_id)}));
+                self.event(json!({"type": "queue-changed", "snapshot": self.queue(&agent_id)}));
+                self.event(json!({"type": "agents-changed", "agents": self.agents()}));
+            }
+        }
+    }
+
+    pub fn turn_completed(&self, agent_id: &str, turn_id: &str, status: &str) {
+        self.event(json!({"type": "turn-completed", "agentId": agent_id, "threadId": format!("thread-{agent_id}"), "turnId": turn_id, "status": status, "origin": "user"}));
+    }
+
+    // ---- channels -------------------------------------------------------------
+
+    /// Returns `None` when the channel is not one of OpenRust's agent channels.
+    pub fn handle(&self, channel: &str, p: &Value) -> Option<Result<Value, String>> {
+        Some(match channel {
+            "agent:list" => Ok(self.agents()),
+            "agent:create" => self.create(p),
+            "agent:update" => self.update(p),
+            "agent:delete" => self.delete(p.as_str().unwrap_or("")),
+            "agent:read-conversation" => {
+                let id = p.as_str().unwrap_or("");
+                let mut s = self.snapshot(id);
+                s["readState"] = json!({"unreadCount": 0, "firstUnreadMessageId": Value::Null, "throughMessageId": Value::Null});
+                Ok(s)
+            }
+            "agent:read-conversation-page" => {
+                let id = p["agentId"].as_str().unwrap_or("");
+                let mut s = self.snapshot(id);
+                let msgs = s["messages"].as_array().cloned().unwrap_or_default();
+                let end = match p["anchor"]["type"].as_str() {
+                    Some("before") => {
+                        let cursor = p["anchor"]["cursor"].as_str().unwrap_or("");
+                        msgs.iter().position(|m| m["id"] == cursor).unwrap_or(msgs.len())
+                    }
+                    _ => msgs.len(),
+                };
+                let limit = p["limit"].as_u64().unwrap_or(50).min(100) as usize;
+                let start = end.saturating_sub(limit);
+                let page: Vec<Value> = msgs[start..end].to_vec();
+                s["pageInfo"] = json!({"hasOlder": start > 0, "olderCursor": if start > 0 { page.first().map(|m| m["id"].clone()).unwrap_or(Value::Null) } else { Value::Null }});
+                s["messages"] = Value::Array(page);
+                s["references"] = json!({});
+                s["readState"] = json!({"unreadCount": 0, "firstUnreadMessageId": Value::Null, "throughMessageId": Value::Null});
+                Ok(s)
+            }
+            "agent:list-conversation-reads" => Ok(json!({})),
+            "agent:mark-conversation-read" => Ok(json!({"unreadCount": 0, "firstUnreadMessageId": Value::Null, "throughMessageId": p["throughMessageId"].clone()})),
+            "agent:send-message" => self.send(p),
+            "agent:list-queue" => Ok(self.queue(p.as_str().unwrap_or(""))),
+            "agent:list-active-queues" => {
+                let ids: Vec<&str> = p.as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+                let queues: Vec<Value> = ids.iter().filter(|id| self.store.agent(id).is_some()).map(|id| self.queue(id)).collect();
+                Ok(json!({"queues": queues, "omitted": []}))
+            }
+            "agent:cancel-queued-message" => {
+                let agent = p["agentId"].as_str().unwrap_or("");
+                if let Some(id) = p["deliveryId"].as_str().and_then(|d| d.strip_prefix('q')).and_then(|d| d.parse::<i64>().ok()) {
+                    let running = self.rt.live(agent).is_some_and(|l| l.item_id == id);
+                    if running { self.rt.cancel(agent) } else { self.store.cancel_item(id) }
+                }
+                self.event(json!({"type": "queue-changed", "snapshot": self.queue(agent)}));
+                Ok(Value::Null)
+            }
+            "agent:interrupt" => {
+                let agent = p["agentId"].as_str().unwrap_or("");
+                self.rt.cancel(agent);
+                self.turn_completed(agent, p["turnId"].as_str().unwrap_or(""), "interrupted");
+                Ok(Value::Null)
+            }
+            "agent:clear-context" => {
+                let id = p.as_str().unwrap_or("");
+                self.store.set_session(id, None);
+                self.store.add_message(id, "system", "", CONTEXT_RESET);
+                self.event(json!({"type": "conversation", "snapshot": self.snapshot(id)}));
+                Ok(Value::Null)
+            }
+            "agent:delete-history" => {
+                let id = p.as_str().unwrap_or("");
+                self.store.clear_messages(id);
+                self.store.set_session(id, None);
+                self.event(json!({"type": "conversation", "snapshot": self.snapshot(id)}));
+                Ok(Value::Null)
+            }
+            _ => return None,
+        })
+    }
+
+    fn create(&self, p: &Value) -> Result<Value, String> {
+        let name = p["name"].as_str().unwrap_or("").trim();
+        if name.is_empty() {
+            return Err("Informe o nome do agente.".into());
+        }
+        let id = new_id();
+        let provider = p["provider"].as_str().unwrap_or("claude").to_string();
+        let mut m = Map::new();
+        for key in ["description", "avatarSeed", "avatarHue", "avatarColor", "reasoningEffort"] {
+            if let Some(v) = p.get(key) {
+                if !v.is_null() {
+                    m.insert(key.into(), v.clone());
+                }
+            }
+        }
+        m.insert("title".into(), json!(""));
+        let description = p["description"].as_str().unwrap_or("").trim().to_string();
+        let agent = Agent {
+            name: name.to_string(),
+            provider,
+            model: p["model"].as_str().unwrap_or("").to_string(),
+            instructions: description,
+            workspace: crate::paths::agent_workspace(&id).to_string_lossy().into_owned(),
+            id: id.clone(),
+            created_at: now_ms(),
+            meta: Value::Object(m).to_string(),
+            ..Default::default()
+        };
+        std::fs::create_dir_all(&agent.workspace).map_err(|e| e.to_string())?;
+        self.store.insert_agent(&agent).map_err(|e| e.to_string())?;
+        crate::providers::write_instruction_files(&agent);
+        let summary = self.summary(&agent);
+        self.event(json!({"type": "agents-changed", "agents": self.agents()}));
+        if let Some(first) = p["initialMessage"].as_str().filter(|t| !t.trim().is_empty()) {
+            self.rt.send(&id, first.trim());
+        }
+        Ok(summary)
+    }
+
+    fn update(&self, p: &Value) -> Result<Value, String> {
+        let id = p["agentId"].as_str().unwrap_or("");
+        let mut a = self.store.agent(id).ok_or("Agente não encontrado.")?;
+        let mut m = meta(&a);
+        if let Some(n) = p["name"].as_str() {
+            a.name = n.trim().to_string();
+        }
+        if let Some(pr) = p["provider"].as_str() {
+            if pr != a.provider {
+                a.session_id = None;
+            }
+            a.provider = pr.to_string();
+        }
+        if let Some(md) = p["model"].as_str() {
+            a.model = md.to_string();
+        }
+        if let Some(d) = p["description"].as_str() {
+            a.instructions = d.to_string();
+        }
+        if let Some(obj) = p.as_object() {
+            for (k, v) in obj {
+                if matches!(k.as_str(), "agentId" | "name" | "provider" | "model") {
+                    continue;
+                }
+                if v.is_null() { m.remove(k); } else { m.insert(k.clone(), v.clone()); }
+            }
+        }
+        a.meta = Value::Object(m).to_string();
+        self.store.update_agent(&a).map_err(|e| e.to_string())?;
+        crate::providers::write_instruction_files(&a);
+        self.event(json!({"type": "agents-changed", "agents": self.agents()}));
+        Ok(self.summary(&a))
+    }
+
+    fn delete(&self, id: &str) -> Result<Value, String> {
+        self.rt.cancel(id);
+        self.store.delete_agent(id);
+        self.event(json!({"type": "agents-changed", "agents": self.agents()}));
+        Ok(Value::Null)
+    }
+
+    fn send(&self, p: &Value) -> Result<Value, String> {
+        let id = p["agentId"].as_str().unwrap_or("");
+        let text = p["text"].as_str().unwrap_or("").trim();
+        if self.store.agent(id).is_none() {
+            return Err("Agente não encontrado.".into());
+        }
+        if text.is_empty() {
+            return Err("A mensagem está vazia.".into());
+        }
+        let qid = self.store.enqueue(id, "Você", "user", text);
+        let position = self.store.queue(id).iter().position(|q| q.id == qid).map(|i| i + 1);
+        self.event(json!({"type": "queue-changed", "snapshot": self.queue(id)}));
+        self.rt.notify();
+        Ok(json!({
+            "messageId": format!("q{qid}"),
+            "deliveries": [{"id": format!("q{qid}"), "recipientAgentId": id, "status": "queued", "position": position}],
+        }))
+    }
+}
+
+fn valid_seed(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 128 && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == ':' || c == '-')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn iso_formats_utc() {
+        assert_eq!(iso(0), "1970-01-01T00:00:00.000Z");
+        assert_eq!(iso(1_765_065_600_123), "2025-12-07T00:00:00.123Z");
+        assert_eq!(iso(951_782_400_000), "2000-02-29T00:00:00.000Z");
+    }
+
+    #[test]
+    fn model_ids_are_valid_for_the_renderer() {
+        let mut a = Agent::default();
+        assert_eq!(model_id(&a), "default");
+        a.model = "claude-haiku-5-5".into();
+        assert_eq!(model_id(&a), "claude-haiku-5-5");
+        a.model = "bad model".into();
+        assert_eq!(model_id(&a), "default");
+    }
+}

@@ -18,7 +18,7 @@ pub struct Detected {
 pub type Shared = Arc<Mutex<Option<Vec<Detected>>>>;
 
 /// Starts detection on worker threads; the UI never waits for it.
-pub fn spawn(on_done: impl Fn() + Send + 'static) -> Shared {
+pub fn spawn(on_done: impl Fn(&Shared) + Send + 'static) -> Shared {
     let shared: Shared = Arc::new(Mutex::new(None));
     let out = shared.clone();
     std::thread::spawn(move || {
@@ -28,7 +28,7 @@ pub fn spawn(on_done: impl Fn() + Send + 'static) -> Shared {
             .collect();
         let found = handles.into_iter().filter_map(|h| h.join().ok()).collect();
         *out.lock().unwrap_or_else(|e| e.into_inner()) = Some(found);
-        on_done();
+        on_done(&out);
     });
     shared
 }

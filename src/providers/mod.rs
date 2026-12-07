@@ -34,7 +34,7 @@ pub struct ProviderDef {
 pub const PROVIDERS: &[ProviderDef] = &[
     ProviderDef { id: "claude", label: "Claude Code", kind: Kind::Claude, exes: &["claude"], args: &[], default_endpoint: "", install_hint: "npm i -g @anthropic-ai/claude-code" },
     ProviderDef { id: "codex", label: "Codex", kind: Kind::Codex, exes: &["codex"], args: &[], default_endpoint: "", install_hint: "npm i -g @openai/codex" },
-    ProviderDef { id: "gemini", label: "Gemini CLI", kind: Kind::Acp, exes: &["gemini"], args: &["--experimental-acp"], default_endpoint: "", install_hint: "npm i -g @google/gemini-cli" },
+    ProviderDef { id: "antigravity", label: "Gemini CLI", kind: Kind::Acp, exes: &["gemini"], args: &["--experimental-acp"], default_endpoint: "", install_hint: "npm i -g @google/gemini-cli" },
     ProviderDef { id: "opencode", label: "OpenCode", kind: Kind::Acp, exes: &["opencode"], args: &["acp"], default_endpoint: "", install_hint: "npm i -g opencode-ai" },
     ProviderDef { id: "cursor", label: "Cursor CLI", kind: Kind::Acp, exes: &["cursor-agent"], args: &["acp"], default_endpoint: "", install_hint: "https://cursor.com/cli" },
     ProviderDef { id: "cline", label: "Cline CLI", kind: Kind::Acp, exes: &["cline"], args: &["--acp"], default_endpoint: "", install_hint: "npm i -g cline" },

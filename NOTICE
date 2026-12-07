@@ -16,11 +16,18 @@ Required Notice: Copyright 2026 Synthetify Labs spółka z ograniczoną odpowied
 
 Required Notice: For a commercial license, contact licenses@openbot.run.
 
+OpenRust runs OpenBot's original renderer and preload code (fetched from the
+OpenBot repository at build time, see ui/build.mjs) on top of a Rust backend.
+OpenBot's logo is replaced by OpenRust's own mark and the interface texts name the
+app "OpenRust"; no OpenBot trademark license is claimed.
+
 Third-party components
 ----------------------
 OpenRust is built with Rust crates under their own licenses (mostly MIT and/or
-Apache-2.0), including egui/eframe, egui_commonmark, rusqlite (with bundled SQLite,
-public domain), serde_json, ureq, dirs and which. Run `cargo tree` for the full list.
+Apache-2.0), including tauri, rusqlite (with bundled SQLite, public domain),
+serde_json, ureq, dirs and which. Run `cargo tree` for the full list. The
+interface uses the npm packages listed by OpenBot's package.json and
+@tauri-apps/api, each under its own license.
 
 Claude Code, Codex, Gemini, OpenCode, Cursor, Cline, Kimi, Devin, GitHub Copilot,
 Mistral Vibe, Hermes, Ollama and LM Studio are trademarks of their owners and are

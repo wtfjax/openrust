@@ -11,7 +11,8 @@ publish = false
 dirs = "7.0.0"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 serde_json = "1.0.156"
-tauri = "2"
+tauri = { version = "2", features = [] }
+tauri-plugin-single-instance = "2"
 ureq = { version = "3.6.0", default-features = false, features = ["native-tls"] }
 which = "8.0.7"
 
@@ -25,5 +26,15 @@ strip = true
 [profile.dev.package."*"]
 opt-level = 2
 
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows-core = "0.62"
+
 [build-dependencies]
 tauri-build = "2"
+
+[features]
+default = ["embedded-ui"]
+# Serve ui/dist from the binary. Disable to load the Vite dev server (devUrl).
+embedded-ui = ["tauri/custom-protocol"]

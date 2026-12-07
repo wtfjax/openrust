@@ -1,0 +1,149 @@
+//! Rust side of OpenBot's IPC contract (packages/contracts/src/ipc-endpoints.ts).
+//! The renderer's preload calls `openbot_ipc(channel, args)`; this module
+//! answers each channel and emits backend events on `openbot-ipc`.
+
+use crate::ob::Ob;
+use crate::runtime::Runtime;
+use crate::store::Store;
+use serde_json::Value;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+pub type Emit = Arc<dyn Fn(&str, Value) + Send + Sync>;
+
+pub struct Backend {
+    pub store: Arc<Store>,
+    pub ob: Arc<Ob>,
+    pub detected: crate::detect::Shared,
+    seen: Mutex<HashSet<String>>,
+    log: Mutex<Option<std::fs::File>>,
+    bench: Mutex<Option<Instant>>,
+    /// Runs once when the interface reports the workspace is ready.
+    pub on_ready: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Set in setup; lets --bench-startup close the app cleanly.
+    pub app: std::sync::OnceLock<tauri::AppHandle>,
+}
+
+impl Backend {
+    pub fn start(store: Arc<Store>, emit: Emit, bench: Option<Instant>) -> Arc<Backend> {
+        let ob_cell: Arc<std::sync::OnceLock<Arc<Ob>>> = Arc::new(std::sync::OnceLock::new());
+        let cell = ob_cell.clone();
+        let rt = Runtime::start(
+            store.clone(),
+            Arc::new(move |ev| {
+                if let Some(ob) = cell.get() {
+                    ob.on_runtime(ev);
+                }
+            }),
+        );
+        let ob = Ob::new(store.clone(), rt, emit);
+        let _ = ob_cell.set(ob.clone());
+        // Detect installed agent CLIs in the background; tell the renderer when done.
+        let on_detect = ob.clone();
+        let detected = crate::detect::spawn(move |shared| {
+            on_detect.event(serde_json::json!({ "type": "status", "status": crate::status::status(shared) }));
+        });
+        let log = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(crate::paths::root().join(".openrust").join("ipc.log"))
+            .ok();
+        Arc::new(Backend {
+            store,
+            ob,
+            detected,
+            seen: Mutex::new(HashSet::new()),
+            log: Mutex::new(log),
+            bench: Mutex::new(bench),
+            on_ready: Mutex::new(None),
+            app: std::sync::OnceLock::new(),
+        })
+    }
+
+    /// First renderer timing report = the interface is up (used by --bench-startup).
+    pub fn renderer_ready(&self) {
+        if let Some(hook) = self.on_ready.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            hook();
+        }
+        if let Some(start) = self.bench.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            bench_line(&format!("interface_ready_ms={}", start.elapsed().as_millis()));
+            // Close normally so WebView2 shuts down with us (no orphan processes).
+            match self.app.get() {
+                Some(app) => app.exit(0),
+                None => std::process::exit(0),
+            }
+        }
+    }
+
+    pub fn log(&self, line: &str) {
+        eprintln!("{line}");
+        if let Some(f) = self.log.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            use std::io::Write;
+            let _ = writeln!(f, "{line}");
+        }
+    }
+
+    pub fn handle(&self, channel: &str, args: Vec<Value>) -> Result<Value, String> {
+        let first = self.seen.lock().unwrap_or_else(|e| e.into_inner()).insert(channel.to_string());
+        if first {
+            if let Some(start) = *self.bench.lock().unwrap_or_else(|e| e.into_inner()) {
+                bench_line(&format!("{:>6} ms  {channel}", start.elapsed().as_millis()));
+            }
+        }
+        let arg = args.into_iter().next().unwrap_or(Value::Null);
+        let result = self.dispatch(channel, arg.clone());
+        if first || result.is_err() {
+            let shown = crate::providers::short(&arg.to_string(), 160);
+            match &result {
+                Ok(_) => self.log(&format!("[ipc] {channel} {shown}")),
+                Err(e) => self.log(&format!("[ipc] {channel} {shown} -> ERR {e}")),
+            }
+        }
+        result
+    }
+
+    fn dispatch(&self, channel: &str, arg: Value) -> Result<Value, String> {
+        // Scoped requests arrive as { serverId, payload }; OpenRust is a single local server.
+        let payload = match &arg {
+            Value::Object(o) if o.contains_key("serverId") && o.contains_key("payload") && o.len() == 2 => {
+                o["payload"].clone()
+            }
+            _ => arg.clone(),
+        };
+        if let Some(result) = self.ob.handle(channel, &payload) {
+            return result;
+        }
+        if let Some(result) = crate::app_channels::handle(self, channel, &payload) {
+            return result;
+        }
+        if let Some(result) = crate::prefs::handle(self, channel, &payload) {
+            return result;
+        }
+        Err(format!("OpenRust ainda não implementa {channel}"))
+    }
+}
+
+/// Bench output; a closed pipe must not crash the app.
+pub fn bench_line(line: &str) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stdout(), "{line}");
+}
+
+#[tauri::command]
+pub async fn openbot_ipc(
+    state: tauri::State<'_, Arc<Backend>>,
+    channel: String,
+    args: Vec<Value>,
+) -> Result<Value, String> {
+    let backend = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || backend.handle(&channel, args))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn openrust_log(state: tauri::State<'_, Arc<Backend>>, level: String, text: String) {
+    state.log(&format!("[renderer:{level}] {}", crate::providers::short(&text, 600)));
+}
+

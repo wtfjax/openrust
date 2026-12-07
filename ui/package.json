@@ -1,0 +1,13 @@
+{
+  "name": "openrust-ui",
+  "private": true,
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "bun build.mjs build",
+    "dev": "bun build.mjs dev"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2"
+  }
+}

@@ -1,0 +1,70 @@
+// OpenRust: drop-in replacement for the `electron` module used by OpenBot's
+// preload (src/preload/index.ts). Every `ipcRenderer.invoke(channel, ...)`
+// becomes a Tauri command handled by the Rust backend, and backend events are
+// delivered to `ipcRenderer.on(channel, ...)` listeners.
+
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+
+type Handler = (event: unknown, value: unknown) => void;
+
+const listeners = new Map<string, Set<Handler>>();
+const fakeEvent = { sender: null };
+
+void listen<{ channel: string; value: unknown }>("openbot-ipc", (e) => {
+  const set = listeners.get(e.payload.channel);
+  if (!set) return;
+  for (const handler of [...set]) {
+    try {
+      handler(fakeEvent, e.payload.value);
+    } catch (error) {
+      console.error(`[openrust] listener for ${e.payload.channel} failed`, error);
+    }
+  }
+});
+
+// Set __OPENRUST_IPC_DEBUG__ = true in the console to log failed channels
+// (unported channels fail by design and fall back, so it is off by default).
+const debug = () => (globalThis as { __OPENRUST_IPC_DEBUG__?: boolean }).__OPENRUST_IPC_DEBUG__ === true;
+
+export const ipcRenderer = {
+  invoke(channel: string, ...args: unknown[]): Promise<unknown> {
+    return invoke("openbot_ipc", { channel, args }).catch((error: unknown) => {
+      if (debug()) console.warn(`[openrust] ${channel} failed:`, error);
+      throw new Error(typeof error === "string" ? error : String(error));
+    });
+  },
+  on(channel: string, handler: Handler) {
+    let set = listeners.get(channel);
+    if (!set) listeners.set(channel, (set = new Set()));
+    set.add(handler);
+    return ipcRenderer;
+  },
+  removeListener(channel: string, handler: Handler) {
+    listeners.get(channel)?.delete(handler);
+    return ipcRenderer;
+  },
+  send(channel: string, ...args: unknown[]) {
+    void ipcRenderer.invoke(channel, ...args).catch(() => {});
+  },
+};
+
+export const contextBridge = {
+  exposeInMainWorld(name: string, api: unknown) {
+    (window as unknown as Record<string, unknown>)[name] = api;
+  },
+};
+
+// Paths of files dropped or picked in the page. Tauri delivers native drop
+// paths through its own drag-drop event; see entry.ts.
+const filePaths = new WeakMap<object, string>();
+export const webUtils = {
+  getPathForFile(file: object): string {
+    return filePaths.get(file) ?? (file as { path?: string }).path ?? "";
+  },
+  rememberPath(file: object, path: string) {
+    filePaths.set(file, path);
+  },
+};
+
+export default { ipcRenderer, contextBridge, webUtils };

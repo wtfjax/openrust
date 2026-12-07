@@ -1,0 +1,105 @@
+//! `agent:get-status` and `agent:list-models` from real detection of the
+//! agent CLIs installed on this machine (no sample data).
+
+use crate::detect::{Detected, Shared};
+use serde_json::{Value, json};
+
+/// OpenBot provider ids OpenRust can run, in OpenBot's order.
+const RUNNABLE: &[&str] = &[
+    "codex", "claude", "opencode", "antigravity", "cursor", "cline", "hermes", "acp", "kimi", "devin", "copilot",
+    "mistral",
+];
+
+/// Model catalog OpenBot ships for the main CLIs (packages/contracts and its
+/// model list). Every installed provider also gets "default", which lets the
+/// CLI pick its own configured model.
+const MODELS: &[(&str, &str, &str, &str, &[&str])] = &[
+    ("codex", "gpt-6-luna", "GPT-6 Luna", "medium", &["low", "medium", "high"]),
+    ("codex", "gpt-5.6-luna", "GPT-5.6 Luna", "medium", &["low", "medium", "high"]),
+    ("codex", "gpt-5.6-terra", "GPT-5.6 Terra", "medium", &["medium", "high"]),
+    ("codex", "gpt-5.6-sol", "GPT-5.6 Sol", "high", &["medium", "high", "xhigh"]),
+    ("claude", "claude-opus-5-5", "Claude Opus 5.5", "high", &["low", "medium", "high"]),
+    ("claude", "claude-sonnet-5-5", "Claude Sonnet 5.5", "high", &["low", "medium", "high"]),
+    ("claude", "claude-haiku-5-5", "Claude Haiku 5.5", "medium", &["medium"]),
+    ("claude", "claude-fable-5-2", "Claude Fable 5.2", "high", &["low", "medium", "high"]),
+    ("antigravity", "gemini-3.1-pro", "Gemini 3.1 Pro", "high", &["low", "high"]),
+];
+
+/// "2.1.322 (Claude Code)" -> "2.1.322" (the interface adds the name itself).
+fn version_number(d: &Detected) -> Option<String> {
+    let v = d.version.as_deref()?;
+    let token = v.split_whitespace().find(|t| t.chars().next().is_some_and(|c| c.is_ascii_digit())).unwrap_or(v);
+    Some(token.trim_start_matches('v').to_string())
+}
+
+fn detected(shared: &Shared) -> Option<Vec<Detected>> {
+    shared.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+fn find<'a>(list: &'a [Detected], id: &str) -> Option<&'a Detected> {
+    list.iter().find(|d| d.id == id)
+}
+
+pub fn status(shared: &Shared) -> Value {
+    let list = detected(shared);
+    let providers: Vec<Value> = RUNNABLE
+        .iter()
+        .map(|id| {
+            let d = list.as_deref().and_then(|l| find(l, id));
+            let def = crate::providers::def(id);
+            let (state, message) = match (&list, d) {
+                (None, _) => ("checking", Value::Null),
+                (Some(_), Some(d)) if d.available => ("available", Value::Null),
+                _ => ("not-installed", json!(format!("Instale com: {}", def.install_hint))),
+            };
+            json!({
+                "id": id,
+                "displayName": def.label,
+                "state": state,
+                "version": d.and_then(version_number),
+                "message": message,
+                "email": Value::Null,
+                "cliSource": "system",
+            })
+        })
+        .collect();
+    let any = list.as_ref().is_some_and(|l| l.iter().any(|d| d.available && RUNNABLE.contains(&d.id) && d.id != "acp"));
+    let cli = list.as_deref().and_then(|l| find(l, "claude").or_else(|| find(l, "codex"))).and_then(version_number);
+    json!({
+        "phase": if list.is_none() { "starting" } else if any { "ready" } else { "blocked" },
+        "cliVersion": cli,
+        "auth": { "kind": "unknown" },
+        "providers": providers,
+        "capabilities": { "chat": if any || list.is_none() { "ready" } else { "setup-required" }, "browser": "unavailable", "computerUse": "unavailable" },
+        "message": if list.is_some() && !any { json!("Nenhum agente de IA instalado (Claude Code, Codex, Gemini CLI…).") } else { Value::Null },
+        "fullAccess": true,
+    })
+}
+
+pub fn models(shared: &Shared) -> Value {
+    let list = detected(shared).unwrap_or_default();
+    let mut out = Vec::new();
+    for id in RUNNABLE {
+        if !find(&list, id).is_some_and(|d| d.available) {
+            continue;
+        }
+        out.push(json!({
+            "provider": id,
+            "id": "default",
+            "name": "Padrão do CLI",
+            "description": format!("Usa o modelo configurado no {}.", crate::providers::label(id)),
+            "defaultReasoningEffort": "medium",
+            "supportedReasoningEfforts": ["medium"],
+            "reasoningEffortConfigurable": false,
+        }));
+        for (p, mid, name, effort, efforts) in MODELS {
+            if p == id {
+                out.push(json!({
+                    "provider": p, "id": mid, "name": name, "description": "",
+                    "defaultReasoningEffort": effort, "supportedReasoningEfforts": efforts,
+                }));
+            }
+        }
+    }
+    Value::Array(out)
+}
