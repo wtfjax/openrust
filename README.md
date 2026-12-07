@@ -8,8 +8,9 @@ Rust com [Tauri](https://tauri.app), que usa o webview do sistema (WebView2 no W
 > **Uso não comercial**, sob a [PolyForm Noncommercial License 1.0.0](LICENSE). Veja o [NOTICE](NOTICE).
 
 > [!WARNING]
-> Assim como no OpenBot, os agentes rodam com **acesso total**: leem e alteram arquivos, executam
-> comandos e usam a rede sem pedir confirmação. Use só com tarefas em que você confia e mantenha backups.
+> Assim como no OpenBot, por padrão os agentes rodam com **acesso total**: leem e alteram arquivos, executam
+> comandos e usam a rede sem pedir confirmação. Nas configurações do agente dá para escolher "Perguntar antes"
+> (Codex) ou "Somente o espaço de trabalho". Use só com tarefas em que você confia e mantenha backups.
 
 ## Como funciona
 
@@ -25,7 +26,7 @@ openrust.exe (Rust + Tauri)
 ├── status.rs        detecção real dos CLIs instalados (Claude Code, Codex, Gemini…) e lista de modelos
 ├── runtime.rs       uma fila FIFO por agente, todos os agentes em paralelo
 ├── store.rs         SQLite (WAL): agentes, mensagens, fila, configurações
-├── providers/       Claude Code (stream-json), Codex (exec --json), ACP (JSON-RPC), endpoints OpenAI
+├── providers/       Claude Code (stream-json), Codex (app-server), ACP (JSON-RPC), endpoints OpenAI
 ├── mcp.rs           `openrust mcp`: servidor MCP para mensagens entre agentes
 └── cli.rs           comandos de terminal
 ```
@@ -54,8 +55,9 @@ não mostra dados de exemplo:
   GitHub Copilot, Mistral Vibe, Hermes e ACP personalizado).
 - **Detecção real** dos CLIs instalados e das versões. O seletor de modelos mostra só os provedores instalados.
 - **Fila FIFO por agente**, à prova de falhas: se o app fechar no meio de um turno, o item volta para a fila.
-- **Perguntas e aprovação de plano** do Claude no cartão "precisa de você" do OpenBot, com a resposta guardada
-  no chat.
+- **Perguntas e aprovações** no cartão "precisa de você" do OpenBot: as perguntas e a aprovação de plano do
+  Claude, as aprovações de comando e de arquivo do Codex ("Perguntar antes") e as gravações fora da pasta no
+  modo "Somente o espaço de trabalho".
 - **Mensagens entre agentes** com o servidor MCP `openrust mcp` (`list_agents` e `send_message`).
 - **CLI sem interface**: `openrust ask`, `new`, `agents` e `send`.
 - **Uma instância por vez**: abrir de novo só traz a janela aberta para a frente.
@@ -146,11 +148,8 @@ O que cada parte já em Rust faz, com as lacunas de cada uma, está em [docs/ROA
 
 Em ordem de prioridade:
 
-1. **"Perguntar antes" no Codex.** As perguntas e aprovações já funcionam no Claude: a ferramenta de
-   perguntas (`AskUserQuestion`), a aprovação de plano e as gravações fora da pasta no modo "Somente o espaço
-   de trabalho". O Codex precisa rodar pelo `codex app-server`, como no OpenBot, para pedir aprovações.
-2. **Modelos reserva**: hoje são salvos, mas ainda não entram em uso quando o limite de uso acaba.
-3. **Restante dos canais `agent:*`**:
+1. **Modelos reserva**: hoje são salvos, mas ainda não entram em uso quando o limite de uso acaba.
+2. **Restante dos canais `agent:*`**:
    - tarefas;
    - anexos e arquivos da pasta do agente;
    - canais compartilhados entre agentes;
@@ -158,11 +157,11 @@ Em ordem de prioridade:
    - perfis de navegador e proxies;
    - modelos de agente;
    - compactar contexto, gerar perfil e escolher vozes.
-4. **Administração**: `host-admin:*` e `provider-admin:*`. Alguns desses ajustes ainda não ficam salvos
+3. **Administração**: `host-admin:*` e `provider-admin:*`. Alguns desses ajustes ainda não ficam salvos
    depois de reiniciar o app.
-5. **Integrações**: mensageiros (Slack, Discord, Telegram, WhatsApp), e-mail, navegador embutido, Computer Use,
+4. **Integrações**: mensageiros (Slack, Discord, Telegram, WhatsApp), e-mail, navegador embutido, Computer Use,
    voz, cofre de senhas e conectores (GitHub, 1Password).
-6. **Metas de desempenho**: a meta é abrir em menos de 1 segundo e usar muito menos memória que o OpenBot.
+5. **Metas de desempenho**: a meta é abrir em menos de 1 segundo e usar muito menos memória que o OpenBot.
    - O backend em Rust já usa cerca de 7,5 MB.
    - A maior parte da memória e do tempo de abertura vem do WebView2, que roda a interface original.
    - Chegar à meta exige decidir entre manter a interface original no WebView2 ou reescrever a interface de

@@ -96,6 +96,11 @@ fn auto_approves(preference: &Value, agent: &str) -> bool {
     }
 }
 
+/// approvalAutomation.autoApproves: whether the agent's approvals answer themselves.
+pub fn auto_approves_agent(store: &crate::store::Store, agent: &str) -> bool {
+    auto_approves(&current_in(store, APPROVALS).unwrap_or_else(|| json!({})), agent)
+}
+
 /// ApprovalAutomation.set.
 fn set_auto_approve(ob: &Ob, agent: &str, on: bool) {
     let mut next = approvals(ob);
@@ -104,6 +109,7 @@ fn set_auto_approve(ob: &Ob, agent: &str, on: bool) {
     }
     save_in(&ob.store, APPROVALS, &next);
     ob.emit_channel("app:approval-automation", next);
+    crate::attention::answer_granted_requests(ob);
     ob.event(json!({ "type": "agents-changed", "agents": ob.agents() }));
 }
 

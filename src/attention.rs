@@ -94,6 +94,11 @@ fn ob() -> Option<&'static Arc<Ob>> {
     OB.get()
 }
 
+/// "Ask first": the agent's approvals wait for the person (approval automation off).
+pub fn asks_first(agent_id: &str) -> bool {
+    ob().is_some_and(|ob| !crate::agent_admin::auto_approves_agent(&ob.store, agent_id))
+}
+
 fn thread(ob: &Ob, agent_id: &str) -> String {
     ob.store.agent(agent_id).map(|a| crate::ob::public_thread(&a)).unwrap_or_else(|| format!("thread-{agent_id}"))
 }
@@ -569,6 +574,33 @@ pub fn clear_for_turn(ob: &Ob, agent_id: &str, turn_id: &str, completed: bool) {
         let _ = a.reply.send("cancel");
         resolved(ob, "approval", id, agent_id);
     }
+}
+
+/// answerGrantedRequests: once an agent's approvals answer themselves (full access with automatic
+/// approval), its waiting approvals are accepted.
+pub fn answer_granted_requests(ob: &Ob) {
+    let answers_itself = |agent_id: &str| {
+        ob.store.agent(agent_id).is_some_and(|a| !crate::providers::workspace_only(&a))
+            && crate::agent_admin::auto_approves_agent(&ob.store, agent_id)
+    };
+    let waiting: Vec<(u64, String)> = state()
+        .approvals
+        .iter()
+        .map(|(k, (_, a))| (*k, a.approval["agentId"].as_str().unwrap_or_default().to_string()))
+        .collect();
+    let keys: Vec<u64> = waiting.into_iter().filter(|(_, agent)| answers_itself(agent)).map(|(k, _)| k).collect();
+    let granted: Vec<(String, Approval)> = {
+        let mut s = state();
+        keys.into_iter().filter_map(|k| s.approvals.remove(&k)).collect()
+    };
+    if granted.is_empty() {
+        return;
+    }
+    for (id, a) in &granted {
+        let _ = a.reply.send("accept");
+        resolved(ob, "approval", id, a.approval["agentId"].as_str().unwrap_or_default());
+    }
+    crate::turn_state::emit(ob);
 }
 
 /// expireDetached for a deleted agent or a cleared chat.

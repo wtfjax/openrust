@@ -1,173 +1,400 @@
-//! Codex over `codex exec --json` (JSONL events), resuming the thread each turn.
+//! Codex over `codex app-server` (JSON-RPC lines), as OpenBot drives it: the thread is started or
+//! resumed with the agent's instructions and tools, each turn runs with OpenBot's approval policy and
+//! sandbox policy, and the app-server's requests (command, file and permission approvals, questions)
+//! go to the person through the attention registry.
 
-use super::{Ev, TurnInput, TurnResult, drain_stderr, for_each_json_line, short};
+use super::{Ev, TurnInput, TurnResult, short};
 use crate::proc::{self, Cancel};
-use serde_json::Value;
-use std::io::Write;
+use serde_json::{Value, json};
+use std::io::{BufRead, Write};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::{Duration, Instant};
+
+/// How long the app-server may take to answer a request of ours (initialize, thread, turn).
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub fn run(input: &TurnInput, sink: &mut dyn FnMut(Ev), cancel: &Cancel) -> TurnResult {
-    match attempt(input, input.agent.session_id.as_deref(), sink, cancel) {
-        Err(e) if input.agent.session_id.is_some() && !cancel.is_cancelled() && e.to_lowercase().contains("not found") => {
-            sink(Ev::Note("Sessão anterior não encontrada; iniciando uma nova.".into()));
-            attempt(input, None, sink, cancel)
-        }
-        other => other,
-    }
-}
-
-fn toml_literal(s: &str) -> String {
-    if s.contains('\'') {
-        format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
-    } else {
-        format!("'{s}'")
-    }
-}
-
-fn attempt(input: &TurnInput, resume: Option<&str>, sink: &mut dyn FnMut(Ev), cancel: &Cancel) -> TurnResult {
-    let exe = super::resolve_exe(super::def("codex"))?;
-    let agent = input.agent;
-    let mut cmd = proc::command(&exe);
-    cmd.current_dir(&agent.workspace).arg("exec");
-    if let Some(sid) = resume {
-        cmd.arg("resume").arg(sid);
-    }
-    cmd.args(["--json", "--skip-git-repo-check"]);
-    if super::workspace_only(agent) {
-        // codexSandboxMode / CodexSandboxPolicy: writes only to the writable roots, network allowed.
-        let roots: Vec<serde_json::Value> = super::writable_roots(agent).into_iter().map(serde_json::Value::from).collect();
-        cmd.arg("-c").arg("sandbox_mode=\"workspace-write\"");
-        cmd.arg("-c").arg(format!("sandbox_workspace_write.writable_roots={}", serde_json::Value::Array(roots)));
-        cmd.arg("-c").arg("sandbox_workspace_write.network_access=true");
-    } else {
-        cmd.arg("--dangerously-bypass-approvals-and-sandbox");
-    }
-    if !agent.model.trim().is_empty() {
-        cmd.arg("-m").arg(agent.model.trim());
-    }
-    // The system text goes in as developer instructions; Codex reads the agent's AGENTS.md itself.
-    let system = format!("{}\n{}", super::system_preamble(agent), agent.instructions.trim());
-    cmd.arg("-c").arg(format!("developer_instructions={}", serde_json::Value::from(system.trim_end())));
-    if let Some(exe) = &input.mcp_exe {
-        let args = input
-            .mcp_args()
-            .iter()
-            .map(|a| toml_literal(a))
-            .collect::<Vec<_>>()
-            .join(",");
-        cmd.arg("-c").arg(format!(
-            "mcp_servers.openrust.command={}",
-            toml_literal(&exe.to_string_lossy())
-        ));
-        cmd.arg("-c").arg(format!("mcp_servers.openrust.args=[{args}]"));
-    }
-    cmd.arg("-");
-    let mut child = proc::piped(cmd)
-        .spawn()
-        .map_err(|e| format!("Falha ao iniciar o Codex: {e}"))?;
-    cancel.attach(child.id());
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(input.prompt.as_bytes());
-    }
-    let err_tail = drain_stderr(child.stderr.take().unwrap());
-    let stdout = child.stdout.take().unwrap();
-
-    let mut text = String::new();
-    let mut failure: Option<String> = None;
-    let mut completed = false;
-    for_each_json_line(stdout, |v| {
-        match v["type"].as_str().unwrap_or("") {
-            "thread.started" => {
-                if let Some(id) = v["thread_id"].as_str() {
-                    sink(Ev::Session(id.to_string()));
-                }
-            }
-            "item.started" => {
-                if let Some(line) = tool_line(&v["item"]) {
-                    sink(Ev::Tool(line));
-                }
-            }
-            "item.completed" => {
-                let item = &v["item"];
-                match item["type"].as_str().unwrap_or("") {
-                    "agent_message" => {
-                        let t = item["text"].as_str().unwrap_or("");
-                        let piece = if text.is_empty() { t.to_string() } else { format!("\n\n{t}") };
-                        text.push_str(&piece);
-                        sink(Ev::Text(piece));
-                    }
-                    "reasoning" => {
-                        if let Some(t) = item["text"].as_str() {
-                            sink(Ev::Thought(format!("{t}\n")));
-                        }
-                    }
-                    "file_change" => {
-                        if let Some(line) = tool_line(item) {
-                            sink(Ev::Tool(line));
-                        }
-                    }
-                    "error" => {
-                        if let Some(m) = item["message"].as_str() {
-                            sink(Ev::Note(m.to_string()));
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            "turn.completed" => {
-                completed = true;
-                let u = &v["usage"];
-                if let (Some(i), Some(o)) = (u["input_tokens"].as_u64(), u["output_tokens"].as_u64()) {
-                    sink(Ev::Note(format!("{i} tokens de entrada · {o} de saída")));
-                }
-            }
-            "turn.failed" => {
-                failure = Some(v["error"]["message"].as_str().unwrap_or("Falha no turno.").to_string());
-            }
-            "error" => {
-                failure = Some(v["message"].as_str().unwrap_or("Erro no Codex.").to_string());
-            }
-            _ => {}
-        }
-        true
-    });
-    let status = child.wait();
-    let tail = err_tail.join().unwrap_or_default();
+    let mut server = Server::start(input)?;
+    cancel.attach(server.child.id());
+    let result = server.turn(input, sink, cancel);
     if cancel.is_cancelled() {
         return Err("Cancelado.".into());
     }
-    if let Some(f) = failure {
-        if text.is_empty() {
-            return Err(f);
+    result
+}
+
+/// codexApprovalPolicy: "untrusted" when the agent asks first (and is not workspace only), else
+/// "on-request".
+fn approval_policy(asks_first: bool, workspace_only: bool) -> &'static str {
+    if asks_first && !workspace_only { "untrusted" } else { "on-request" }
+}
+
+/// codexSandboxPolicy.
+fn sandbox_policy(agent: &crate::store::Agent) -> Value {
+    if !super::workspace_only(agent) {
+        return json!({ "type": "dangerFullAccess" });
+    }
+    json!({
+        "type": "workspaceWrite",
+        "writableRoots": super::writable_roots(agent),
+        "networkAccess": true,
+        "excludeTmpdirEnvVar": false,
+        "excludeSlashTmp": false,
+    })
+}
+
+/// approvalPermissions.
+fn approval_permissions(params: &Value) -> Value {
+    let list = |v: &Value| -> Vec<Value> { v.as_array().into_iter().flatten().filter(|p| p.is_string()).cloned().collect() };
+    let fs = &params["permissions"]["fileSystem"];
+    json!({
+        "fileSystem": { "read": list(&fs["read"]), "write": list(&fs["write"]) },
+        "network": params["permissions"]["network"]["enabled"] == true,
+    })
+}
+
+/// approvalReply.
+fn approval_reply(method: &str, params: &Value, decision: &str) -> Value {
+    let accept = decision == "accept";
+    match method {
+        "item/permissions/requestApproval" => json!({
+            "permissions": if accept { params["permissions"].clone() } else { json!({}) },
+            "scope": "turn",
+        }),
+        "applyPatchApproval" | "execCommandApproval" => json!({
+            "decision": if accept { json!("approved") } else { json!({ "denied": { "rejection": "The user declined this action." } }) },
+        }),
+        _ => json!({ "decision": if accept { "accept" } else if decision == "cancel" { "cancel" } else { "decline" } }),
+    }
+}
+
+fn command_text(params: &Value) -> Value {
+    match &params["command"] {
+        Value::String(s) => json!(s),
+        Value::Array(parts) if parts.iter().all(Value::is_string) => {
+            json!(parts.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" "))
+        }
+        _ => Value::Null,
+    }
+}
+
+struct Server {
+    child: std::process::Child,
+    stdin: Option<std::process::ChildStdin>,
+    lines: mpsc::Receiver<Value>,
+    next_id: u64,
+    stderr: std::thread::JoinHandle<String>,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.stdin.take();
+        proc::kill_tree(self.child.id());
+        let _ = self.child.wait();
+    }
+}
+
+impl Server {
+    fn start(input: &TurnInput) -> Result<Server, String> {
+        let exe = super::resolve_exe(super::def("codex"))?;
+        let mut cmd = proc::piped(proc::command(&exe));
+        cmd.current_dir(&input.agent.workspace).arg("app-server");
+        let mut child = cmd.spawn().map_err(|e| format!("Falha ao iniciar o Codex: {e}"))?;
+        let stdin = child.stdin.take();
+        let stdout = child.stdout.take().ok_or("O Codex não abriu a saída.")?;
+        let stderr = super::drain_stderr(child.stderr.take().ok_or("O Codex não abriu a saída de erros.")?);
+        let (tx, lines) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in std::io::BufReader::new(stdout).lines() {
+                let Ok(line) = line else { break };
+                if let Ok(v) = serde_json::from_str::<Value>(line.trim()) {
+                    if tx.send(v).is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+        Ok(Server { child, stdin, lines, next_id: 0, stderr })
+    }
+
+    fn send(&mut self, v: &Value) {
+        if let Some(pipe) = self.stdin.as_mut() {
+            let _ = writeln!(pipe, "{v}");
+            let _ = pipe.flush();
         }
     }
-    if !completed && text.is_empty() {
-        let code = status.map(|s| s.to_string()).unwrap_or_default();
-        return Err(if tail.is_empty() { format!("O Codex terminou sem resposta ({code}).") } else { tail });
+
+    fn exited(&mut self) -> String {
+        self.stdin.take();
+        proc::kill_tree(self.child.id());
+        let _ = self.child.wait();
+        let handle = std::mem::replace(&mut self.stderr, std::thread::spawn(String::new));
+        let tail = handle.join().unwrap_or_default();
+        if tail.trim().is_empty() { "O Codex terminou sem resposta.".into() } else { tail }
     }
-    Ok(text)
+
+    /// Sends a request and waits for its answer; requests and notifications that arrive meanwhile
+    /// go to `other`.
+    fn request(
+        &mut self,
+        method: &str,
+        params: Value,
+        cancel: &Cancel,
+        other: &mut dyn FnMut(&mut Server, Value),
+    ) -> Result<Value, String> {
+        self.next_id += 1;
+        let id = self.next_id;
+        self.send(&json!({ "id": id, "method": method, "params": params }));
+        let deadline = Instant::now() + REQUEST_TIMEOUT;
+        loop {
+            if cancel.is_cancelled() {
+                return Err("Cancelado.".into());
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(format!("O Codex não respondeu a {method}."));
+            }
+            match self.lines.recv_timeout(left.min(Duration::from_millis(250))) {
+                Ok(v) if v.get("method").is_none() && v["id"] == id => {
+                    return match v.get("error") {
+                        Some(e) => Err(e["message"].as_str().unwrap_or("Erro no Codex.").to_string()),
+                        None => Ok(v["result"].clone()),
+                    };
+                }
+                Ok(v) => other(self, v),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return Err(self.exited()),
+            }
+        }
+    }
+
+    fn turn(&mut self, input: &TurnInput, sink: &mut dyn FnMut(Ev), cancel: &Cancel) -> TurnResult {
+        let agent = input.agent;
+        let workspace_only = super::workspace_only(agent);
+        let asks_first = crate::attention::asks_first(&agent.id);
+        let gate = Gate { agent_id: agent.id.clone(), answers_itself: !workspace_only && !asks_first };
+        let policy = approval_policy(asks_first, workspace_only);
+        let mut ignore = |s: &mut Server, v: Value| s.serve(&gate, v, cancel, &mut |_| {});
+
+        self.request(
+            "initialize",
+            json!({ "clientInfo": { "name": "openrust", "version": env!("CARGO_PKG_VERSION") } }),
+            cancel,
+            &mut ignore,
+        )?;
+        self.send(&json!({ "method": "initialized" }));
+
+        // The system text goes in as developer instructions; Codex reads the agent's AGENTS.md itself.
+        let system = format!("{}\n{}", super::system_preamble(agent), agent.instructions.trim());
+        let mut config = serde_json::Map::new();
+        if let Some(exe) = &input.mcp_exe {
+            config.insert(
+                "mcp_servers".into(),
+                json!({ "openrust": { "command": exe.to_string_lossy(), "args": input.mcp_args() } }),
+            );
+        }
+        let model = (!agent.model.trim().is_empty()).then(|| agent.model.trim().to_string());
+        let thread_params = |thread: Option<&str>| {
+            let mut p = json!({
+                "cwd": agent.workspace,
+                "approvalPolicy": policy,
+                "approvalsReviewer": "user",
+                "sandbox": if workspace_only { "workspace-write" } else { "danger-full-access" },
+                "config": config,
+                "developerInstructions": system.trim_end(),
+            });
+            if let Some(m) = &model {
+                p["model"] = json!(m);
+            }
+            if let Some(t) = thread {
+                p["threadId"] = json!(t);
+            }
+            p
+        };
+        let resumed = match agent.session_id.as_deref() {
+            Some(sid) => match self.request("thread/resume", thread_params(Some(sid)), cancel, &mut ignore) {
+                Ok(v) => Some(v),
+                Err(_) if cancel.is_cancelled() => return Err("Cancelado.".into()),
+                Err(_) => {
+                    sink(Ev::Note("Sessão anterior não encontrada; iniciando uma nova.".into()));
+                    None
+                }
+            },
+            None => None,
+        };
+        let thread = match resumed {
+            Some(v) => v,
+            None => self.request("thread/start", thread_params(None), cancel, &mut ignore)?,
+        };
+        let thread_id = thread["thread"]["id"].as_str().ok_or("O Codex não abriu a conversa.")?.to_string();
+        sink(Ev::Session(thread_id.clone()));
+
+        let turn = std::cell::RefCell::new(Turn::default());
+        let mut on_event = |ev: Ev| sink(ev);
+        let mut collect = |s: &mut Server, v: Value| {
+            s.serve(&gate, v, cancel, &mut |n| turn.borrow_mut().note(n, &mut on_event));
+        };
+        let mut params = json!({
+            "threadId": thread_id,
+            "input": [{ "type": "text", "text": input.prompt, "text_elements": [] }],
+            "cwd": agent.workspace,
+            "approvalPolicy": policy,
+            "approvalsReviewer": "user",
+            "sandboxPolicy": sandbox_policy(agent),
+        });
+        if let Some(m) = &model {
+            params["model"] = json!(m);
+        }
+        self.request("turn/start", params, cancel, &mut collect)?;
+        while turn.borrow().status.is_none() {
+            if cancel.is_cancelled() {
+                return Err("Cancelado.".into());
+            }
+            match self.lines.recv_timeout(Duration::from_millis(250)) {
+                Ok(v) => collect(self, v),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => {
+                    let text = std::mem::take(&mut turn.borrow_mut().text);
+                    return if text.is_empty() { Err(self.exited()) } else { Ok(text) };
+                }
+            }
+        }
+        drop(collect);
+        let turn = turn.into_inner();
+        match turn.status.as_deref() {
+            Some("completed") => Ok(turn.text),
+            Some("interrupted") => Err("Cancelado.".into()),
+            _ if !turn.text.is_empty() && turn.failure.is_none() => Ok(turn.text),
+            _ => Err(turn.failure.unwrap_or_else(|| "Falha no turno.".into())),
+        }
+    }
+
+    /// One line that is not the answer to a request of ours: a request of the app-server (answered
+    /// here) or a notification (given to `note`).
+    fn serve(&mut self, gate: &Gate, v: Value, cancel: &Cancel, note: &mut dyn FnMut(&Value)) {
+        let Some(method) = v["method"].as_str().map(String::from) else { return };
+        let Some(id) = v.get("id").cloned() else {
+            note(&v);
+            return;
+        };
+        let params = &v["params"];
+        let result = match method.as_str() {
+            "item/commandExecution/requestApproval" | "execCommandApproval" => {
+                let fields = json!({ "command": command_text(params), "cwd": params["cwd"], "reason": params["reason"] });
+                approval_reply(&method, params, &gate.decide("command", fields, cancel))
+            }
+            "item/fileChange/requestApproval" | "applyPatchApproval" => {
+                let fields = json!({ "reason": params["reason"], "grantRoot": params["grantRoot"] });
+                approval_reply(&method, params, &gate.decide("file-change", fields, cancel))
+            }
+            "item/permissions/requestApproval" => {
+                let fields = json!({ "cwd": params["cwd"], "reason": params["reason"], "permissions": approval_permissions(params) });
+                approval_reply(&method, params, &gate.decide("permissions", fields, cancel))
+            }
+            "item/tool/requestUserInput" => crate::attention::ask(&gate.agent_id, params, cancel),
+            // MCP questions (elicitations) are not ported yet: they are declined as cancelled.
+            "mcpServer/elicitation/request" => json!({ "action": "cancel", "content": Value::Null, "_meta": Value::Null }),
+            _ => {
+                self.send(&json!({ "id": id, "error": { "code": -32601, "message": format!("OpenRust does not handle {method}.") } }));
+                return;
+            }
+        };
+        self.send(&json!({ "id": id, "result": result }));
+    }
+}
+
+/// Who answers the app-server's approvals: the agent itself (#answersForAgent: full access with
+/// automatic approval) or the person.
+struct Gate {
+    agent_id: String,
+    answers_itself: bool,
+}
+
+impl Gate {
+    fn decide(&self, kind: &str, fields: Value, cancel: &Cancel) -> String {
+        if self.answers_itself {
+            return "accept".into();
+        }
+        crate::attention::approve(&self.agent_id, kind, fields, cancel).into()
+    }
+}
+
+/// What the turn's notifications built so far.
+#[derive(Default)]
+struct Turn {
+    text: String,
+    /// Agent message items whose text arrived as deltas.
+    streamed: std::collections::HashSet<String>,
+    status: Option<String>,
+    failure: Option<String>,
+}
+
+impl Turn {
+    fn push_text(&mut self, piece: &str, sink: &mut dyn FnMut(Ev)) {
+        self.text.push_str(piece);
+        sink(Ev::Text(piece.to_string()));
+    }
+
+    fn note(&mut self, v: &Value, sink: &mut dyn FnMut(Ev)) {
+        let p = &v["params"];
+        match v["method"].as_str().unwrap_or_default() {
+            "item/agentMessage/delta" => {
+                let item = p["itemId"].as_str().unwrap_or_default().to_string();
+                if self.streamed.insert(item) && !self.text.is_empty() {
+                    self.push_text("\n\n", sink);
+                }
+                self.push_text(p["delta"].as_str().unwrap_or_default(), sink);
+            }
+            "item/reasoning/summaryTextDelta" | "item/reasoning/textDelta" => {
+                sink(Ev::Thought(p["delta"].as_str().unwrap_or_default().to_string()));
+            }
+            "item/started" => {
+                if let Some(line) = tool_line(&p["item"]) {
+                    sink(Ev::Tool(line));
+                }
+            }
+            "item/completed" => {
+                let item = &p["item"];
+                if item["type"] == "agentMessage" && !self.streamed.contains(item["id"].as_str().unwrap_or_default()) {
+                    let t = item["text"].as_str().unwrap_or_default();
+                    if !t.is_empty() {
+                        let piece = if self.text.is_empty() { t.to_string() } else { format!("\n\n{t}") };
+                        self.push_text(&piece, sink);
+                    }
+                }
+            }
+            "thread/tokenUsage/updated" => {}
+            "error" if p["willRetry"] != true => {
+                self.failure = p["error"]["message"].as_str().map(String::from);
+            }
+            "turn/completed" => {
+                let turn = &p["turn"];
+                if let Some(m) = turn["error"]["message"].as_str() {
+                    self.failure = Some(m.to_string());
+                }
+                self.status = Some(turn["status"].as_str().unwrap_or("completed").to_string());
+            }
+            _ => {}
+        }
+    }
 }
 
 fn tool_line(item: &Value) -> Option<String> {
     match item["type"].as_str()? {
-        "command_execution" => Some(format!("shell {}", short(item["command"].as_str().unwrap_or(""), 140))),
-        "file_change" => {
+        "commandExecution" => Some(format!("shell {}", short(item["command"].as_str().unwrap_or(""), 140))),
+        "fileChange" => {
             let files = item["changes"]
                 .as_array()
-                .map(|c| {
-                    c.iter()
-                        .filter_map(|x| x["path"].as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                })
+                .map(|c| c.iter().filter_map(|x| x["path"].as_str()).collect::<Vec<_>>().join(", "))
                 .unwrap_or_default();
             Some(format!("edit {}", short(&files, 140)))
         }
-        "mcp_tool_call" => Some(format!(
+        "mcpToolCall" => Some(format!(
             "{}.{}",
             item["server"].as_str().unwrap_or("mcp"),
             item["tool"].as_str().unwrap_or("tool")
         )),
-        "web_search" => Some(format!("web_search {}", short(item["query"].as_str().unwrap_or(""), 120))),
+        "webSearch" => Some(format!("web_search {}", short(item["query"].as_str().unwrap_or(""), 120))),
         _ => None,
     }
 }
@@ -177,17 +404,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn toml_literals_handle_windows_paths() {
-        assert_eq!(toml_literal(r"C:\a\b.exe"), r"'C:\a\b.exe'");
-        assert_eq!(toml_literal("it's"), "\"it's\"");
+    fn policies_match_openbot() {
+        assert_eq!(approval_policy(true, false), "untrusted");
+        assert_eq!(approval_policy(true, true), "on-request");
+        assert_eq!(approval_policy(false, false), "on-request");
+        let p = json!({"permissions": {"fileSystem": {"read": ["/a"], "write": ["/b", 3]}, "network": {"enabled": true}}});
+        assert_eq!(approval_permissions(&p), json!({"fileSystem": {"read": ["/a"], "write": ["/b"]}, "network": true}));
+        assert_eq!(approval_reply("item/commandExecution/requestApproval", &p, "decline"), json!({"decision": "decline"}));
+        assert_eq!(
+            approval_reply("item/permissions/requestApproval", &p, "decline"),
+            json!({"permissions": {}, "scope": "turn"})
+        );
+        assert_eq!(approval_reply("execCommandApproval", &p, "accept"), json!({"decision": "approved"}));
+        assert_eq!(command_text(&json!({"command": ["git", "status"]})), json!("git status"));
     }
 
     #[test]
     fn tool_lines() {
-        let v: Value = serde_json::json!({"type":"command_execution","command":"ls -la"});
-        assert_eq!(tool_line(&v).unwrap(), "shell ls -la");
-        let v: Value = serde_json::json!({"type":"file_change","changes":[{"path":"a.rs"},{"path":"b.rs"}]});
+        assert_eq!(tool_line(&json!({"type":"commandExecution","command":"ls -la"})).unwrap(), "shell ls -la");
+        let v = json!({"type":"fileChange","changes":[{"path":"a.rs"},{"path":"b.rs"}]});
         assert_eq!(tool_line(&v).unwrap(), "edit a.rs, b.rs");
-        assert!(tool_line(&serde_json::json!({"type":"agent_message"})).is_none());
+        assert!(tool_line(&json!({"type":"agentMessage"})).is_none());
+    }
+
+    #[test]
+    fn turn_text_from_deltas_and_items() {
+        let mut t = Turn::default();
+        let mut out = Vec::new();
+        let mut sink = |e: Ev| out.push(e);
+        t.note(&json!({"method":"item/agentMessage/delta","params":{"itemId":"1","delta":"Oi"}}), &mut sink);
+        t.note(&json!({"method":"item/completed","params":{"item":{"type":"agentMessage","id":"1","text":"Oi"}}}), &mut sink);
+        t.note(&json!({"method":"item/completed","params":{"item":{"type":"agentMessage","id":"2","text":"Tchau"}}}), &mut sink);
+        t.note(&json!({"method":"turn/completed","params":{"turn":{"status":"completed","error":null}}}), &mut sink);
+        assert_eq!(t.text, "Oi\n\nTchau");
+        assert_eq!(t.status.as_deref(), Some("completed"));
     }
 }
