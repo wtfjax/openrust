@@ -12,6 +12,7 @@ mod agent_instructions;
 mod agent_settings;
 mod app_channels;
 mod attention;
+mod usage_limits;
 mod cli;
 mod conversation_reads;
 mod detect;

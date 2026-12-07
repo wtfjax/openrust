@@ -365,6 +365,13 @@ impl Turn {
             }
             "thread/tokenUsage/updated" => {}
             "error" if p["willRetry"] != true => {
+                let message = p["error"]["message"].as_str().unwrap_or_default();
+                // A plan limit (usageLimitExceeded that is not a spent balance) holds the turn.
+                if p["error"]["codexErrorInfo"] == "usageLimitExceeded"
+                    && !crate::usage_limits::is_balance_diagnostic(message)
+                {
+                    sink(Ev::UsageLimit(None));
+                }
                 self.failure = p["error"]["message"].as_str().map(String::from);
             }
             "turn/completed" => {

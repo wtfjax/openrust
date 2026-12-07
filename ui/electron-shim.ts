@@ -18,7 +18,9 @@ void listen<{ channel: string; value: unknown }>("openbot-ipc", (e) => {
     try {
       handler(fakeEvent, e.payload.value);
     } catch (error) {
-      console.error(`[openrust] listener for ${e.payload.channel} failed`, error);
+      const value = e.payload.value as { event?: { type?: unknown } } | null;
+      const kind = value?.event?.type ?? "";
+      console.error(`[openrust] listener for ${e.payload.channel} ${String(kind)} failed`, error);
     }
   }
 });

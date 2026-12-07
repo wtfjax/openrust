@@ -494,6 +494,11 @@ pub fn get_usage(ob: &Arc<Ob>, detected: &crate::detect::Shared, agent_id: Optio
     Ok(json!({ "limits": limits }))
 }
 
+/// ProviderRuntime.usage for one provider and model, as the usage-limit gate reads it.
+pub fn read_usage(provider: &str, model: &str) -> Option<Value> {
+    scoped(provider, model).ok()
+}
+
 /// The scoped read for one agent's provider and model (#pacedReleasedUsage).
 fn scoped(provider: &str, model: &str) -> Result<Value, String> {
     if !covers_model(provider, model) || !READERS.contains(&provider) {
@@ -571,7 +576,11 @@ pub fn reset_usage(ob: &Ob, p: &Value) -> Result<Value, String> {
     if let Some(limit) = read.usage.as_ref().and_then(|u| keep("codex", u)) {
         ob.event(json!({ "type": "usage-changed", "usage": { "limits": [limit] } }));
     }
-    Ok(json!(read.outcome.unwrap_or_else(|| "nothingToReset".into())))
+    let outcome = read.outcome.unwrap_or_else(|| "nothingToReset".into());
+    if outcome == "reset" || outcome == "nothingToReset" {
+        crate::usage_limits::account_reset(provider);
+    }
+    Ok(json!(outcome))
 }
 
 #[cfg(test)]

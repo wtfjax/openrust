@@ -58,6 +58,12 @@ não mostra dados de exemplo:
 - **Perguntas e aprovações** no cartão "precisa de você" do OpenBot: as perguntas e a aprovação de plano do
   Claude, as aprovações de comando e de arquivo do Codex ("Perguntar antes") e as gravações fora da pasta no
   modo "Somente o espaço de trabalho".
+- **Limite de uso e modelos reserva**:
+  - quando o plano do provedor chega ao limite, a mensagem volta para a fila;
+  - com a troca automática ligada, o agente passa para o primeiro modelo reserva pronto e continua;
+  - sem troca automática, o agente espera, com o horário de reinício na barra lateral e o cartão do OpenBot
+    para enviar a mensagem a outro modelo;
+  - quando o limite termina, o agente volta ao próprio modelo, com a nota da troca no chat.
 - **Mensagens entre agentes** com o servidor MCP `openrust mcp` (`list_agents` e `send_message`).
 - **CLI sem interface**: `openrust ask`, `new`, `agents` e `send`.
 - **Uma instância por vez**: abrir de novo só traz a janela aberta para a frente.
@@ -148,8 +154,7 @@ O que cada parte já em Rust faz, com as lacunas de cada uma, está em [docs/ROA
 
 Em ordem de prioridade:
 
-1. **Modelos reserva**: hoje são salvos, mas ainda não entram em uso quando o limite de uso acaba.
-2. **Restante dos canais `agent:*`**:
+1. **Restante dos canais `agent:*`**:
    - tarefas;
    - anexos e arquivos da pasta do agente;
    - canais compartilhados entre agentes;
@@ -157,6 +162,8 @@ Em ordem de prioridade:
    - perfis de navegador e proxies;
    - modelos de agente;
    - compactar contexto, gerar perfil e escolher vozes.
+2. **Falhas de provedor**: trocar de modelo também quando o provedor falha por outro motivo (login recusado,
+   saldo gasto) e distribuir agentes entre várias contas do mesmo provedor.
 3. **Administração**: `host-admin:*` e `provider-admin:*`. Alguns desses ajustes ainda não ficam salvos
    depois de reiniciar o app.
 4. **Integrações**: mensageiros (Slack, Discord, Telegram, WhatsApp), e-mail, navegador embutido, Computer Use,

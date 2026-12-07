@@ -51,6 +51,7 @@ impl Backend {
         let detected = crate::detect::spawn(move |shared| {
             on_detect.event(serde_json::json!({ "type": "status", "status": crate::status::status(shared) }));
         });
+        crate::usage_limits::init(ob.clone(), detected.clone());
         let log = std::fs::OpenOptions::new()
             .create(true)
             .append(true)

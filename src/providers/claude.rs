@@ -95,6 +95,8 @@ fn attempt(input: &TurnInput, resume: Option<&str>, sink: &mut dyn FnMut(Ev), ca
     let mut text = String::new();
     let mut delta_in_message = false;
     let mut result: Option<Value> = None;
+    // turn.usageLimit: the reset (seconds) and the limit text Claude gave.
+    let mut usage_limit: Option<(Option<f64>, Option<String>)> = None;
     for_each_json_line(stdout, |v| {
         match v["type"].as_str().unwrap_or("") {
             "control_request" => {
@@ -132,6 +134,24 @@ fn attempt(input: &TurnInput, resume: Option<&str>, sink: &mut dyn FnMut(Ev), ca
                         }
                     }
                     _ => {}
+                }
+            }
+            "rate_limit_event" => {
+                let info = &v["rate_limit_info"];
+                if info["status"] == "rejected" {
+                    let text = usage_limit.take().and_then(|(_, t)| t);
+                    usage_limit = Some((claude_reset_seconds(&info["resetsAt"]), text));
+                }
+            }
+            "assistant" if v["error"] == "rate_limit" && v["parent_tool_use_id"].is_null() => {
+                let said = message_text(&v["message"]);
+                let refusal = claude_usage_limit_refusal(&v);
+                if crate::usage_limits::is_spent_balance_diagnostic(&said) {
+                    usage_limit = None;
+                } else if usage_limit.is_some() || refusal.is_some() || crate::usage_limits::is_plan_limit_diagnostic(&said) {
+                    let resets = refusal.flatten().or_else(|| usage_limit.as_ref().and_then(|(r, _)| *r));
+                    usage_limit = Some((resets, (!said.is_empty()).then_some(said)));
+                    return true;
                 }
             }
             "assistant" => {
@@ -186,6 +206,25 @@ fn attempt(input: &TurnInput, resume: Option<&str>, sink: &mut dyn FnMut(Ev), ca
         let turns = res["num_turns"].as_u64().unwrap_or(0);
         sink(Ev::Note(format!("passos: {turns} · US$ {cost:.4}")));
     }
+    // A turn stopped at the usage limit (USAGE_LIMIT_METHOD).
+    let api_error = res["subtype"] == "success" && res["is_error"] == true;
+    let limit_error = api_error && (res["api_error_status"].is_null() || res["api_error_status"] == 429);
+    if let Some((resets_at, limit_text)) = usage_limit {
+        let errors: Vec<&str> = res["errors"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let fallback = if res["subtype"] == "success" { res["result"].as_str().unwrap_or("") } else { "" };
+        let reported = limit_text.clone().unwrap_or_else(|| format!("{}
+{fallback}", errors.join("
+")));
+        if (limit_text.is_some() || limit_error) && !crate::usage_limits::is_spent_balance_diagnostic(&reported) {
+            sink(Ev::UsageLimit(resets_at));
+            let joined = errors.join("
+");
+            return Err(limit_text
+                .or_else(|| (!joined.is_empty()).then_some(joined))
+                .or_else(|| (!fallback.is_empty()).then(|| fallback.to_string()))
+                .unwrap_or_else(|| crate::usage_limits::USAGE_LIMIT_TEXT.into()));
+        }
+    }
     if res["is_error"].as_bool().unwrap_or(false) {
         let msg = res["result"].as_str().filter(|r| !r.trim().is_empty()).map(String::from);
         let msg = msg.or_else(|| (!tail.trim().is_empty()).then(|| tail.trim().to_string()));
@@ -195,6 +234,35 @@ fn attempt(input: &TurnInput, resume: Option<&str>, sink: &mut dyn FnMut(Ev), ca
         text = res["result"].as_str().unwrap_or("").to_string();
     }
     Ok(text)
+}
+
+/// claudeResetSeconds: Claude names resets in seconds, some builds in milliseconds.
+fn claude_reset_seconds(value: &Value) -> Option<f64> {
+    let v = value.as_f64().filter(|v| v.is_finite() && *v > 0.0)?;
+    Some(if v > 100_000_000_000.0 { v / 1000.0 } else { v })
+}
+
+/// claudeUsageLimitRefusal: `Some(reset)` when the API refused the turn for the usage limit.
+fn claude_usage_limit_refusal(message: &Value) -> Option<Option<f64>> {
+    let info = &message["api_error_params"]["rate_limit_info"];
+    if message["api_error"] != "usage_limit_reached" && info["status"] != "rejected" {
+        return None;
+    }
+    Some(claude_reset_seconds(&info["resetsAt"]))
+}
+
+/// messageText: the text blocks of an assistant message.
+fn message_text(message: &Value) -> String {
+    message["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|b| b["type"] == "text")
+        .filter_map(|b| b["text"].as_str())
+        .collect::<Vec<_>>()
+        .join("")
+        .trim()
+        .to_string()
 }
 
 /// claudeTurnError: a refused sandbox reads as OpenBot's "claudeNoSandbox" (both wordings of the

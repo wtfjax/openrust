@@ -77,6 +77,9 @@ pub fn ask(args: &[String]) -> i32 {
             }
             Ev::Thought(_) => {}
             Ev::Session(s) => last_session = Some(s),
+            Ev::UsageLimit(_) => {
+                let _ = writeln!(out, "\n· {}", crate::usage_limits::USAGE_LIMIT_TEXT);
+            }
         }
         let _ = out.flush();
     };

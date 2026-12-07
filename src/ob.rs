@@ -486,8 +486,16 @@ impl Ob {
     }
 
     fn update(&self, p: &Value) -> Result<Value, String> {
+        self.update_agent(p, false)
+    }
+
+    /// `#applyAgentUpdate`; `returning` when the agent goes back to its model after a usage limit.
+    pub(crate) fn update_agent(&self, p: &Value, returning: bool) -> Result<Value, String> {
         let id = p["agentId"].as_str().unwrap_or("");
         let mut a = self.store.agent(id).ok_or("Agente não encontrado.")?;
+        let mut p = p.clone();
+        let switch_note = crate::usage_limits::update_fields(&a, &mut p, returning);
+        let p = &p;
         let mut m = meta(&a);
         if let Some(n) = p["name"].as_str() {
             a.name = n.trim().to_string();
@@ -514,6 +522,10 @@ impl Ob {
         }
         a.meta = Value::Object(m).to_string();
         self.store.update_agent(&a).map_err(|e| e.to_string())?;
+        if let Some((item, text)) = switch_note {
+            self.store.add_message(&a.id, "event", item, &text);
+            self.rt.changed();
+        }
         crate::providers::write_instruction_files(&a);
         self.event(json!({"type": "agents-changed", "agents": self.agents()}));
         Ok(self.summary(&a))
@@ -540,6 +552,7 @@ impl Ob {
         }
         let reply = crate::message_marks::reply_target(p)?;
         crate::attention::user_message(self, id);
+        crate::usage_limits::retry(id);
         let qid = self.store.enqueue(id, "Você", "user", text);
         if let Some(reply) = &reply {
             crate::message_marks::set_queue_reply(&self.store, qid, reply);

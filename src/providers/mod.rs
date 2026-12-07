@@ -70,6 +70,9 @@ pub enum Ev {
     Session(String),
     /// Informational line (usage, cost, stop reason).
     Note(String),
+    /// The turn stopped at the account's usage limit (USAGE_LIMIT_METHOD); the reset in
+    /// seconds when the provider named it.
+    UsageLimit(Option<f64>),
 }
 
 pub struct TurnInput<'a> {

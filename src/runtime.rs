@@ -24,6 +24,8 @@ pub struct Live {
     pub tools: Vec<String>,
     pub notes: Vec<String>,
     pub cancel: Cancel,
+    /// Set when the turn stopped at the usage limit: the reset in seconds when known.
+    pub limit: Option<Option<f64>>,
 }
 
 /// What changed, so the interface can refresh just that.
@@ -114,7 +116,16 @@ impl Runtime {
                 if agent.paused || busy.contains(&agent.id) || !crate::agent_duplicate::may_drain(&agent.id) {
                     continue;
                 }
+                // followUsageLimit: move to a backup model or back before draining.
+                if crate::usage_limits::follow(&agent) {
+                    continue;
+                }
+                if !crate::usage_limits::may_drain(&agent) && !crate::usage_limits::may_try(&agent) {
+                    crate::usage_limits::announce_held(&agent);
+                    continue;
+                }
                 if let Some(item) = self.store.claim_next(&agent.id) {
+                    crate::usage_limits::try_started(&agent);
                     let rt = self.clone();
                     self.live.lock().unwrap_or_else(|e| e.into_inner()).insert(
                         agent.id.clone(),
@@ -128,6 +139,7 @@ impl Runtime {
                             tools: Vec::new(),
                             notes: Vec::new(),
                             cancel: Cancel::default(),
+                            limit: None,
                         },
                     );
                     (self.repaint)(RtEvent::TurnStarted { agent_id: agent.id.clone() });
@@ -160,6 +172,7 @@ impl Runtime {
             self.live.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
             return;
         };
+        let turn_model = agent.model.clone();
         if agent.model == "default" {
             agent.model.clear();
         }
@@ -180,6 +193,11 @@ impl Runtime {
             Some(reply) if role == "user" => crate::message_marks::reply_prompt(&self.store, &id, &reply, &item.content),
             _ => prompt,
         };
+        // Work that stopped at a usage limit goes on from where it stopped.
+        let prompt = match crate::usage_limits::continuation(&self.store, item.id) {
+            Some(resume) => crate::usage_limits::continuation_prompt(&resume, &prompt),
+            None => prompt,
+        };
         (self.repaint)(RtEvent::Claimed { agent_id: id.clone(), item_id: item.id });
         self.changed();
 
@@ -195,6 +213,7 @@ impl Runtime {
             Ev::Tool(t) => self.with_live(&id, |l| l.tools.push(t)),
             Ev::Note(t) => self.with_live(&id, |l| l.notes.push(t)),
             Ev::Session(s) => store.set_session(&id, Some(&s)),
+            Ev::UsageLimit(r) => self.with_live(&id, |l| l.limit = Some(r)),
         };
         let result = providers::run_turn(&input, &mut sink, &cancel);
         let status: &'static str = if cancel.is_cancelled() {
@@ -206,6 +225,23 @@ impl Runtime {
         };
 
         let live = self.live(&id);
+        // A turn that stopped at the usage limit (turn-lifecycle.ts): the provider said so, or the
+        // error is a plan-limit diagnostic.
+        let limit = match (&result, status) {
+            (Err(e), "failed") => live
+                .as_ref()
+                .and_then(|l| l.limit)
+                .or_else(|| crate::usage_limits::limit_from_error(&agent.provider, e)),
+            _ => None,
+        };
+        if let Some(resets_at) = limit {
+            let acted = live.as_ref().is_some_and(|l| !l.tools.is_empty() || !l.text.trim().is_empty());
+            // An untouched message runs again; started work goes on only on another model.
+            if !acted || crate::usage_limits::may_continue_on_backup(&agent) {
+                self.requeue_at_limit(&id, &agent, &item, live.as_ref(), acted, resets_at, &turn_model);
+                return;
+            }
+        }
         if let Some(l) = &live {
             let mut lines: Vec<String> = l.tools.iter().map(|t| format!("› {t}")).collect();
             lines.extend(l.notes.iter().map(|n| format!("· {n}")));
@@ -253,7 +289,61 @@ impl Runtime {
             .map(|l| l.turn_id)
             .unwrap_or_default();
         self.version.fetch_add(1, Ordering::SeqCst);
+        match limit {
+            Some(resets_at) => crate::usage_limits::reached(&id, resets_at, Some(&turn_model)),
+            None if status == "completed" => crate::usage_limits::completed(&id, Some(&turn_model)),
+            None => {}
+        }
         (self.repaint)(RtEvent::TurnEnded { agent_id: id.clone(), turn_id, item_id: item.id, status, error, answer });
+        self.notify();
+    }
+
+    /// requeueTurn: the message goes back to the head of the queue (with the stopped work's
+    /// progress when the turn had acted) and the turn ends interrupted; then the limit holds the
+    /// agent until it resets or a backup model takes over.
+    #[expect(clippy::too_many_arguments, reason = "one turn's state")]
+    fn requeue_at_limit(
+        &self,
+        id: &str,
+        agent: &crate::store::Agent,
+        item: &QueueItem,
+        live: Option<&Live>,
+        acted: bool,
+        resets_at: Option<f64>,
+        turn_model: &str,
+    ) {
+        let resume = match live.filter(|_| acted) {
+            Some(l) => {
+                if !l.text.trim().is_empty() {
+                    self.store.add_message(id, "assistant", &agent.name, l.text.trim());
+                }
+                let lines: Vec<String> = l.tools.iter().map(|t| format!("› {t}")).collect();
+                if !lines.is_empty() {
+                    self.store.add_message(id, "tool", "", &lines.join("\n"));
+                }
+                Some(serde_json::json!({ "progress": l.text.trim(), "workSteps": lines.join("\n") }))
+            }
+            None => None,
+        };
+        crate::usage_limits::requeue(&self.store, item.id, resume);
+        let turn_id = self
+            .live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id)
+            .map(|l| l.turn_id)
+            .unwrap_or_default();
+        self.version.fetch_add(1, Ordering::SeqCst);
+        crate::usage_limits::reached(id, resets_at, Some(turn_model));
+        (self.repaint)(RtEvent::TurnEnded {
+            agent_id: id.to_string(),
+            turn_id,
+            item_id: item.id,
+            status: "interrupted",
+            error: None,
+            answer: None,
+        });
+        self.changed();
         self.notify();
     }
 }
