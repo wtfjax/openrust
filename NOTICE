@@ -1,0 +1,27 @@
+OpenRust
+========
+
+OpenRust is an unofficial Rust port of OpenBot (https://github.com/nightly-labs/openbot).
+It is not affiliated with, endorsed by, or sponsored by Synthetify Labs / Nightly Labs,
+the authors of OpenBot.
+
+OpenRust is a change / new work based on OpenBot and is distributed under the same
+license, the PolyForm Noncommercial License 1.0.0 (see LICENSE, or
+https://polyformproject.org/licenses/noncommercial/1.0.0). It may be used only for
+permitted noncommercial purposes. OpenRust is not sold and has no paid features.
+
+The notices required by the OpenBot license are reproduced below, unchanged:
+
+Required Notice: Copyright 2026 Synthetify Labs spółka z ograniczoną odpowiedzialnością.
+
+Required Notice: For a commercial license, contact licenses@openbot.run.
+
+Third-party components
+----------------------
+OpenRust is built with Rust crates under their own licenses (mostly MIT and/or
+Apache-2.0), including egui/eframe, egui_commonmark, rusqlite (with bundled SQLite,
+public domain), serde_json, ureq, dirs and which. Run `cargo tree` for the full list.
+
+Claude Code, Codex, Gemini, OpenCode, Cursor, Cline, Kimi, Devin, GitHub Copilot,
+Mistral Vibe, Hermes, Ollama and LM Studio are trademarks of their owners and are
+named only to describe compatibility.

@@ -1,0 +1,189 @@
+//! Provider adapters. Each turn runs the agent's CLI (or HTTP endpoint) and
+//! streams events back while it works.
+
+pub mod acp;
+pub mod claude;
+pub mod codex;
+pub mod openai;
+
+use crate::proc::Cancel;
+use crate::store::{Agent, Message};
+use std::path::PathBuf;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Claude,
+    Codex,
+    /// Agent Client Protocol over stdio: `exe args...`.
+    Acp,
+    /// OpenAI-compatible chat completions endpoint.
+    OpenAi,
+}
+
+pub struct ProviderDef {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub kind: Kind,
+    /// Executable names to look for on PATH (first match wins).
+    pub exes: &'static [&'static str],
+    pub args: &'static [&'static str],
+    pub default_endpoint: &'static str,
+    pub install_hint: &'static str,
+}
+
+pub const PROVIDERS: &[ProviderDef] = &[
+    ProviderDef { id: "claude", label: "Claude Code", kind: Kind::Claude, exes: &["claude"], args: &[], default_endpoint: "", install_hint: "npm i -g @anthropic-ai/claude-code" },
+    ProviderDef { id: "codex", label: "Codex", kind: Kind::Codex, exes: &["codex"], args: &[], default_endpoint: "", install_hint: "npm i -g @openai/codex" },
+    ProviderDef { id: "gemini", label: "Gemini CLI", kind: Kind::Acp, exes: &["gemini"], args: &["--experimental-acp"], default_endpoint: "", install_hint: "npm i -g @google/gemini-cli" },
+    ProviderDef { id: "opencode", label: "OpenCode", kind: Kind::Acp, exes: &["opencode"], args: &["acp"], default_endpoint: "", install_hint: "npm i -g opencode-ai" },
+    ProviderDef { id: "cursor", label: "Cursor CLI", kind: Kind::Acp, exes: &["cursor-agent"], args: &["acp"], default_endpoint: "", install_hint: "https://cursor.com/cli" },
+    ProviderDef { id: "cline", label: "Cline CLI", kind: Kind::Acp, exes: &["cline"], args: &["--acp"], default_endpoint: "", install_hint: "npm i -g cline" },
+    ProviderDef { id: "kimi", label: "Kimi Code CLI", kind: Kind::Acp, exes: &["kimi"], args: &["acp"], default_endpoint: "", install_hint: "uv tool install kimi-cli" },
+    ProviderDef { id: "devin", label: "Devin CLI", kind: Kind::Acp, exes: &["devin"], args: &["acp"], default_endpoint: "", install_hint: "https://cli.devin.ai" },
+    ProviderDef { id: "copilot", label: "GitHub Copilot CLI", kind: Kind::Acp, exes: &["copilot"], args: &["--acp", "--no-auto-update"], default_endpoint: "", install_hint: "npm i -g @github/copilot" },
+    ProviderDef { id: "mistral", label: "Mistral Vibe", kind: Kind::Acp, exes: &["vibe-acp"], args: &[], default_endpoint: "", install_hint: "uv tool install mistral-vibe" },
+    ProviderDef { id: "hermes", label: "Hermes Agent", kind: Kind::Acp, exes: &["hermes"], args: &["acp"], default_endpoint: "", install_hint: "https://hermes-agent.nousresearch.com" },
+    ProviderDef { id: "acp", label: "ACP personalizado", kind: Kind::Acp, exes: &[], args: &[], default_endpoint: "", install_hint: "" },
+    ProviderDef { id: "ollama", label: "Ollama", kind: Kind::OpenAi, exes: &[], args: &[], default_endpoint: "http://127.0.0.1:11434/v1", install_hint: "https://ollama.com" },
+    ProviderDef { id: "lmstudio", label: "LM Studio", kind: Kind::OpenAi, exes: &[], args: &[], default_endpoint: "http://127.0.0.1:1234/v1", install_hint: "https://lmstudio.ai" },
+    ProviderDef { id: "openai", label: "Endpoint compatível com OpenAI", kind: Kind::OpenAi, exes: &[], args: &[], default_endpoint: "https://api.openai.com/v1", install_hint: "" },
+];
+
+pub fn def(id: &str) -> &'static ProviderDef {
+    PROVIDERS.iter().find(|p| p.id == id).unwrap_or(&PROVIDERS[0])
+}
+
+pub fn label(id: &str) -> &'static str {
+    def(id).label
+}
+
+/// Events streamed from a running turn.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ev {
+    /// Assistant text delta.
+    Text(String),
+    /// Reasoning delta.
+    Thought(String),
+    /// A tool call started or changed (one line).
+    Tool(String),
+    /// Provider session id to resume next time.
+    Session(String),
+    /// Informational line (usage, cost, stop reason).
+    Note(String),
+}
+
+pub struct TurnInput<'a> {
+    pub agent: &'a Agent,
+    pub prompt: String,
+    /// Recent conversation (used by stateless HTTP providers).
+    pub history: Vec<Message>,
+    /// Our own executable, for the `openrust mcp` bridge.
+    pub mcp_exe: Option<PathBuf>,
+}
+
+impl TurnInput<'_> {
+    pub fn mcp_args(&self) -> Vec<String> {
+        vec!["mcp".into(), "--agent".into(), self.agent.id.clone()]
+    }
+}
+
+pub type TurnResult = Result<String, String>;
+
+pub fn run_turn(input: &TurnInput, sink: &mut dyn FnMut(Ev), cancel: &Cancel) -> TurnResult {
+    let d = def(&input.agent.provider);
+    let _ = std::fs::create_dir_all(&input.agent.workspace);
+    write_instruction_files(input.agent);
+    match d.kind {
+        Kind::Claude => claude::run(input, sink, cancel),
+        Kind::Codex => codex::run(input, sink, cancel),
+        Kind::Acp => acp::run(input, d, sink, cancel),
+        Kind::OpenAi => openai::run(input, d, sink, cancel),
+    }
+}
+
+/// System text every agent gets: who it is, where it works, how to reach teammates.
+pub fn system_preamble(agent: &Agent) -> String {
+    format!(
+        "You are \"{name}\", a persistent AI teammate running inside OpenRust (a local multi-agent desktop workspace).\n\
+         Your workspace folder is {ws}. Shared files between agents live in {shared}.\n\
+         You can list the other agents and message them with the `openrust` MCP tools (list_agents, send_message).\n\
+         Messages from other agents arrive prefixed with [Message from <name>].\n",
+        name = agent.name,
+        ws = agent.workspace,
+        shared = crate::paths::shared().display(),
+    )
+}
+
+/// Writes AGENTS.md (read by Codex, OpenCode, Cursor, …) and GEMINI.md in the workspace.
+pub fn write_instruction_files(agent: &Agent) {
+    let ws = std::path::Path::new(&agent.workspace);
+    let body = format!(
+        "<!-- Generated by OpenRust from the agent's instructions. Edit them in the app. -->\n\n{}\n{}\n",
+        system_preamble(agent),
+        agent.instructions.trim()
+    );
+    for name in ["AGENTS.md", "GEMINI.md"] {
+        let path = ws.join(name);
+        let current = std::fs::read_to_string(&path).unwrap_or_default();
+        if current.is_empty() || current.starts_with("<!-- Generated by OpenRust") {
+            if current != body {
+                let _ = std::fs::write(&path, &body);
+            }
+        }
+    }
+}
+
+/// Resolves the executable for a CLI provider, or explains how to install it.
+pub fn resolve_exe(d: &ProviderDef) -> Result<PathBuf, String> {
+    for exe in d.exes {
+        if let Some(p) = crate::proc::resolve(exe) {
+            return Ok(p);
+        }
+    }
+    Err(format!(
+        "{} não foi encontrado no PATH. Instale com: {}",
+        d.label, d.install_hint
+    ))
+}
+
+/// Reads JSON lines from a reader, calling `f` for each parsed value.
+pub fn for_each_json_line(
+    reader: impl std::io::Read,
+    mut f: impl FnMut(serde_json::Value) -> bool,
+) {
+    use std::io::BufRead;
+    let reader = std::io::BufReader::new(reader);
+    for line in reader.lines() {
+        let Ok(line) = line else { break };
+        let line = line.trim();
+        if line.is_empty() || !line.starts_with('{') {
+            continue;
+        }
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(line) {
+            if !f(v) {
+                break;
+            }
+        }
+    }
+}
+
+/// Collects stderr on a thread so a chatty child never blocks; returns the tail.
+pub fn drain_stderr(stderr: std::process::ChildStderr) -> std::thread::JoinHandle<String> {
+    std::thread::spawn(move || {
+        use std::io::Read;
+        let mut buf = String::new();
+        let mut r = std::io::BufReader::new(stderr);
+        let _ = r.read_to_string(&mut buf);
+        let tail: Vec<&str> = buf.lines().rev().take(12).collect();
+        tail.into_iter().rev().collect::<Vec<_>>().join("\n")
+    })
+}
+
+pub fn short(s: &str, max: usize) -> String {
+    let one = s.replace(['\n', '\r'], " ");
+    if one.chars().count() <= max {
+        one
+    } else {
+        format!("{}…", one.chars().take(max).collect::<String>())
+    }
+}
