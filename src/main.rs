@@ -25,6 +25,7 @@ mod cli;
 mod context;
 mod conversation_reads;
 mod detect;
+mod external_links;
 mod host_settings;
 mod ipc;
 mod js;

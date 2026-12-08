@@ -14,12 +14,16 @@ pub fn contains_secret(channel: &str) -> bool {
     matches!(channel, OPEN | PASTE | CANCEL)
 }
 
-pub fn handle(channel: &str, request: &Value) -> Option<Result<Value, String>> {
+pub fn handle(
+    b: &crate::ipc::Backend,
+    channel: &str,
+    request: &Value,
+) -> Option<Result<Value, String>> {
     if !contains_secret(channel) {
         return None;
     }
     Some(route(channel, request, |url| {
-        crate::app_channels::open_url(url.as_str())
+        crate::external_links::open(b, url.as_str())
     }))
 }
 

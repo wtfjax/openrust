@@ -3,7 +3,7 @@
 Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 (`packages/contracts/src/ipc-endpoints.ts`) que o backend em Rust responde. A contagem é estática e exclui os canais marcados como parciais no código.
 
-**383 de 1004 canais (38%).**
+**385 de 1004 canais (38%).**
 
 | Área | Em Rust | Faltam |
 |---|---:|---:|
@@ -12,8 +12,8 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 | `servers` | 13 | 42 |
 | `agent` | 163 | 41 |
 | `voice` | 0 | 34 |
-| `app` | 44 | 30 |
 | `auth` | 5 | 30 |
+| `app` | 46 | 28 |
 | `browser` | 11 | 28 |
 | `email` | 2 | 25 |
 | `host` | 1 | 20 |
@@ -301,39 +301,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `voice:stop-live`
 - `voice:live-event`
 
-### app
-
-- `app:get-remote-network-route`
-- `app:set-remote-network-route`
-- `app:open-update-settings`
-- `app:choose-external-link-app`
-- `app:external-link-fallback`
-- `app:open-chat-window`
-- `app:chat-windows`
-- `app:open-email-window`
-- `app:open-dashboard-window`
-- `app:quit-shortcut-hint`
-- `app:set-provider-on`
-- `app:connect-provider`
-- `app:connect-provider-mainland-china`
-- `app:cancel-provider-sign-in`
-- `app:restart-provider`
-- `app:cancel-provider-restart`
-- `app:choose-installed-cli`
-- `app:update-provider-cli`
-- `app:set-provider-api-key` · parcial: usa o mesmo armazenamento local de chaves do servidor.
-- `app:clear-provider-api-key` · parcial: remove a credencial do OpenRust; a conta global da CLI permanece intacta.
-- `app:start-provider-code-login`
-- `app:cancel-provider-code-login`
-- `app:connect-provider-account`
-- `app:connect-provider-account-key`
-- `app:cancel-provider-account-sign-in`
-- `app:rename-provider-account`
-- `app:remove-provider-account`
-- `app:set-provider-account-pool`
-- `app:set-live-voice-account`
-- `app:sign-out-provider`
-
 ### auth
 
 - `auth:request-email-code`
@@ -366,6 +333,37 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `auth:event`
 - `auth:owner-transfers-changed`
 - `auth:extension-sign-in-requests-changed`
+
+### app
+
+- `app:get-remote-network-route`
+- `app:set-remote-network-route`
+- `app:open-update-settings`
+- `app:open-chat-window`
+- `app:chat-windows`
+- `app:open-email-window`
+- `app:open-dashboard-window`
+- `app:quit-shortcut-hint`
+- `app:set-provider-on`
+- `app:connect-provider`
+- `app:connect-provider-mainland-china`
+- `app:cancel-provider-sign-in`
+- `app:restart-provider`
+- `app:cancel-provider-restart`
+- `app:choose-installed-cli`
+- `app:update-provider-cli`
+- `app:set-provider-api-key` · parcial: usa o mesmo armazenamento local de chaves do servidor.
+- `app:clear-provider-api-key` · parcial: remove a credencial do OpenRust; a conta global da CLI permanece intacta.
+- `app:start-provider-code-login`
+- `app:cancel-provider-code-login`
+- `app:connect-provider-account`
+- `app:connect-provider-account-key`
+- `app:cancel-provider-account-sign-in`
+- `app:rename-provider-account`
+- `app:remove-provider-account`
+- `app:set-provider-account-pool`
+- `app:set-live-voice-account`
+- `app:sign-out-provider`
 
 ### browser
 

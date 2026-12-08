@@ -32,12 +32,6 @@ const SETTERS: &[(&str, &str, Option<&str>, bool)] = &[
         false,
     ),
     (
-        "app:set-external-link-preference",
-        "app:get-external-link-preference",
-        None,
-        true,
-    ),
-    (
         "app:set-interface-size-preference",
         "app:get-interface-size-preference",
         Some("app:interface-size-preference"),
@@ -187,6 +181,17 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
     match channel {
         "app:save-setup" => return Some(save_setup(b, p)),
         "app:get-analytics-default" => return Some(Ok(json!({"enabled": false}))),
+        "app:set-external-link-preference" => {
+            return Some(crate::external_links::preference(p).and_then(|value| {
+                crate::store::Store::set_setting_in(
+                    &b.store.db(),
+                    &key("app:get-external-link-preference"),
+                    &value.to_string(),
+                )
+                .map_err(|error| error.to_string())?;
+                Ok(value)
+            }));
+        }
         _ => {}
     }
     if NO_OP.contains(&channel) {

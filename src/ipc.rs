@@ -199,7 +199,7 @@ impl Backend {
         if let Some(result) = crate::message_marks::handle(&self.ob, channel, &payload) {
             return result;
         }
-        if let Some(result) = crate::message_links::handle(channel, &arg) {
+        if let Some(result) = crate::message_links::handle(self, channel, &arg) {
             return result;
         }
         if let Some(result) = crate::queue_controls::handle(&self.ob, channel, &payload) {

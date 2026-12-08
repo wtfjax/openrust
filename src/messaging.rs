@@ -420,6 +420,8 @@ mod tests {
                         Err(error) => panic!("Could not accept request: {error}"),
                     }
                 };
+                // Accepted sockets can inherit the listener's nonblocking mode on Windows.
+                stream.set_nonblocking(false).unwrap();
                 stream
                     .set_read_timeout(Some(Duration::from_secs(5)))
                     .unwrap();

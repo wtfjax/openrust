@@ -23,8 +23,10 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
             "message": Value::Null,
             "errorCode": Value::Null,
         })),
-        "app:open-url" => open_url(p.as_str().unwrap_or("")),
-        "app:open-external" => open_url(p["url"].as_str().or(p.as_str()).unwrap_or("")),
+        "app:open-url" => crate::external_links::open(b, p.as_str().unwrap_or("")),
+        "app:open-external" => {
+            crate::external_links::open(b, p["url"].as_str().or(p.as_str()).unwrap_or(""))
+        }
         "app:report-renderer-timing" => {
             if p["workspaceReady"] == true {
                 b.renderer_ready();
@@ -32,6 +34,7 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
             Ok(Value::Null)
         }
         "app:list-external-link-browsers" => Ok(browsers()),
+        "app:choose-external-link-app" => Ok(crate::external_links::choose(b)),
         "agent:get-status" => Ok(crate::provider_admin::status(&b.store, &b.detected)),
         "agent:list-models" => Ok(Value::Array(crate::model_visibility::picker(
             &b.store,
@@ -226,24 +229,6 @@ fn platform() -> &'static str {
     } else {
         "linux"
     }
-}
-
-pub(crate) fn open_url(url: &str) -> Result<Value, String> {
-    if !(url.starts_with("https://") || url.starts_with("http://") || url.starts_with("mailto:")) {
-        return Err("Endereço não permitido.".into());
-    }
-    #[cfg(windows)]
-    let r = {
-        let mut c = std::process::Command::new("rundll32");
-        c.args(["url.dll,FileProtocolHandler", url]);
-        crate::proc::no_window(&mut c);
-        c.spawn()
-    };
-    #[cfg(target_os = "macos")]
-    let r = std::process::Command::new("open").arg(url).spawn();
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let r = std::process::Command::new("xdg-open").arg(url).spawn();
-    r.map(|_| Value::Null).map_err(|e| e.to_string())
 }
 
 /// Every model the installed providers offer, before the picker hides any.

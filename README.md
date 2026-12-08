@@ -147,11 +147,11 @@ openrust agents
 
 | | |
 |---|---|
-| Canais IPC do OpenBot respondidos em Rust | **383 de 1004 (38%)** |
+| Canais IPC do OpenBot respondidos em Rust | **385 de 1004 (38%)** |
 | Fase atual | **Fase 2 de 4: portar o backend, canal por canal** |
 | Interface | 100% a original do OpenBot (SolidJS), sem telas inventadas |
 | Backend em Node/Electron restante | nenhum: o que não foi portado cai num backend de pré-visualização vazio, só para a tela abrir |
-| Testes automáticos | 135 testes em Rust (`cargo test`), mais unidades conferidas com o rust-anything ([docs/PORTED.md](docs/PORTED.md)) |
+| Testes automáticos | 136 testes em Rust (`cargo test`), mais unidades conferidas com o rust-anything ([docs/PORTED.md](docs/PORTED.md)) |
 | Plataforma testada | Windows 11 (WebView2). Linux e macOS compilam pelo Tauri, mas ainda não foram testados |
 
 ### As fases do projeto
@@ -182,7 +182,7 @@ openrust agents
 | Área | Em Rust | Faltam | Situação |
 |---|---:|---:|---|
 | `agent` (agentes, conversa, fila, tarefas, rotinas, memórias, pastas, perguntas, anexos, notificações, perfis de navegador…) | 163 | 41 | conversa, esperas por rotinas, compactação de contexto e configuração de canais; faltam outros recursos de canais compartilhados, modelos de agente e voz |
-| `app` | 44 | 30 | informações, links, preferências, provedor e modelo iniciais, status dos provedores; faltam diagnósticos, exportações e ajustes avançados |
+| `app` | 46 | 28 | informações, escolha de navegador para links, preferências, provedor e modelo iniciais e status; faltam diagnósticos, exportações e ajustes avançados |
 | `workflows` | 27 | 5 | armazenamento, versões, pastas e o motor de execução completos |
 | `skills` | 11 | 5 | instalar, remover, ligar/desligar, catálogo |
 | `events`, `routine-feed`, `routine-results` | 19 | 0 | completos |
