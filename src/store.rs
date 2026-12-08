@@ -336,7 +336,11 @@ impl Store {
     }
 
     pub fn delete_agent(&self, id: &str) {
-        let db = self.db();
+        let mut connection = self.db();
+        let Ok(db) = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        else {
+            return;
+        };
         let _ = db.execute("DELETE FROM queue WHERE agent_id=?1", [id]);
         let _ = db.execute("DELETE FROM messages WHERE agent_id=?1", [id]);
         let _ = db.execute("DELETE FROM routine_runs WHERE agent_id=?1", [id]);
@@ -348,7 +352,10 @@ impl Store {
         crate::memories::discard_pending(&db, id);
         crate::message_marks::forget(&db, id);
         crate::conversation_reads::forget(&db, id);
-        let _ = db.execute("DELETE FROM agents WHERE id=?1", [id]);
+        if db.execute("DELETE FROM agents WHERE id=?1", [id]).is_ok() {
+            let _ = crate::dashboard::remove_agent(&db, id);
+            let _ = db.commit();
+        }
     }
 
     pub fn set_session(&self, id: &str, session: Option<&str>) {

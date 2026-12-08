@@ -154,6 +154,7 @@ pub fn handle_turn(
             if let Some(tools) = list["tools"].as_array_mut() {
                 tools.extend(crate::tasks::tool_definitions());
                 tools.extend(crate::agent_waits::tool_definitions());
+                tools.push(crate::dashboard_tool::definition());
             }
             list
         }),
@@ -186,6 +187,7 @@ pub fn handle_turn(
                 return Ok(json!({"content": [{"type": "text", "text": text}], "isError": is_error}));
             }
             let (text, is_error) = match name {
+                "dashboard" => crate::dashboard_tool::call(store, me, args),
                 "list_agents" => (list_agents(store, me), false),
                 "send_message" => send_message(
                     store,

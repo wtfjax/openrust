@@ -19,6 +19,7 @@ pub struct Ob {
     pub rt: Arc<Runtime>,
     emit: crate::ipc::Emit,
     revision: AtomicU64,
+    pub(crate) dashboard_revision: Mutex<u64>,
     pub(crate) wait_snapshots: Mutex<HashMap<String, Value>>,
     last_progress: Mutex<HashMap<String, Instant>>,
 }
@@ -84,11 +85,14 @@ fn message_id(m: &Message) -> String {
 
 impl Ob {
     pub fn new(store: Arc<Store>, rt: Arc<Runtime>, emit: crate::ipc::Emit) -> Arc<Ob> {
+        let dashboard_revision =
+            crate::dashboard::snapshot(&store).map_or(0, |snapshot| snapshot.revision);
         Arc::new(Ob {
             store,
             rt,
             emit,
             revision: AtomicU64::new(now_ms() as u64),
+            dashboard_revision: Mutex::new(dashboard_revision),
             wait_snapshots: Mutex::new(HashMap::new()),
             last_progress: Mutex::new(HashMap::new()),
         })
@@ -361,7 +365,10 @@ impl Ob {
 
     pub fn on_runtime(&self, ev: RtEvent) {
         match ev {
-            RtEvent::ExternalWrite => crate::agent_waits::refresh_events(self, None),
+            RtEvent::ExternalWrite => {
+                crate::agent_waits::refresh_events(self, None);
+                crate::dashboard::refresh_event(self);
+            }
             RtEvent::Changed => {
                 self.event(json!({"type": "agents-changed", "agents": self.agents()}));
                 for a in self.store.agents() {
@@ -742,6 +749,7 @@ impl Ob {
         self.rt.cancel(id);
         crate::tasks::delete_for_agent(self, id);
         self.store.delete_agent(id);
+        crate::dashboard::refresh_event(self);
         self.wait_snapshots
             .lock()
             .unwrap_or_else(|error| error.into_inner())

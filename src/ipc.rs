@@ -285,6 +285,9 @@ impl Backend {
         if let Some(result) = crate::library_folders::handle(&self.ob, channel, &payload, server) {
             return result;
         }
+        if let Some(result) = crate::dashboard::handle(&self.ob, channel, &payload, server) {
+            return result;
+        }
         if let Some(result) = crate::storage::handle(self, channel, &payload, server) {
             return result;
         }
