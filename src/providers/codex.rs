@@ -117,7 +117,13 @@ impl Server {
     fn start(input: &TurnInput) -> Result<Server, String> {
         let exe = super::resolve_exe(super::def("codex"))?;
         let mut cmd = proc::piped(proc::command(&exe));
+        // The server's Codex variables, and OPENAI_BASE_URL as a model provider (codexVariableOverrides).
+        let variables = crate::host_settings::provider_variables("codex");
         cmd.current_dir(&input.agent.workspace).arg("app-server");
+        for config in crate::server_admin::codex_overrides(&variables) {
+            cmd.arg("-c").arg(config);
+        }
+        cmd.envs(variables);
         let mut child = cmd
             .spawn()
             .map_err(|e| format!("Falha ao iniciar o Codex: {e}"))?;

@@ -527,6 +527,12 @@ impl Store {
             params![key, value],
         );
     }
+
+    pub fn delete_setting(&self, key: &str) {
+        let _ = self
+            .db()
+            .execute("DELETE FROM settings WHERE key=?1", [key]);
+    }
 }
 
 #[cfg(test)]

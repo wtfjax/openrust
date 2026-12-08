@@ -39,6 +39,7 @@ mod routines;
 mod runtime;
 mod schedule;
 mod secret;
+mod server_admin;
 mod sidebar;
 mod sidebar_layout;
 mod skills;

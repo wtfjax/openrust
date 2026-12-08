@@ -3,7 +3,7 @@
 Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 (`packages/contracts/src/ipc-endpoints.ts`) que o backend em Rust responde.
 
-**331 de 1004 canais (33%).**
+**340 de 1004 canais (34%).**
 
 | Área | Em Rust | Faltam |
 |---|---:|---:|
@@ -15,9 +15,9 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 | `browser` | 4 | 35 |
 | `voice` | 0 | 34 |
 | `auth` | 5 | 30 |
-| `host-admin` | 27 | 27 |
 | `email` | 2 | 25 |
 | `host` | 1 | 20 |
+| `host-admin` | 36 | 18 |
 | `vault` | 0 | 17 |
 | `near-wallet` | 1 | 15 |
 | `github-connector` | 1 | 14 |
@@ -435,36 +435,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `auth:owner-transfers-changed`
 - `auth:extension-sign-in-requests-changed`
 
-### host-admin
-
-- `host-admin:update-identity`
-- `host-admin:rotate-host-key`
-- `host-admin:restart-host`
-- `host-admin:get-release-status`
-- `host-admin:check-release`
-- `host-admin:get-update-status`
-- `host-admin:check-for-update`
-- `host-admin:start-update`
-- `host-admin:cancel-update`
-- `host-admin:set-update-settings`
-- `host-admin:get-update-early-access`
-- `host-admin:set-update-early-access`
-- `host-admin:get-signal-home`
-- `host-admin:set-signal-home`
-- `host-admin:get-voice-model`
-- `host-admin:change-voice-model`
-- `host-admin:get-machine-alerts`
-- `host-admin:set-machine-alerts`
-- `host-admin:get-media-approval-credits`
-- `host-admin:set-media-approval-credits`
-- `host-admin:get-provider-environment`
-- `host-admin:set-provider-environment`
-- `host-admin:get-model-visibility`
-- `host-admin:set-model-visibility`
-- `host-admin:get-agent-access`
-- `host-admin:set-agent-access`
-- `host-admin:get-audit-log`
-
 ### email
 
 - `email:overview`
@@ -515,6 +485,27 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `host:set-remote-control-policy`
 - `host:stop-remote-control`
 - `host:event`
+
+### host-admin
+
+- `host-admin:update-identity`
+- `host-admin:rotate-host-key`
+- `host-admin:restart-host`
+- `host-admin:get-release-status`
+- `host-admin:check-release`
+- `host-admin:get-update-status`
+- `host-admin:check-for-update`
+- `host-admin:start-update`
+- `host-admin:cancel-update`
+- `host-admin:set-update-settings`
+- `host-admin:get-update-early-access`
+- `host-admin:set-update-early-access`
+- `host-admin:get-signal-home`
+- `host-admin:set-signal-home`
+- `host-admin:get-voice-model`
+- `host-admin:change-voice-model`
+- `host-admin:get-model-visibility`
+- `host-admin:set-model-visibility`
 
 ### vault
 

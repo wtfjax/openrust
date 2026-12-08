@@ -323,6 +323,14 @@ pub fn claude_setting_sources(workspace_only: bool) -> String {
     sources.join(",")
 }
 
+/// The variables the server sets for a provider (Configurações do servidor > Provedores).
+pub fn provider_variables(provider: &str) -> Vec<(String, String)> {
+    STORE
+        .get()
+        .map(|s| crate::server_admin::resolve(s, provider))
+        .unwrap_or_default()
+}
+
 /// claudeAgentEnvironment: the hour-long prompt cache and the size at which Claude compacts.
 pub fn claude_environment() -> Vec<(&'static str, String)> {
     let Some(store) = STORE.get() else {

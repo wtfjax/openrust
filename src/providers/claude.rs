@@ -98,6 +98,7 @@ fn attempt(
             super::workspace_only(agent),
         ));
     cmd.envs(crate::host_settings::claude_environment());
+    cmd.envs(crate::host_settings::provider_variables("claude"));
     if let Some(exe) = &input.mcp_exe {
         let cfg = json!({"mcpServers": {"openrust": {"command": exe, "args": input.mcp_args()}}});
         cmd.arg("--mcp-config").arg(cfg.to_string());

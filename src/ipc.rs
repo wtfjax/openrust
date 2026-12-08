@@ -209,6 +209,9 @@ impl Backend {
         if let Some(result) = crate::notification_rules::handle(&self.ob, channel, &payload) {
             return result;
         }
+        if let Some(result) = crate::server_admin::handle(&self.store, channel, &payload) {
+            return result;
+        }
         if let Some(result) = crate::host_settings::handle(&self.ob, channel, &payload) {
             return result;
         }
