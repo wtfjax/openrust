@@ -32,6 +32,7 @@ mod ipc;
 mod js;
 mod library_folders;
 mod machine_metrics;
+mod maintenance;
 mod marketplace;
 mod mcp;
 mod mcp_probe;

@@ -535,6 +535,28 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Stored> {
 
 const COLUMNS: &str = "id, name, size, mime_type, path, sha256";
 
+/// Files referenced by a sent or queued message, excluding drafts and orphan rows.
+pub(crate) fn for_backup(store: &Store) -> rusqlite::Result<Vec<(i64, i64, Stored)>> {
+    let db = store.db();
+    let mut statement = db.prepare(
+        "WITH sent AS (
+            SELECT agent_id, ext_id, ROW_NUMBER() OVER (ORDER BY id) AS position
+            FROM messages
+        )
+        SELECT a.id, a.name, a.size, a.mime_type, a.path, a.sha256, a.queue_id,
+               COALESCE(MIN(sent.position), (SELECT COUNT(*) FROM messages) + a.queue_id)
+        FROM attachments a
+        LEFT JOIN sent ON sent.agent_id = a.agent_id AND sent.ext_id = 'q' || a.queue_id
+        LEFT JOIN queue q ON q.agent_id = a.agent_id AND q.id = a.queue_id
+        WHERE sent.position IS NOT NULL OR q.state IN ('pending', 'running')
+        GROUP BY a.id
+        ORDER BY 8, a.position, a.id",
+    )?;
+    statement
+        .query_map([], |r| Ok((r.get(7)?, r.get(6)?, row(r)?)))?
+        .collect()
+}
+
 /// The attachments of a queued or sent message.
 pub fn of_queue_item(store: &Store, queue_id: i64) -> Vec<Stored> {
     let db = store.db();
