@@ -22,7 +22,6 @@ mod browser_profiles;
 mod browser_runtime;
 mod channel_memories;
 mod channels;
-mod chat_windows;
 mod cli;
 mod context;
 mod conversation_reads;
@@ -69,6 +68,7 @@ mod routine_feed;
 mod routines;
 mod runtime;
 mod schedule;
+mod secondary_windows;
 mod secret;
 mod server_admin;
 mod sidebar;
@@ -293,7 +293,7 @@ fn main() {
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 let app = window.app_handle();
                 if let Some(backend) = app.try_state::<Arc<ipc::Backend>>() {
-                    backend.chat_windows.destroyed(app, window.label());
+                    backend.secondary_windows.destroyed(app, window.label());
                 }
                 #[cfg(windows)]
                 if window.label() == "main" {
@@ -317,7 +317,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             ipc::openbot_ipc,
-            ipc::openrust_log
+            ipc::openrust_log,
+            secondary_windows::close_secondary_window
         ])
         .build(tauri::generate_context!())
         .map(|app| {

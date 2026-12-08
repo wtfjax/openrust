@@ -27,6 +27,12 @@ function deliver({ payload }: { payload: BackendEvent }) {
 }
 
 const webview = getCurrentWebview();
+if (/^(chat|email|dashboard)-/.test(webview.label)) {
+  // WebView2 can close the child view without closing its native window.
+  window.close = () => {
+    void invoke("close_secondary_window").catch((error) => console.warn("[openrust] Could not close the window", error));
+  };
+}
 const eventBridge = webview.listen<BackendEvent>("openbot-ipc", deliver);
 const terminalEvents = webview.label === "main"
   ? webview.listen<BackendEvent>("openrust-terminal", deliver)

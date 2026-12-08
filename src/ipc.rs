@@ -17,7 +17,7 @@ pub struct Backend {
     pub store: Arc<Store>,
     pub ob: Arc<Ob>,
     pub detected: crate::detect::Shared,
-    pub chat_windows: crate::chat_windows::ChatWindows,
+    pub secondary_windows: crate::secondary_windows::SecondaryWindows,
     pub updates: crate::updates::Updates,
     pub side_runs: crate::agent_side_requests::Runs,
     pub workspace_ready: AtomicBool,
@@ -75,7 +75,7 @@ impl Backend {
             store,
             ob,
             detected,
-            chat_windows: crate::chat_windows::ChatWindows::default(),
+            secondary_windows: crate::secondary_windows::SecondaryWindows::default(),
             updates: crate::updates::Updates::default(),
             side_runs: Default::default(),
             workspace_ready: AtomicBool::new(false),
@@ -323,7 +323,7 @@ impl Backend {
         if let Some(result) = crate::app_local::handle(&self.store, channel) {
             return result;
         }
-        if let Some(result) = crate::chat_windows::handle(self, channel, &payload) {
+        if let Some(result) = crate::secondary_windows::handle(self, channel, &arg) {
             return result;
         }
         if let Some(result) = crate::app_channels::handle(self, channel, &payload) {

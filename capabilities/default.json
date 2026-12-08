@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "OpenRust workspace and conversation windows",
-  "windows": ["main", "chat-*"],
+  "description": "OpenRust workspace, conversation, dashboard and email windows",
+  "windows": ["main", "chat-*", "dashboard-*", "email-*"],
   "permissions": ["core:default"]
 }
