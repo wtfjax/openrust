@@ -1,10 +1,18 @@
 //! The local browser runs in native WebView2 child views, outside Tauri's IPC and protocols.
 
-use crate::{browser_profiles::BrowserSessionLease, ipc::Backend, ob::Ob};
+use crate::{
+    browser_profiles::{self, BrowserDataChange, BrowserSession, BrowserSessionLease},
+    ipc::Backend,
+    ob::Ob,
+    store::Store,
+};
 use base64::Engine;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::cell::{Cell, RefCell};
-use std::collections::{HashSet, VecDeque};
+use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::os::windows::fs::MetadataExt;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
@@ -14,10 +22,11 @@ use url::Url;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     BasicAuthenticationRequestedEventHandler, CallDevToolsProtocolMethodCompletedHandler,
-    CoTaskMemPWSTR, DocumentTitleChangedEventHandler, DownloadStartingEventHandler,
-    HistoryChangedEventHandler, LaunchingExternalUriSchemeEventHandler,
-    NavigationCompletedEventHandler, NavigationStartingEventHandler,
-    PermissionRequestedEventHandler, SourceChangedEventHandler, WindowCloseRequestedEventHandler,
+    ClearBrowsingDataCompletedHandler, CoTaskMemPWSTR, DocumentTitleChangedEventHandler,
+    DownloadStartingEventHandler, HistoryChangedEventHandler,
+    LaunchingExternalUriSchemeEventHandler, NavigationCompletedEventHandler,
+    NavigationStartingEventHandler, PermissionRequestedEventHandler, SourceChangedEventHandler,
+    WindowCloseRequestedEventHandler,
 };
 use windows_core::{BOOL, HSTRING, Interface, PWSTR, w};
 use wry::{WebContext, WebView, WebViewBuilder, WebViewExtWindows};
@@ -32,6 +41,8 @@ const PREVIEW_HEIGHT: u32 = 600;
 const PREVIEW_MAX_DATA_URL: usize = 2_000_000;
 const CAPTURE_MAX_BASE64: usize = 24 * 1024 * 1024;
 const PREVIEW_CHANGED: &str = "The browser page changed during the preview. Try again.";
+const STATE_KEY: &str = "browser-tabs";
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
 
 struct Reply {
@@ -56,6 +67,7 @@ struct Browser {
     active: Option<String>,
     visible: bool,
     bounds: Option<Bounds>,
+    clearing: HashMap<u64, PendingClear>,
 }
 
 struct Tab {
@@ -63,7 +75,7 @@ struct Tab {
     initial_url: Url,
     thread: Option<String>,
     agent: Option<String>,
-    view: WebView,
+    view: OnceCell<WebView>,
     session: BrowserSessionLease,
     ob: Arc<Ob>,
     app: AppHandle,
@@ -71,6 +83,29 @@ struct Tab {
     size: Cell<(i32, i32)>,
     visible: Cell<bool>,
     focus_on_visible: Cell<bool>,
+    pending_restore: Cell<bool>,
+    creating_view: Cell<bool>,
+    closed: Cell<bool>,
+}
+
+struct PendingClear {
+    view: WebView,
+    change: BrowserDataChange,
+    reply: Reply,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StoredTab {
+    id: String,
+    url: String,
+    owner_thread_id: Option<String>,
+    #[serde(alias = "ownerBotId")]
+    owner_agent_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent_session: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    profile: Option<String>,
 }
 
 #[derive(Default)]
@@ -118,6 +153,10 @@ enum Request {
     Preview(String),
     List,
     Profiles,
+    ChangeData {
+        payload: Value,
+        delete: bool,
+    },
     Display,
     Visible {
         visible: bool,
@@ -256,6 +295,14 @@ fn parse(channel: &str, payload: &Value) -> Option<Result<Request, String>> {
         "browser:capture-preview" => id(payload).map(Request::Preview),
         "browser:list-tabs" => Ok(Request::List),
         "agent:admin:list-browser-tab-profiles" => Ok(Request::Profiles),
+        "agent:admin:clear-browser-data" => Ok(Request::ChangeData {
+            payload: payload.clone(),
+            delete: false,
+        }),
+        "agent:admin:delete-browser-profile" => Ok(Request::ChangeData {
+            payload: payload.clone(),
+            delete: true,
+        }),
         "browser:get-display-state" => Ok(Request::Display),
         // coverage-partial: browser:set-visible — janela principal no Windows; picture-in-picture pendente
         "browser:set-visible" => (|| {
@@ -304,7 +351,15 @@ fn dispatch(app: AppHandle, ob: Arc<Ob>, request: Request, reply: Reply) {
             Ok(tab) => return tab.enqueue(Action::Open, reply),
             Err(error) => Err(error),
         },
-        Request::Navigate(id, action) => match find(&id) {
+        Request::Navigate(id, action) => match find(&id).and_then(|tab| {
+            tab.ensure_view()?;
+            if matches!(&action, Action::Load(_)) {
+                tab.pending_restore.set(false);
+            } else {
+                tab.wake();
+            }
+            Ok(tab)
+        }) {
             Ok(tab) => return tab.enqueue(action, reply),
             Err(error) => Err(error),
         },
@@ -314,6 +369,7 @@ fn dispatch(app: AppHandle, ob: Arc<Ob>, request: Request, reply: Reply) {
         },
         Request::Activate(id) => find(&id).and_then(|_| {
             BROWSER.with_borrow_mut(|browser| browser.active = Some(id));
+            persist(&ob)?;
             sync_view()?;
             emit(&ob);
             Ok(Value::Null)
@@ -332,6 +388,9 @@ fn dispatch(app: AppHandle, ob: Arc<Ob>, request: Request, reply: Reply) {
                     .collect::<Vec<_>>()
             )
         })),
+        Request::ChangeData { payload, delete } => {
+            return clear_data(app, ob, &payload, delete, reply);
+        }
         Request::Display => Ok(display()),
         Request::Visible { visible, bounds } => {
             let changed = BROWSER.with_borrow_mut(|browser| {
@@ -353,6 +412,8 @@ fn dispatch(app: AppHandle, ob: Arc<Ob>, request: Request, reply: Reply) {
 }
 
 fn expire(request_id: u64) {
+    let clear = BROWSER.with_borrow_mut(|browser| browser.clearing.remove(&request_id));
+    drop(clear);
     let tabs = BROWSER.with_borrow(|browser| browser.tabs.clone());
     for tab in tabs {
         let mut page = tab.page.borrow_mut();
@@ -380,6 +441,73 @@ fn expire(request_id: u64) {
 
 pub fn close_all() {
     drop(BROWSER.take());
+}
+
+pub fn restore(app: &AppHandle, ob: &Arc<Ob>) {
+    let Some(state) = ob.store.setting(STATE_KEY).and_then(|state| {
+        serde_json::from_str::<Value>(&state)
+            .ok()
+            .filter(|state| matches!(state["version"].as_u64(), Some(1 | 2)))
+    }) else {
+        return;
+    };
+    let Some(stored_tabs) = state["tabs"].as_array() else {
+        return;
+    };
+    let mut ids = HashSet::new();
+    let tabs: Vec<_> = stored_tabs
+        .iter()
+        .filter_map(|value| {
+            let saved: StoredTab = serde_json::from_value(value.clone()).ok()?;
+            required(&value["id"], "tabId", 128).ok()?;
+            required(&value["url"], "url", 8192).ok()?;
+            for owner in [&saved.owner_thread_id, &saved.owner_agent_id] {
+                if owner.as_ref().is_some_and(|id| crate::js::len(id) > 128) {
+                    return None;
+                }
+            }
+            let url = web_url(&saved.url, true).ok()?;
+            if !ids.insert(saved.id.clone()) {
+                return None;
+            }
+            let session = browser_profiles::restore_session(
+                ob,
+                saved.profile.as_deref(),
+                saved.agent_session.as_deref(),
+            )
+            .ok()?;
+            Some(Tab::new(
+                app.clone(),
+                ob.clone(),
+                saved,
+                url,
+                session,
+                false,
+                true,
+            ))
+        })
+        .collect();
+    let active = state["activeTabId"]
+        .as_str()
+        .filter(|id| tabs.iter().any(|tab| tab.id == *id))
+        .map(str::to_owned)
+        .or_else(|| tabs.first().map(|tab| tab.id.clone()));
+    BROWSER.with_borrow_mut(|browser| {
+        browser.tabs = tabs;
+        browser.active = active;
+    });
+}
+
+fn persist(ob: &Ob) -> Result<(), String> {
+    let state = BROWSER.with_borrow(|browser| {
+        json!({
+            "version": 2,
+            "activeTabId": browser.active,
+            "tabs": browser.tabs.iter().map(|tab| tab.stored()).collect::<Vec<_>>()
+        })
+    });
+    Store::set_setting_in(&ob.store.db(), STATE_KEY, &state.to_string())
+        .map_err(|error| format!("Unable to save browser tabs: {error}"))
 }
 
 fn after_callback(app: &AppHandle, task: impl FnOnce() + Send + 'static) {
@@ -418,7 +546,7 @@ fn sync_view() -> Result<(), String> {
         .filter(|tab| Some(&tab.id) != active.as_ref() || bounds.is_none())
     {
         if tab.visible.get() {
-            tab.view
+            tab.view()
                 .set_visible(false)
                 .map_err(|error| error.to_string())?;
             tab.visible.set(false);
@@ -427,14 +555,26 @@ fn sync_view() -> Result<(), String> {
     if let (Some(active), Some(bounds)) = (active, bounds) {
         let tab = find(&active)?;
         if bounds.width < 1.0 || bounds.height < 1.0 {
-            tab.view
-                .set_visible(false)
-                .map_err(|error| error.to_string())?;
-            tab.visible.set(false);
+            if tab.visible.get() {
+                tab.view()
+                    .set_visible(false)
+                    .map_err(|error| error.to_string())?;
+                tab.visible.set(false);
+            }
             return Ok(());
         }
+        tab.ensure_view()?;
+        // Creating a WebView can process another request on the UI thread.
+        if !BROWSER.with_borrow(|browser| {
+            browser.visible
+                && browser.active.as_ref() == Some(&active)
+                && browser.bounds == Some(bounds)
+        }) {
+            return Ok(());
+        }
+        tab.wake();
         use wry::dpi::{LogicalPosition, LogicalSize};
-        tab.view
+        tab.view()
             .set_bounds(wry::Rect {
                 position: LogicalPosition::new(bounds.x, bounds.y).into(),
                 size: LogicalSize::new(bounds.width, bounds.height).into(),
@@ -443,13 +583,13 @@ fn sync_view() -> Result<(), String> {
         tab.size
             .set((bounds.width.round() as i32, bounds.height.round() as i32));
         if !tab.visible.get() {
-            tab.view
+            tab.view()
                 .set_visible(true)
                 .map_err(|error| error.to_string())?;
             tab.visible.set(true);
         }
         if tab.focus_on_visible.replace(false) {
-            let _ = tab.view.focus();
+            let _ = tab.view().focus();
         }
     }
     Ok(())
@@ -463,16 +603,77 @@ fn open(
     agent: Option<String>,
     focus: bool,
 ) -> Result<Rc<Tab>, String> {
+    let session = browser_profiles::browser_session(&ob, agent.as_deref())?;
+    check_capacity(thread.as_deref(), agent.as_deref())?;
+    let saved = StoredTab {
+        id: uuid::Uuid::new_v4().to_string(),
+        url: url.to_string(),
+        owner_thread_id: thread,
+        owner_agent_id: agent,
+        agent_session: None,
+        profile: None,
+    };
+    let tab = Tab::new(app, ob, saved, url, session, focus, false);
+    tab.ensure_view()
+        .map_err(|error| format!("Unable to open {}: {error}", tab.initial_url))?;
+    // Wry may pump the event loop while creating a controller.
+    check_capacity(tab.thread.as_deref(), tab.agent.as_deref())?;
+    let previous = BROWSER.with_borrow_mut(|browser| {
+        let previous = browser.active.replace(tab.id.clone());
+        browser.tabs.push(tab.clone());
+        previous
+    });
+    if let Err(error) = persist(&tab.ob).and_then(|()| sync_view()) {
+        remove_tab(&tab.id);
+        BROWSER.with_borrow_mut(|browser| {
+            if browser.active.as_ref() != previous.as_ref()
+                && previous
+                    .as_ref()
+                    .is_some_and(|id| browser.tabs.iter().any(|tab| &tab.id == id))
+            {
+                browser.active = previous;
+            }
+        });
+        let _ = persist(&tab.ob);
+        let _ = sync_view();
+        emit(&tab.ob);
+        return Err(error);
+    }
+    emit(&tab.ob);
+    Ok(tab)
+}
+
+fn session_directory(session: &BrowserSession) -> Result<(PathBuf, bool), String> {
+    let root = crate::paths::root();
+    let directory = session.directory();
+    let relative = directory
+        .strip_prefix(&root)
+        .map_err(|_| "Invalid browser session directory.")?;
+    let mut current = root;
+    for component in relative.components() {
+        current.push(component);
+        match std::fs::symlink_metadata(&current) {
+            Ok(metadata)
+                if metadata.is_dir()
+                    && metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0 => {}
+            Ok(_) => return Err("Invalid browser session directory.".into()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok((directory, false));
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    Ok((directory, true))
+}
+
+fn create_view(app: &AppHandle, session: &BrowserSession) -> Result<WebView, String> {
     let parent = app
         .get_webview_window("main")
         .ok_or("Browser window is unavailable.")?;
     if std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_some_and(|folder| !folder.is_empty()) {
         return Err("WebView2 could not isolate the browser session directory.".into());
     }
-    let session = crate::browser_profiles::browser_session(&ob, agent.as_deref())?;
-    check_capacity(thread.as_deref(), agent.as_deref())?;
-    let id = uuid::Uuid::new_v4().to_string();
-    let directory = session.0.directory();
+    let (directory, _) = session_directory(session)?;
     let mut context = WebContext::new(Some(directory.clone()));
     let view = WebViewBuilder::new_with_web_context(&mut context)
         .with_bounds(wry::Rect {
@@ -483,14 +684,16 @@ fn open(
         .with_focused(false)
         .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
         .build_as_child(&parent)
-        .map_err(|error| format!("Unable to open {url}: {error}"))?;
+        .map_err(|error| error.to_string())?;
     // System policy and environment variables can override the user data directory.
     let environment = view
         .environment()
         .cast::<ICoreWebView2Environment7>()
         .map_err(|error| error.to_string())?;
     let actual_directory = text_property(|value| unsafe { environment.UserDataFolder(value) });
-    if actual_directory.is_empty()
+    let (_, exists) = session_directory(session)?;
+    if !exists
+        || actual_directory.is_empty()
         || std::fs::canonicalize(&directory)
             .ok()
             .filter(|expected| {
@@ -500,33 +703,91 @@ fn open(
     {
         return Err("WebView2 could not isolate the browser session directory.".into());
     }
-    // Wry may pump the event loop while creating a controller.
-    check_capacity(thread.as_deref(), agent.as_deref())?;
-    let tab = Rc::new(Tab {
-        id,
-        initial_url: url,
-        thread,
-        agent,
-        view,
-        session,
-        ob,
-        app,
-        page: RefCell::default(),
-        size: Cell::new(INITIAL_VIEWPORT),
-        visible: Cell::new(false),
-        focus_on_visible: Cell::new(focus),
-    });
-    tab.bind_events().map_err(|error| error.to_string())?;
+    Ok(view)
+}
+
+fn clear_data(app: AppHandle, ob: Arc<Ob>, payload: &Value, delete: bool, reply: Reply) {
+    let prepare = || {
+        let change = BrowserDataChange::start(&ob, payload, delete)?;
+        let (_, exists) = session_directory(&change.session)?;
+        let ids = BROWSER.with_borrow(|browser| {
+            browser
+                .tabs
+                .iter()
+                .filter(|tab| tab.session.0 == change.session)
+                .map(|tab| tab.id.clone())
+                .collect::<Vec<_>>()
+        });
+        if !ids.is_empty() {
+            for id in ids {
+                remove_tab(&id);
+            }
+            let saved = persist(&ob);
+            let _ = sync_view();
+            emit(&ob);
+            saved?;
+        }
+        change.ensure_idle()?;
+        let view = exists
+            .then(|| create_view(&app, &change.session))
+            .transpose()?;
+        Ok::<_, String>((change, view))
+    };
+    let (change, view) = match prepare() {
+        Ok(result) => result,
+        Err(error) => return reply.send(Err(error)),
+    };
+    let Some(view) = view else {
+        return reply.send(change.finish(&ob));
+    };
+    let profile = view
+        .webview()
+        .cast::<ICoreWebView2_13>()
+        .and_then(|webview| unsafe { webview.Profile() })
+        .and_then(|profile| profile.cast::<ICoreWebView2Profile2>());
+    let profile = match profile {
+        Ok(profile) => profile,
+        Err(error) => {
+            drop(view);
+            return reply.send(Err(error.to_string()));
+        }
+    };
+    let id = reply.id;
+    let callback_app = app.clone();
+    let callback_ob = ob.clone();
+    let callback = ClearBrowsingDataCompletedHandler::create(Box::new(move |result| {
+        let result = result.map_err(|error| error.to_string());
+        after_callback(&callback_app, move || {
+            finish_clear(&callback_ob, id, result)
+        });
+        Ok(())
+    }));
     BROWSER.with_borrow_mut(|browser| {
-        browser.active = Some(tab.id.clone());
-        browser.tabs.push(tab.clone());
+        browser.clearing.insert(
+            id,
+            PendingClear {
+                view,
+                change,
+                reply,
+            },
+        );
     });
-    if let Err(error) = sync_view() {
-        let _ = close(&tab.ob, &tab.id);
-        return Err(error);
+    if let Err(error) = unsafe { profile.ClearBrowsingDataAll(&callback) } {
+        finish_clear(&ob, id, Err(error.to_string()));
     }
-    emit(&tab.ob);
-    Ok(tab)
+}
+
+fn finish_clear(ob: &Ob, id: u64, result: Result<(), String>) {
+    let pending = BROWSER.with_borrow_mut(|browser| browser.clearing.remove(&id));
+    if let Some(PendingClear {
+        view,
+        change,
+        reply,
+    }) = pending
+    {
+        drop(view);
+        reply.send(result.and_then(|()| change.finish(ob)));
+    }
 }
 
 fn check_capacity(thread: Option<&str>, agent: Option<&str>) -> Result<(), String> {
@@ -546,7 +807,7 @@ fn check_capacity(thread: Option<&str>, agent: Option<&str>) -> Result<(), Strin
     Ok(())
 }
 
-fn close(ob: &Ob, id: &str) -> Result<(), String> {
+fn remove_tab(id: &str) -> bool {
     let tab = BROWSER.with_borrow_mut(|browser| {
         let index = browser.tabs.iter().position(|tab| tab.id == id)?;
         let tab = browser.tabs.remove(index);
@@ -560,6 +821,7 @@ fn close(ob: &Ob, id: &str) -> Result<(), String> {
         Some(tab)
     });
     if let Some(tab) = tab {
+        tab.closed.set(true);
         let page = tab.page.take();
         for reply in page
             .current
@@ -570,35 +832,142 @@ fn close(ob: &Ob, id: &str) -> Result<(), String> {
         {
             reply.send(Err(TAB_NOT_FOUND.into()));
         }
-        drop(tab);
+        return true;
+    }
+    false
+}
+
+fn close(ob: &Ob, id: &str) -> Result<(), String> {
+    if remove_tab(id) {
+        let saved = persist(ob);
         let result = sync_view();
         emit(ob);
+        saved?;
         result?;
     }
     Ok(())
 }
 
 impl Tab {
+    fn new(
+        app: AppHandle,
+        ob: Arc<Ob>,
+        saved: StoredTab,
+        url: Url,
+        session: BrowserSessionLease,
+        focus: bool,
+        restore: bool,
+    ) -> Rc<Self> {
+        Rc::new(Self {
+            id: saved.id,
+            initial_url: url,
+            thread: saved.owner_thread_id,
+            agent: saved.owner_agent_id,
+            view: OnceCell::new(),
+            session,
+            ob,
+            app,
+            page: RefCell::default(),
+            size: Cell::new(INITIAL_VIEWPORT),
+            visible: Cell::new(false),
+            focus_on_visible: Cell::new(focus),
+            pending_restore: Cell::new(restore),
+            creating_view: Cell::new(false),
+            closed: Cell::new(false),
+        })
+    }
+
+    fn view(&self) -> &WebView {
+        self.view.get().expect("browser tab has a WebView")
+    }
+
+    fn ensure_view(self: &Rc<Self>) -> Result<(), String> {
+        if self.view.get().is_some() {
+            return Ok(());
+        }
+        if self.creating_view.replace(true) {
+            return Err("The browser tab is starting. Try again.".into());
+        }
+        let result = browser_profiles::check_session_proxy(&self.ob, &self.session.0)
+            .and_then(|()| create_view(&self.app, &self.session.0));
+        self.creating_view.set(false);
+        let view = result?;
+        if self.closed.get() {
+            return Err(TAB_NOT_FOUND.into());
+        }
+        self.bind_events(&view).map_err(|error| error.to_string())?;
+        self.view
+            .set(view)
+            .map_err(|_| "The browser tab already has a WebView.".into())
+    }
+
+    fn wake(self: &Rc<Self>) {
+        if self.pending_restore.replace(false) {
+            let (sender, _) = mpsc::channel();
+            self.enqueue(Action::Open, Reply { id: 0, sender });
+        }
+    }
+
+    fn url(&self) -> Url {
+        self.view
+            .get()
+            .and_then(|view| {
+                let source = text_property(|value| unsafe { view.webview().Source(value) });
+                Url::parse(&source)
+                    .ok()
+                    .filter(|url| matches!(url.scheme(), "http" | "https"))
+            })
+            .unwrap_or_else(|| self.initial_url.clone())
+    }
+
+    fn stored(&self) -> StoredTab {
+        let mut url = self.url();
+        let _ = url.set_username("");
+        let _ = url.set_password(None);
+        if matches!(url.host_str(), Some("x.com" | "www.x.com"))
+            && url.path() == "/i/jf/onboarding/web"
+        {
+            url = Url::parse("https://x.com/").expect("valid X landing URL");
+        }
+        let (agent_session, profile) = match &self.session.0 {
+            BrowserSession::Shared => (None, None),
+            BrowserSession::Agent(key) => (Some(key.clone()), None),
+            BrowserSession::Profile(id) => (
+                Some(browser_profiles::session_key(&format!(
+                    "browser-profile:{id}"
+                ))),
+                Some(id.clone()),
+            ),
+        };
+        StoredTab {
+            id: self.id.clone(),
+            url: url.to_string(),
+            owner_thread_id: self.thread.clone(),
+            owner_agent_id: self.agent.clone(),
+            agent_session,
+            profile,
+        }
+    }
+
     fn public(&self) -> Value {
-        let view = self.view.webview();
-        let title = text_property(|value| unsafe { view.DocumentTitle(value) });
-        let url = text_property(|value| unsafe { view.Source(value) });
-        let url = Url::parse(&url)
-            .ok()
-            .filter(|url| matches!(url.scheme(), "http" | "https"));
+        let view = self.view.get().map(WebViewExtWindows::webview);
+        let title = view
+            .as_ref()
+            .map(|view| text_property(|value| unsafe { view.DocumentTitle(value) }))
+            .unwrap_or_default();
         let (width, height) = self.size.get();
         let page = self.page.borrow();
         let loading = page.current.is_some() || !page.loading.is_empty();
         drop(page);
         json!({
             "id": self.id, "title": if title.is_empty() { "New tab" } else { &title },
-            "url": url.as_ref().unwrap_or(&self.initial_url).as_str(),
+            "url": self.url().as_str(),
             "loading": loading, "ownerThreadId": self.thread, "ownerAgentId": self.agent,
             "environment": {"viewport": {"mode": "fill", "width": width, "height": height,
                 "deviceScaleFactor": 1, "preset": null}, "colorScheme": "system", "reducedMotion": false},
             "recording": false, "diagnosticErrorCount": 0,
-            "canGoBack": read_bool(|value| unsafe { view.CanGoBack(value) }),
-            "canGoForward": read_bool(|value| unsafe { view.CanGoForward(value) })
+            "canGoBack": view.as_ref().is_some_and(|view| read_bool(|value| unsafe { view.CanGoBack(value) })),
+            "canGoForward": view.as_ref().is_some_and(|view| read_bool(|value| unsafe { view.CanGoForward(value) }))
         })
     }
 
@@ -639,7 +1008,7 @@ impl Tab {
             reply,
         });
         drop(page);
-        let view = self.view.webview();
+        let view = self.view().webview();
         let start = match action {
             Action::Open => self.load(&self.initial_url),
             Action::Load(url) => self.load(&url),
@@ -719,10 +1088,10 @@ impl Tab {
     fn load(&self, url: &Url) -> Result<(), String> {
         let navigate = || -> windows_core::Result<()> {
             let environment = self
-                .view
+                .view()
                 .environment()
                 .cast::<ICoreWebView2Environment9>()?;
-            let view = self.view.webview().cast::<ICoreWebView2_10>()?;
+            let view = self.view().webview().cast::<ICoreWebView2_10>()?;
             unsafe {
                 let request = environment.CreateWebResourceRequest(
                     &HSTRING::from(url.as_str()),
@@ -757,7 +1126,7 @@ impl Tab {
                 Ok(())
             }));
         unsafe {
-            self.view.webview().CallDevToolsProtocolMethod(
+            self.view().webview().CallDevToolsProtocolMethod(
                 w!("Page.reload"),
                 w!("{\"ignoreCache\":true}"),
                 &callback,
@@ -781,7 +1150,7 @@ impl Tab {
         let current = page.current.take();
         page.loading.clear();
         drop(page);
-        let stopped = unsafe { self.view.webview().Stop() }.map_err(|error| error.to_string());
+        let stopped = unsafe { self.view().webview().Stop() }.map_err(|error| error.to_string());
         self.complete(current, stopped.clone().and(result));
         stopped
     }
@@ -801,7 +1170,7 @@ impl Tab {
                 }
                 (Action::Load(_), Ok(())) => {
                     if self.visible.get() {
-                        let _ = self.view.focus();
+                        let _ = self.view().focus();
                     }
                     Ok(Value::Null)
                 }
@@ -818,8 +1187,8 @@ impl Tab {
         }
     }
 
-    fn bind_events(self: &Rc<Self>) -> windows_core::Result<()> {
-        let view = self.view.webview();
+    fn bind_events(self: &Rc<Self>, view: &WebView) -> windows_core::Result<()> {
+        let view = view.webview();
         let mut token = 0;
         unsafe {
             let settings = view.Settings()?;
@@ -898,6 +1267,9 @@ impl Tab {
                         page.generation = page.generation.wrapping_add(1);
                         let waiting = page.current.as_ref().is_some_and(|nav| nav.id.is_none());
                         drop(page);
+                        if let Err(error) = persist(&tab.ob) {
+                            eprintln!("{error}");
+                        }
                         if waiting && !read_bool(|value| args.IsNewDocument(value)) {
                             tab.finish(Ok(()));
                         } else {

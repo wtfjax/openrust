@@ -265,6 +265,8 @@ fn main() {
                     }));
             }
             let _ = backend.app.set(app.handle().clone());
+            #[cfg(windows)]
+            browser_runtime::restore(&handle, &backend.ob);
             tray::sync(&backend);
             app.manage(backend);
             Ok(())
