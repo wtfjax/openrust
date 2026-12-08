@@ -4,9 +4,9 @@ use crate::dashboard::{
     self, Action, Body, CAPTION_LIMIT, CARD_LIMIT, CHART_LIMIT, Card, Draft, GRID_LIMIT,
     NUMBER_LIMIT, Patch, REQUEST_LIMIT, Snapshot, TEXT_LIMIT, TITLE_LIMIT,
 };
+use crate::dashboard_refresh::{self, RefreshPlan};
 use crate::store::Store;
 use serde_json::{Value, json};
-use std::sync::LazyLock;
 
 const ACTIONS: &[&str] = &["list", "add", "update", "move", "resize", "remove"];
 const TEXT_ARGS: &[(&str, usize)] = &[
@@ -28,7 +28,21 @@ pub fn definition() -> Value {
             "cardId": {"type": "string", "minLength": 1, "maxLength": 128},
             "before": {"type": ["string", "null"], "minLength": 1, "maxLength": 128},
             "cols": {"type": "integer", "minimum": 1, "maximum": GRID_LIMIT},
-            "rows": {"type": "integer", "minimum": 1, "maximum": GRID_LIMIT}
+            "rows": {"type": "integer", "minimum": 1, "maximum": GRID_LIMIT},
+            "refresh": {
+                "anyOf": [
+                    {"type": "null"},
+                    {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["command", "everySeconds"],
+                        "properties": {
+                            "command": {"type": "string", "minLength": 1, "maxLength": dashboard_refresh::COMMAND_LIMIT},
+                            "everySeconds": {"type": "integer", "minimum": dashboard_refresh::MIN_SECONDS, "maximum": dashboard_refresh::MAX_SECONDS}
+                        }
+                    }
+                ]
+            }
         }
     });
     for &(key, limit) in TEXT_ARGS {
@@ -36,7 +50,7 @@ pub fn definition() -> Value {
     }
     json!({
         "name": "dashboard",
-        "description": "List cards on the local Dashboard, or add, update, move, resize or remove a card. Use cardId to read one card in full. For a new card give a title and one of chart (chart block lines), number (optional caption) or text. Keep a short request if the user may ask for an update.",
+        "description": "List cards on the local Dashboard, or add, update, move, resize or remove a card. Use cardId to read one card in full. For a new card give a title and one of chart (chart block lines), number (optional caption) or text. Refresh runs the command periodically in the card maker's workspace, with full access and automatic approvals. Pass refresh: null to stop your card's command.",
         "inputSchema": schema
     })
 }
@@ -46,6 +60,7 @@ struct Args {
     before: Option<String>,
     cols: Option<u8>,
     rows: Option<u8>,
+    refresh: Option<Option<RefreshPlan>>,
 }
 
 impl Args {
@@ -55,9 +70,6 @@ impl Args {
             "text", "request", "refresh",
         ];
         let input = dashboard::exact(value, KEYS, "Dashboard tool arguments")?;
-        if input.contains_key("refresh") {
-            return Err("Scheduled Dashboard refresh is unavailable in OpenRust.".into());
-        }
         for &(key, limit) in TEXT_ARGS {
             if input.get(key).is_some_and(|field| {
                 field
@@ -87,13 +99,21 @@ impl Args {
             before,
             cols: dimension("cols", "dashboard card width")?,
             rows: dimension("rows", "dashboard card height")?,
+            refresh: input
+                .get("refresh")
+                .map(|value| {
+                    if value.is_null() {
+                        Ok(None)
+                    } else {
+                        RefreshPlan::parse(value).map(Some)
+                    }
+                })
+                .transpose()?,
         })
     }
 }
 
 fn body(args: &Value) -> Result<Option<Body>, String> {
-    static FENCE: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"(?s)^\s*```chart[^\n]*\n(.*?)\n?```\s*$").unwrap());
     let Some(object) = args.as_object() else {
         return Ok(None);
     };
@@ -110,11 +130,7 @@ fn body(args: &Value) -> Result<Option<Body>, String> {
     }
     Ok(first.map(|(key, value)| match key {
         "chart" => Body::Chart {
-            source: FENCE
-                .captures(value)
-                .and_then(|m| m.get(1))
-                .map_or(value, |text| text.as_str())
-                .into(),
+            source: crate::dashboard_chart::source(value).into(),
         },
         "number" => Body::Stat {
             value: value.into(),
@@ -135,6 +151,9 @@ fn listed(card: &Card, agent: &str, full: bool) -> Value {
     });
     if let Some(request) = &card.request {
         value["request"] = json!(request);
+    }
+    if let Some(refresh) = &card.refresh {
+        value["refresh"] = refresh.tool_view(card.agent_id == agent);
     }
     match &card.body {
         Body::Chart { source } => {
@@ -197,6 +216,10 @@ fn run(store: &Store, agent: &str, input: &Value) -> Result<Value, String> {
     } else {
         args.id.ok_or_else(|| format!("{action} needs cardId."))?
     };
+    if action == "add" && matches!(&args.refresh, Some(None)) {
+        return Err("add takes refresh only as an object.".into());
+    }
+    let first_run = matches!(action, "add" | "update") && matches!(&args.refresh, Some(Some(_)));
     let snapshot = dashboard::mutate(store, |db, snapshot| {
         let exists = db
             .prepare_cached("SELECT 1 FROM agents WHERE id=?1")
@@ -204,6 +227,9 @@ fn run(store: &Store, agent: &str, input: &Value) -> Result<Value, String> {
             .map_err(|error| error.to_string())?;
         if !exists {
             return Err("The agent does not exist.".into());
+        }
+        if first_run && dashboard_refresh::authorized_workspace_in(db, agent).is_none() {
+            return Err("Dashboard commands need Full access and automatic approvals for the agent that owns the card.".into());
         }
         let changed = match action {
             "add" => {
@@ -217,19 +243,30 @@ fn run(store: &Store, agent: &str, input: &Value) -> Result<Value, String> {
                         rows: args.rows,
                         request: optional("request"),
                         before: args.before,
+                        refresh: args.refresh.flatten(),
                     },
                 )?;
                 true
             }
             "update" => {
+                if args.refresh.is_some() && snapshot.cards[snapshot.index(&id)?].agent_id != agent
+                {
+                    return Err("Only the agent that made this card can change its refresh.".into());
+                }
                 let patch = Patch {
                     title: optional("title"),
                     body: body(input)?,
                     request: optional("request"),
+                    refresh: args.refresh,
                 };
-                if patch.title.is_none() && patch.body.is_none() && patch.request.is_none() {
+                if patch.title.is_none()
+                    && patch.body.is_none()
+                    && patch.request.is_none()
+                    && patch.refresh.is_none()
+                {
                     return Err(
-                        "update needs title, request, or one of chart, number or text.".into(),
+                        "update needs title, request, refresh, or one of chart, number or text."
+                            .into(),
                     );
                 }
                 snapshot.update(&id, patch)?;
@@ -256,7 +293,13 @@ fn run(store: &Store, agent: &str, input: &Value) -> Result<Value, String> {
     match action {
         "move" => position(&snapshot, &id),
         "remove" => Ok(json!({"cardId": id, "removed": true})),
-        _ => size(&snapshot, &id),
+        _ => {
+            let mut response = size(&snapshot, &id)?;
+            if first_run && let Some(refresh) = &snapshot.cards[snapshot.index(&id)?].refresh {
+                dashboard_refresh::first_result(store, &id, &refresh.generation, &mut response);
+            }
+            Ok(response)
+        }
     }
 }
 

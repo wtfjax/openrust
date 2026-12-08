@@ -1,6 +1,7 @@
 //! The local Dashboard snapshot shared by desktop IPC and the agent MCP bridge.
 
 use crate::dashboard_chart::chart_type;
+use crate::dashboard_refresh::{Refresh, RefreshPlan};
 use crate::ob::{LOCAL_SERVER, Ob};
 use crate::store::Store;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
@@ -36,10 +37,12 @@ pub struct Card {
     pub rows: u8,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh: Option<Refresh>,
     pub updated_at: String,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Body {
     Chart {
@@ -69,7 +72,7 @@ fn clean_optional(value: String) -> Option<String> {
 }
 
 impl Body {
-    fn clean(self) -> Result<Self, String> {
+    pub fn clean(self) -> Result<Self, String> {
         Ok(match self {
             Self::Chart { source } => {
                 let source = crate::js::trim(&source);
@@ -112,7 +115,7 @@ impl Body {
             }
     }
 
-    fn nearest(kind: Option<&str>, cols: u8, rows: u8) -> Result<(u8, u8), String> {
+    pub fn nearest(kind: Option<&str>, cols: u8, rows: u8) -> Result<(u8, u8), String> {
         for width in cols..=GRID_LIMIT {
             for height in rows..=GRID_LIMIT {
                 if Self::grid_fits(kind, width, height) {
@@ -145,12 +148,14 @@ pub struct Draft {
     pub rows: Option<u8>,
     pub request: Option<String>,
     pub before: Option<String>,
+    pub refresh: Option<RefreshPlan>,
 }
 
 pub struct Patch {
     pub title: Option<String>,
     pub body: Option<Body>,
     pub request: Option<String>,
+    pub refresh: Option<Option<RefreshPlan>>,
 }
 
 pub fn exact<'a>(
@@ -279,6 +284,7 @@ impl Snapshot {
                 cols,
                 rows,
                 request: draft.request.and_then(clean_optional),
+                refresh: draft.refresh.map(Refresh::new),
                 updated_at: crate::ob::iso(crate::store::now_ms()),
             },
         );
@@ -298,6 +304,9 @@ impl Snapshot {
         }
         if let Some(request) = patch.request {
             card.request = clean_optional(request);
+        }
+        if let Some(refresh) = patch.refresh {
+            card.refresh = refresh.map(Refresh::new);
         }
         card.updated_at = crate::ob::iso(crate::store::now_ms());
         Ok(())
@@ -319,6 +328,18 @@ impl Snapshot {
         }
         self.cards = cards;
         Ok(previous != self.cards.len())
+    }
+
+    fn view(&self) -> Value {
+        let mut snapshot = json!(self);
+        if let Some(cards) = snapshot["cards"].as_array_mut() {
+            for (view, card) in cards.iter_mut().zip(&self.cards) {
+                if let Some(refresh) = &card.refresh {
+                    view["refresh"] = refresh.view(false);
+                }
+            }
+        }
+        snapshot
     }
 }
 
@@ -351,6 +372,25 @@ pub fn mutate(
     store: &Store,
     change: impl FnOnce(&Connection, &mut Snapshot) -> Result<bool, String>,
 ) -> Result<Snapshot, String> {
+    mutate_state(store, |db, snapshot| {
+        Ok(if change(db, snapshot)? {
+            Change::Visible
+        } else {
+            Change::None
+        })
+    })
+}
+
+pub enum Change {
+    None,
+    Internal,
+    Visible,
+}
+
+pub fn mutate_state(
+    store: &Store,
+    change: impl FnOnce(&Connection, &mut Snapshot) -> Result<Change, String>,
+) -> Result<Snapshot, String> {
     let mut db = store.db();
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -358,8 +398,10 @@ pub fn mutate(
     let mut snapshot = load(&tx)?;
     let pruned = snapshot.prune(&tx)?;
     let changed = change(&tx, &mut snapshot)?;
-    if pruned || changed {
+    if pruned || matches!(changed, Change::Visible) {
         save_changed(&tx, &mut snapshot)?;
+    } else if matches!(changed, Change::Internal) {
+        save(&tx, &snapshot)?;
     }
     tx.commit().map_err(|error| error.to_string())?;
     Ok(snapshot)
@@ -367,6 +409,10 @@ pub fn mutate(
 
 fn save_changed(db: &Connection, snapshot: &mut Snapshot) -> Result<(), String> {
     snapshot.revision += 1;
+    save(db, snapshot)
+}
+
+fn save(db: &Connection, snapshot: &Snapshot) -> Result<(), String> {
     let value = serde_json::to_string(snapshot).map_err(|error| error.to_string())?;
     Store::set_setting_in(db, KEY, &value).map_err(|error| error.to_string())
 }
@@ -390,7 +436,7 @@ fn handle_scoped(
     let server = identifier(server.unwrap_or(&Value::Null), "server id")?;
     if !change {
         return if server == LOCAL_SERVER {
-            snapshot(store).map(|snapshot| json!(snapshot))
+            snapshot(store).map(|snapshot| snapshot.view())
         } else {
             Ok(Value::Null)
         };
@@ -400,7 +446,7 @@ fn handle_scoped(
         return Err("The Dashboard is not supported by this connection.".into());
     }
     let snapshot = mutate(store, |_, snapshot| snapshot.apply(action))?;
-    Ok(json!(snapshot))
+    Ok(snapshot.view())
 }
 
 pub fn handle(
@@ -446,6 +492,35 @@ mod tests {
                 ..Default::default()
             })
             .unwrap();
+    }
+
+    #[test]
+    fn dashboard_refresh_wire_view_keeps_the_command_private() {
+        let store = Store::memory();
+        agent(&store);
+        let plan = RefreshPlan::parse(&json!({"command":"simulated","everySeconds":10})).unwrap();
+        mutate(&store, |_, state| {
+            state.add(
+                "test-card".into(),
+                "dashboard-test-agent",
+                Draft {
+                    title: "Test card".into(),
+                    body: Body::Text {
+                        text: "Old value".into(),
+                    },
+                    cols: None,
+                    rows: None,
+                    request: None,
+                    before: None,
+                    refresh: Some(plan),
+                },
+            )?;
+            Ok(true)
+        })
+        .unwrap();
+        let snapshot =
+            handle_scoped(&store, false, &Value::Null, Some(&json!(LOCAL_SERVER))).unwrap();
+        assert_eq!(snapshot["cards"][0]["refresh"], json!({"everySeconds":10}));
     }
 
     fn tool(store: &Store, args: Value) -> Value {

@@ -114,8 +114,12 @@ fn auto_approves(preference: &Value, agent: &str) -> bool {
 
 /// approvalAutomation.autoApproves: whether the agent's approvals answer themselves.
 pub fn auto_approves_agent(store: &crate::store::Store, agent: &str) -> bool {
+    auto_approves_agent_in(&store.db(), agent)
+}
+
+pub(crate) fn auto_approves_agent_in(db: &rusqlite::Connection, agent: &str) -> bool {
     auto_approves(
-        &current_in(store, APPROVALS).unwrap_or_else(|| json!({})),
+        &crate::prefs::current_db(db, APPROVALS).unwrap_or_else(|| json!({})),
         agent,
     )
 }

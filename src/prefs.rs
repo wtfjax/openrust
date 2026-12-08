@@ -113,8 +113,11 @@ pub fn current(b: &Backend, channel: &str) -> Option<Value> {
 }
 
 pub fn current_in(store: &crate::store::Store, channel: &str) -> Option<Value> {
-    if let Some(saved) = store
-        .setting(&key(channel))
+    current_db(&store.db(), channel)
+}
+
+pub(crate) fn current_db(db: &rusqlite::Connection, channel: &str) -> Option<Value> {
+    if let Some(saved) = crate::store::Store::setting_in(db, &key(channel))
         .and_then(|s| serde_json::from_str(&s).ok())
     {
         return Some(saved);

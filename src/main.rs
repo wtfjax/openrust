@@ -29,6 +29,8 @@ mod conversation_reads;
 mod custom_providers;
 mod dashboard;
 mod dashboard_chart;
+mod dashboard_command;
+mod dashboard_refresh;
 mod dashboard_tool;
 mod detect;
 mod external_links;
@@ -195,6 +197,7 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             tray::show_window(app)
         }))
+        .plugin(dashboard_refresh::plugin())
         // Agent, channel, server and local profile pictures (OpenBot's `openbot-avatar:` protocol).
         .register_uri_scheme_protocol("openbot-avatar", {
             let store = store.clone();

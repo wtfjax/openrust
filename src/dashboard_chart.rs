@@ -4,6 +4,15 @@ use chrono::{DateTime, NaiveDate, NaiveDateTime};
 use regex::Regex;
 use std::sync::LazyLock;
 
+pub fn source(text: &str) -> &str {
+    static FENCE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?s)^\s*```chart[^\n]*\n(.*?)\n?```\s*$").unwrap());
+    FENCE
+        .captures(text)
+        .and_then(|matched| matched.get(1))
+        .map_or(text, |body| body.as_str())
+}
+
 const TYPES: &[&str] = &[
     "line",
     "area",
