@@ -3,6 +3,7 @@
 //! ui/defaults.json by ui/gen-defaults.ts) and saved in SQLite when changed.
 
 use crate::ipc::Backend;
+use crate::store::Store;
 use serde_json::{Value, json};
 use std::sync::OnceLock;
 
@@ -60,12 +61,6 @@ const SETTERS: &[(&str, &str, Option<&str>, bool)] = &[
         "dynamic-island:get-preference",
         Some("dynamic-island:preference"),
         false,
-    ),
-    (
-        "notifications:set-preference",
-        "notifications:get-preference",
-        None,
-        true,
     ),
     (
         "update:set-preference",
@@ -130,6 +125,39 @@ pub fn save_in(store: &crate::store::Store, channel: &str, value: &Value) {
     store.set_setting(&key(channel), &value.to_string());
 }
 
+const NOTIFICATION_PREFERENCE: &str = "notifications:get-preference";
+const BAD_NOTIFICATION_PREFERENCE: &str = "Notification preference is required.";
+
+fn notification_preference(store: &Store) -> Value {
+    let stored = current_in(store, NOTIFICATION_PREFERENCE).unwrap_or(Value::Null);
+    // Older values can lack messagePreview. Upstream keeps previews on unless disabled.
+    let desktop = stored["desktopNotifications"].as_bool();
+    json!({
+        "desktopNotifications": desktop.unwrap_or(true),
+        "messagePreview": desktop.is_none() || stored["messagePreview"] != false,
+    })
+}
+
+fn set_notification_preference(store: &Store, input: &Value) -> Result<Value, String> {
+    let desktop_notifications = input["desktopNotifications"]
+        .as_bool()
+        .ok_or(BAD_NOTIFICATION_PREFERENCE)?;
+    let message_preview = input["messagePreview"]
+        .as_bool()
+        .ok_or(BAD_NOTIFICATION_PREFERENCE)?;
+    let preference = json!({
+        "desktopNotifications": desktop_notifications,
+        "messagePreview": message_preview,
+    });
+    Store::set_setting_in(
+        &store.db(),
+        &key(NOTIFICATION_PREFERENCE),
+        &preference.to_string(),
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(preference)
+}
+
 const SETUP_STATE: &str = "app:get-setup-state";
 
 pub fn setup_state(store: &crate::store::Store) -> Value {
@@ -182,6 +210,11 @@ fn save_setup(b: &Backend, input: &Value) -> Result<Value, String> {
 
 pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, String>> {
     match channel {
+        NOTIFICATION_PREFERENCE => return Some(Ok(notification_preference(&b.store))),
+        "notifications:set-preference" => return Some(set_notification_preference(&b.store, p)),
+        "notifications:open-settings" => {
+            return Some(crate::external_links::open_notification_settings().map(|()| Value::Null));
+        }
         "app:save-setup" => return Some(save_setup(b, p)),
         "app:get-analytics-default" => return Some(Ok(json!({"enabled": false}))),
         "app:set-external-link-preference" => {
@@ -305,4 +338,84 @@ pub fn appearance_at_start(store: &crate::store::Store) -> Value {
         .and_then(|s| serde_json::from_str(&s).ok())
         .or_else(|| defaults().get("app:get-appearance-preference").cloned())
         .unwrap_or(Value::Null)
+}
+
+#[cfg(test)]
+mod notification_tests {
+    use super::*;
+
+    #[test]
+    fn notification_preferences_reject_invalid_updates_and_store_only_contract_fields() {
+        let store = Store::memory();
+        let updated = json!({"desktopNotifications":false,"messagePreview":false});
+        assert_eq!(
+            set_notification_preference(
+                &store,
+                &json!({
+                    "desktopNotifications":false,"messagePreview":false,"ignored":true
+                })
+            )
+            .unwrap(),
+            updated
+        );
+        for input in [
+            Value::Null,
+            json!([]),
+            json!({"desktopNotifications":false}),
+            json!({"desktopNotifications":true,"messagePreview":null}),
+            json!({"desktopNotifications":"true","messagePreview":true}),
+        ] {
+            assert_eq!(
+                set_notification_preference(&store, &input),
+                Err(BAD_NOTIFICATION_PREFERENCE.into())
+            );
+        }
+        assert_eq!(notification_preference(&store), updated);
+        assert_eq!(
+            serde_json::from_str::<Value>(&store.setting(&key(NOTIFICATION_PREFERENCE)).unwrap())
+                .unwrap(),
+            updated
+        );
+    }
+
+    #[test]
+    fn notification_preferences_normalize_legacy_values() {
+        let store = Store::memory();
+        let defaults = json!({"desktopNotifications":true,"messagePreview":true});
+        assert_eq!(notification_preference(&store), defaults);
+        for value in [
+            json!({"desktopNotifications":false}),
+            json!({"desktopNotifications":false,"messagePreview":123}),
+        ] {
+            save_in(&store, NOTIFICATION_PREFERENCE, &value);
+            assert_eq!(
+                notification_preference(&store),
+                json!({"desktopNotifications":false,"messagePreview":true})
+            );
+        }
+        save_in(
+            &store,
+            NOTIFICATION_PREFERENCE,
+            &json!({"messagePreview":false}),
+        );
+        assert_eq!(notification_preference(&store), defaults);
+    }
+
+    #[test]
+    fn notification_preferences_survive_an_independent_sqlite_open() {
+        let file = std::env::temp_dir().join(format!(
+            "openrust-notification-test-{}.db",
+            crate::store::new_id()
+        ));
+        let input = json!({"desktopNotifications":true,"messagePreview":false});
+        {
+            let store = Store::open(&file).unwrap();
+            set_notification_preference(&store, &input).unwrap();
+        }
+        let reopened = Store::open(&file).unwrap();
+        let saved = notification_preference(&reopened);
+        drop(reopened);
+        std::fs::remove_file(file).unwrap();
+        assert_eq!(saved, input);
+    }
 }

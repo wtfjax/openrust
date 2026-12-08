@@ -159,9 +159,48 @@ fn launch_default(url: &Url) -> Result<(), String> {
     spawn(command)
 }
 
+pub fn open_notification_settings() -> Result<(), String> {
+    open_notification_settings_with(std::env::consts::OS, launch_default)
+}
+
+fn open_notification_settings_with(
+    platform: &str,
+    launch: impl FnOnce(&Url) -> Result<(), String>,
+) -> Result<(), String> {
+    let target = match platform {
+        "windows" => "ms-settings:notifications",
+        "macos" => "x-apple.systempreferences:com.apple.Notifications-Settings.extension",
+        _ => return Err("Notification settings are not available on this platform.".into()),
+    };
+    let url = Url::parse(target).map_err(|error| error.to_string())?;
+    launch(&url)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notification_settings_open_only_a_fixed_local_target() {
+        for (platform, target) in [
+            ("windows", "ms-settings:notifications"),
+            (
+                "macos",
+                "x-apple.systempreferences:com.apple.Notifications-Settings.extension",
+            ),
+        ] {
+            open_notification_settings_with(platform, |url| {
+                assert_eq!(url.as_str(), target);
+                Ok(())
+            })
+            .unwrap();
+        }
+        assert!(open_notification_settings_with("linux", |_| panic!("unexpected launch")).is_err());
+        assert_eq!(
+            open_notification_settings_with("windows", |_| Err("launcher failed".into())),
+            Err("launcher failed".into())
+        );
+    }
 
     #[test]
     fn selected_browser_falls_back_only_after_a_launch_failure() {
