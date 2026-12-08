@@ -49,6 +49,10 @@ impl Backend {
         crate::routines::start(ob.clone());
         crate::sidebar_layout::reconcile(&ob);
         crate::workflow_runs::start(ob.clone());
+        let discord = ob.clone();
+        crate::messaging::start(store.clone(), move |mention| {
+            crate::workflow_runs::receive_discord(&discord, &mention);
+        });
         crate::routine_feed::start(ob.clone());
         // Detect installed agent CLIs in the background; tell the renderer when done.
         let on_detect = ob.clone();
@@ -189,6 +193,11 @@ impl Backend {
         }
         if let Some(result) = crate::routine_feed::handle(&self.ob, channel) {
             return result;
+        }
+        if channel == "routine-results:options"
+            && server.is_some_and(|server| server.as_str() != Some(crate::ob::LOCAL_SERVER))
+        {
+            return Err("This server cannot list messaging destinations from here.".into());
         }
         if let Some(result) = crate::routines::handle(&self.ob, channel, &payload) {
             return result;

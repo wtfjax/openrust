@@ -1483,9 +1483,8 @@ pub fn handle(ob: &Ob, channel: &str, p: &Value) -> Option<Result<Value, String>
             ))
         })(),
         "agent:routine-calendar" => calendar(ob, p),
-        // Results go to messaging connections (Slack, Discord, Telegram, WhatsApp); with none connected
-        // there is no place to choose and nothing was sent.
-        "routine-results:options" => Ok(json!([])),
+        // coverage-partial: routine-results:options — lista canais de texto do Discord local para o editor de fluxos; envio de resultados e demais conexões ainda não portados.
+        "routine-results:options" => crate::messaging::discord_options(&ob.store),
         "routine-results:destination" => (|| {
             let agent_id = p["agentId"].as_str().ok_or("Invalid routine request.")?;
             get(&ob.store, agent_id, p["routineId"].as_str().unwrap_or("")).ok_or(GONE)?;

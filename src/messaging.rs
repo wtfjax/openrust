@@ -1,4 +1,14 @@
-//! Discord workspace metadata and access settings for a locally configured bot.
+//! Discord connections and access settings for locally configured bots.
+
+mod gateway;
+mod inbound;
+mod places;
+
+pub(crate) use inbound::Mention;
+
+pub(crate) fn discord_options(store: &Store) -> Result<Value, String> {
+    places::options(store, DISCORD_API)
+}
 
 use crate::store::{Store, now_ms};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -22,6 +32,11 @@ CREATE TABLE IF NOT EXISTS messaging_discord_allowed_roles (
     created_at INTEGER NOT NULL,
     PRIMARY KEY (workspace_id, role_id)
 );
+CREATE TABLE IF NOT EXISTS messaging_discord_controls (
+    workspace_id TEXT PRIMARY KEY REFERENCES messaging_discord_workspaces(workspace_id),
+    enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+    generation INTEGER NOT NULL DEFAULT 0
+);
 "#;
 
 const DISCORD_API: &str = "https://discord.com/api/v10";
@@ -35,22 +50,33 @@ const CONNECTORS_UNSUPPORTED: &str =
 const MAX_ROLE_NAME: usize = 100;
 
 pub fn handle(store: &Store, channel: &str, arg: &Value) -> Option<Result<Value, String>> {
-    handle_with_api(store, channel, arg, DISCORD_API)
+    handle_with_api(store, channel, arg, DISCORD_API, gateway::status)
 }
 
-// coverage-partial: messaging:get-discord-overview — metadados do Discord local, sem transporte de eventos.
+pub(crate) fn start(
+    store: std::sync::Arc<Store>,
+    receive: impl Fn(Mention) + Send + Sync + 'static,
+) {
+    gateway::start(store, receive);
+}
+
+// coverage-partial: messaging:get-discord-overview — conexão direta de bots locais, sem vínculo pelo relay do OpenBot.
 // coverage-partial: messaging:list-discord-roles — consulta direta com bot configurado localmente, sem relay.
 // coverage-partial: messaging:disconnect-discord-guild — remove a credencial local, sem desvincular pelo relay do OpenBot.
-// coverage-partial: messaging:host-overview — somente Discord local, sem transporte de eventos.
+// coverage-partial: messaging:host-overview — somente a conexão direta do Discord local.
 // coverage-partial: messaging:host-get-discord-access — somente servidor local.
 // coverage-partial: messaging:host-list-discord-roles — somente servidor local, sem relay.
 // coverage-partial: messaging:host-set-discord-access — somente servidor local.
 // coverage-partial: messaging:host-disconnect — somente Discord local, sem relay.
+// coverage-partial: messaging:host-reconnect — somente Discord local, sem relay.
+// coverage-partial: messaging:host-set-enabled — somente Discord local, sem relay.
+// coverage-partial: messaging:reconnect-discord-guild — reinicia a sessão local sem renovar o vínculo pelo relay.
 fn handle_with_api(
     store: &Store,
     channel: &str,
     arg: &Value,
     api: &str,
+    status: impl Fn(&str, &str) -> &'static str,
 ) -> Option<Result<Value, String>> {
     enum Action {
         Overview,
@@ -58,6 +84,8 @@ fn handle_with_api(
         SetAccess,
         ListRoles,
         Disconnect,
+        SetEnabled,
+        Reconnect,
     }
     let action = match channel {
         "messaging:get-discord-overview" | "messaging:host-overview" => Action::Overview,
@@ -65,6 +93,8 @@ fn handle_with_api(
         "messaging:set-discord-access" | "messaging:host-set-discord-access" => Action::SetAccess,
         "messaging:list-discord-roles" | "messaging:host-list-discord-roles" => Action::ListRoles,
         "messaging:disconnect-discord-guild" | "messaging:host-disconnect" => Action::Disconnect,
+        "messaging:set-discord-enabled" | "messaging:host-set-enabled" => Action::SetEnabled,
+        "messaging:reconnect-discord-guild" | "messaging:host-reconnect" => Action::Reconnect,
         _ => return None,
     };
     Some((|| {
@@ -77,7 +107,12 @@ fn handle_with_api(
         } else {
             (crate::ob::LOCAL_SERVER, arg)
         };
-        if scoped && matches!(action, Action::Overview | Action::Disconnect) {
+        if scoped
+            && !matches!(
+                action,
+                Action::GetAccess | Action::SetAccess | Action::ListRoles
+            )
+        {
             match payload["platform"].as_str() {
                 Some("discord") => (),
                 Some("slack" | "telegram") => return Err(CONNECTORS_UNSUPPORTED.into()),
@@ -97,15 +132,18 @@ fn handle_with_api(
             identifier(&payload["workspaceId"], "Workspace id")?
         };
         if server != crate::ob::LOCAL_SERVER {
-            return Err(if matches!(action, Action::Overview | Action::Disconnect) {
-                CONNECTORS_UNSUPPORTED
-            } else {
+            return Err(if matches!(
+                action,
+                Action::GetAccess | Action::SetAccess | Action::ListRoles
+            ) {
                 ACCESS_UNSUPPORTED
+            } else {
+                CONNECTORS_UNSUPPORTED
             }
             .into());
         }
         match action {
-            Action::Overview => overview(store).map_err(database_error),
+            Action::Overview => overview(store, status).map_err(database_error),
             Action::GetAccess => {
                 let db = store.db();
                 credential(&db, workspace)?;
@@ -130,6 +168,24 @@ fn handle_with_api(
                 if rows == 0 {
                     return Err(NOT_CONNECTED.into());
                 }
+                Ok(Value::Null)
+            }
+            Action::SetEnabled | Action::Reconnect => {
+                let enabled = match action {
+                    Action::SetEnabled => payload["enabled"].as_bool().ok_or(INVALID)?,
+                    _ => true,
+                };
+                let db = store.db();
+                if credential(&db, workspace)?.is_none() {
+                    return Err(NOT_CONNECTED.into());
+                }
+                db.execute(
+                    "INSERT INTO messaging_discord_controls (workspace_id, enabled, generation)
+                     VALUES (?1, ?2, ?3) ON CONFLICT(workspace_id) DO UPDATE SET
+                     enabled = excluded.enabled, generation = generation + excluded.generation",
+                    params![workspace, enabled, matches!(action, Action::Reconnect)],
+                )
+                .map_err(database_error)?;
                 Ok(Value::Null)
             }
         }
@@ -194,27 +250,33 @@ fn credential(db: &Connection, workspace: &str) -> Result<Option<String>, String
     .ok_or_else(|| NOT_CONNECTED.into())
 }
 
-fn overview(store: &Store) -> rusqlite::Result<Value> {
+fn overview(store: &Store, status: impl Fn(&str, &str) -> &'static str) -> rusqlite::Result<Value> {
     let db = store.db();
     let mut stmt = db.prepare(
-        "SELECT workspace_id, name, bot_user_id, credential FROM messaging_discord_workspaces
-         WHERE credential IS NOT NULL ORDER BY created_at, workspace_id",
+        "SELECT w.workspace_id, w.name, w.bot_user_id, w.credential, COALESCE(c.enabled, 1)
+         FROM messaging_discord_workspaces w LEFT JOIN messaging_discord_controls c USING(workspace_id)
+         WHERE w.credential IS NOT NULL ORDER BY w.created_at, w.workspace_id",
     )?;
     let connections = stmt
         .query_map([], |row| {
             let encrypted = row.get::<_, String>(3)?;
+            let workspace = row.get::<_, String>(0)?;
+            let bot = row.get::<_, String>(2)?;
+            let enabled = row.get::<_, bool>(4)?;
             let readable = crate::secret::unprotect(&encrypted).is_some();
-            let (credentials, state) = if readable {
-                ("saved", "relay_unavailable")
-            } else {
+            let (credentials, state) = if !readable {
                 ("unreadable", "secret_storage_unavailable")
+            } else if !enabled {
+                ("saved", "paused")
+            } else {
+                ("saved", status(&bot, &workspace))
             };
             Ok(json!({
-                "workspaceId": row.get::<_, String>(0)?,
+                "workspaceId": workspace,
                 "platform": "discord",
                 "workspaceName": row.get::<_, String>(1)?,
-                "botUserId": row.get::<_, String>(2)?,
-                "enabled": true,
+                "botUserId": bot,
+                "enabled": enabled,
                 "state": state,
                 "credentials": credentials,
                 "missingScopes": [],
@@ -353,8 +415,11 @@ fn configure(store: &Store, workspace: &str, token: &str, api: &str) -> Result<(
         .ok_or("Discord returned invalid server metadata.")?;
     let encrypted =
         crate::secret::protect(token).ok_or("Could not protect the Discord bot token.")?;
-    store
-        .db()
+    let mut db = store.db();
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(database_error)?;
+    tx
         .execute(
             "INSERT INTO messaging_discord_workspaces (workspace_id, name, bot_user_id, credential, created_at)
              VALUES (?, ?, ?, ?, ?) ON CONFLICT(workspace_id) DO UPDATE SET name = excluded.name,
@@ -362,6 +427,13 @@ fn configure(store: &Store, workspace: &str, token: &str, api: &str) -> Result<(
             params![workspace, name, bot_id, encrypted, now_ms()],
         )
         .map_err(database_error)?;
+    tx.execute(
+        "UPDATE messaging_discord_workspaces SET credential = ?1
+         WHERE bot_user_id = ?2 AND workspace_id <> ?3 AND credential IS NOT NULL",
+        params![encrypted, bot_id, workspace],
+    )
+    .map_err(database_error)?;
+    tx.commit().map_err(database_error)?;
     Ok(())
 }
 
@@ -402,6 +474,96 @@ mod tests {
     use std::time::Instant;
 
     const TEST_TOKEN: &str = "discord-test-token";
+
+    fn handle_with_api(
+        store: &Store,
+        channel: &str,
+        arg: &Value,
+        api: &str,
+    ) -> Option<Result<Value, String>> {
+        super::handle_with_api(store, channel, arg, api, |_, _| "relay_unavailable")
+    }
+
+    #[test]
+    fn local_discord_ipcs_pause_and_reconnect_a_configured_bot() {
+        let store = Store::memory();
+        store.db().execute(
+            "INSERT INTO messaging_discord_workspaces VALUES ('42', 'Fixture', '31', 'fixture', 0)",
+            [],
+        ).unwrap();
+        assert_eq!(
+            call(
+                &store,
+                "set-discord-enabled",
+                json!({"workspaceId": "42", "enabled": false})
+            ),
+            Ok(Value::Null)
+        );
+        let control = || {
+            store.db().query_row(
+            "SELECT enabled, generation FROM messaging_discord_controls WHERE workspace_id = '42'",
+            [],
+            |row| Ok((row.get::<_, bool>(0)?, row.get::<_, i64>(1)?)),
+        ).unwrap()
+        };
+        assert_eq!(control(), (false, 0));
+        let payload = json!({"platform": "discord", "workspaceId": "42"});
+        assert_eq!(
+            call(&store, "host-reconnect", local(payload.clone())),
+            Ok(Value::Null)
+        );
+        assert_eq!(control(), (true, 1));
+        assert_eq!(
+            call(
+                &store,
+                "reconnect-discord-guild",
+                json!({"workspaceId": "42"})
+            ),
+            Ok(Value::Null)
+        );
+        assert_eq!(control(), (true, 2));
+        assert_eq!(
+            call(
+                &store,
+                "host-set-enabled",
+                local(json!({
+                    "platform": "discord", "workspaceId": "42", "enabled": false
+                }))
+            ),
+            Ok(Value::Null)
+        );
+        assert_eq!(control(), (false, 2));
+        assert!(
+            call(
+                &store,
+                "host-reconnect",
+                json!({"serverId": "remote", "payload": payload})
+            )
+            .is_err()
+        );
+        assert!(
+            call(
+                &store,
+                "set-discord-enabled",
+                json!({"workspaceId": "42", "enabled": "yes"})
+            )
+            .is_err()
+        );
+        call(
+            &store,
+            "disconnect-discord-guild",
+            json!({"workspaceId": "42"}),
+        )
+        .unwrap();
+        assert_eq!(
+            call(
+                &store,
+                "reconnect-discord-guild",
+                json!({"workspaceId": "42"})
+            ),
+            Err(NOT_CONNECTED.into())
+        );
+    }
 
     fn test_api(replies: Vec<(&'static str, u16, Value)>) -> (String, thread::JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -453,6 +615,47 @@ mod tests {
             }
         });
         (url, server)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn discord_catalog_lists_only_postable_local_text_channels() {
+        let store = Store::memory();
+        let encrypted = crate::secret::protect(TEST_TOKEN).unwrap();
+        store
+            .db()
+            .execute(
+                "INSERT INTO messaging_discord_workspaces VALUES ('42', 'Fixture', '31', ?, 0)",
+                [encrypted],
+            )
+            .unwrap();
+        let (api, server) = test_api(vec![
+            (
+                "/guilds/42/roles",
+                200,
+                json!([{"id": "42", "permissions": "3072"}]),
+            ),
+            ("/guilds/42/members/31", 200, json!({"roles": []})),
+            (
+                "/guilds/42/channels",
+                200,
+                json!([
+                    {"id": "51", "type": 0, "name": "general"},
+                    {"id": "52", "type": 2, "name": "voice"},
+                    {"id": "53", "type": 0, "name": "hidden", "permission_overwrites": [
+                        {"id": "31", "type": 1, "deny": "1024", "allow": "0"}
+                    ]}
+                ]),
+            ),
+        ]);
+        assert_eq!(
+            places::options(&store, &api).unwrap(),
+            json!([{
+                "connectionId": "42", "platform": "discord", "connectionName": "Fixture",
+                "places": [{"id": "51", "name": "#general"}], "placesFailed": false
+            }])
+        );
+        server.join().unwrap();
     }
 
     fn local(payload: Value) -> Value {

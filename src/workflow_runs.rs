@@ -2161,6 +2161,49 @@ fn start_scheduled(ob: &Ob, workflow_id: &str, node: &str, scheduled_for: &str) 
     );
 }
 
+pub(crate) fn receive_discord(ob: &Ob, mention: &crate::messaging::Mention) {
+    let _one = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let eligible = (|| -> rusqlite::Result<Vec<String>> {
+        let db = ob.store.db();
+        let mut query = db.prepare(
+            "SELECT DISTINCT n.workflow_id FROM workflow_nodes AS n
+             JOIN workflows AS w USING(workflow_id)
+             WHERE w.paused = 0 AND n.kind = 'trigger'
+               AND json_extract(n.fields_json, '$.trigger') = 'discord'
+               AND NOT EXISTS (
+                 SELECT 1 FROM workflow_runs r WHERE r.workflow_id = w.workflow_id
+                   AND r.status IN ('running', 'approval', 'stopping')
+               )",
+        )?;
+        let rows = query.query_map([], |row| row.get(0))?;
+        rows.collect()
+    })();
+    for workflow_id in eligible.unwrap_or_default() {
+        let Ok(detail) = detail_of(ob, &workflow_id) else {
+            continue;
+        };
+        if detail["summary"]["paused"] == true {
+            continue;
+        }
+        let Some(trigger) = graph::nodes(&detail["graph"])
+            .iter()
+            .find(|node| mention.matches(node))
+        else {
+            continue;
+        };
+        let _ = begin(
+            ob,
+            &detail,
+            Some(trigger),
+            "discord",
+            None,
+            format!("discord:{}:{}", mention.workspace, mention.message),
+            Some(mention.payload(node_id(trigger), &iso(now_ms()))),
+            None,
+        );
+    }
+}
+
 /// `runStep`: one step alone, with the latest answers of the steps before it.
 fn run_step(ob: &Ob, workflow_id: &str, node: &str, request_id: &str) -> Res<Value> {
     let detail = detail_of(ob, workflow_id)?;
