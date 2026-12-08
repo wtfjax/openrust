@@ -140,7 +140,10 @@ impl Backend {
                 || channel.starts_with("servers:mcp:")
                 || matches!(
                     channel,
-                    "host:update-identity" | "host-admin:update-identity" | "auth:update-avatar"
+                    "host:update-identity"
+                        | "host-admin:update-identity"
+                        | "auth:update-avatar"
+                        | "provider-detection:set-settings"
                 )
             {
                 let outcome = if result.is_ok() { "" } else { " -> ERR" };
@@ -294,6 +297,9 @@ impl Backend {
             return result;
         }
         if let Some(result) = crate::provider_admin::handle(self, channel, &arg, &payload) {
+            return result;
+        }
+        if let Some(result) = crate::provider_detection::handle(&self.store, channel, &arg) {
             return result;
         }
         if let Some(result) = crate::mcp_servers::handle(&self.store, channel, &arg, &payload) {
