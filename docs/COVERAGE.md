@@ -3,7 +3,7 @@
 Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 (`packages/contracts/src/ipc-endpoints.ts`) que o backend em Rust responde. A contagem é estática e exclui os canais marcados como parciais no código.
 
-**412 de 1004 canais (41%).**
+**413 de 1004 canais (41%).**
 
 | Área | Em Rust | Faltam |
 |---|---:|---:|
@@ -37,11 +37,11 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 | `provider-runtimes` | 1 | 6 |
 | `acp-registry` | 0 | 6 |
 | `bitwarden-connector` | 1 | 6 |
-| `agent-templates` | 1 | 6 |
 | `skills` | 11 | 5 |
 | `link-account` | 0 | 5 |
 | `hosted-sites` | 0 | 5 |
 | `license` | 0 | 5 |
+| `agent-templates` | 2 | 5 |
 | `custom-agents` | 1 | 4 |
 | `notifications` | 2 | 4 |
 | `custom-providers` | 1 | 3 |
@@ -249,12 +249,12 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `agent:channel-routines:test` · parcial: registra o resultado da tentativa; o executor do canal continua pendente.
 - `agent:attachment-download`
 - `agent:attachment-import-progress`
-- `agent:admin:preview-template`
+- `agent:admin:preview-template` · parcial: prévia local, sem publicação ou leitura remota.
 - `agent:admin:publish-template`
 - `agent:admin:unpublish-template`
 - `agent:admin:set-browser-profile-proxy` · parcial: persiste a configuração; sai com erro se houver abas no perfil
 - `agent:admin:read-github-skills`
-- `agent:admin:add-template-agent`
+- `agent:admin:add-template-agent` · parcial: instalação no servidor local pelo catálogo empacotado.
 
 ### voice
 
@@ -574,9 +574,9 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 
 ### agent-import
 
-- `agent-import:choose`
-- `agent-import:apply`
-- `agent-import:discard`
+- `agent-import:choose` · parcial: prévia e validação de ZIP local, sem upload remoto.
+- `agent-import:apply` · parcial: recusa persistência nesta etapa de prévia.
+- `agent-import:discard` · parcial: encerra a prévia local, sem sessão de upload remoto.
 - `agent-import:read-skill`
 - `agent-import:save-skill`
 - `agent-import:read-hermes`
@@ -685,15 +685,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `bitwarden-connector:host-connect`
 - `bitwarden-connector:host-disconnect`
 
-### agent-templates
-
-- `agent-templates:preview`
-- `agent-templates:publish`
-- `agent-templates:unpublish`
-- `agent-templates:get`
-- `agent-templates:install`
-- `agent-templates:open-link`
-
 ### skills
 
 - `skills:local-create`
@@ -725,6 +716,14 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `license:set-users`
 - `license:change-plan`
 - `license:set-renewal`
+
+### agent-templates
+
+- `agent-templates:publish`
+- `agent-templates:unpublish`
+- `agent-templates:get` · parcial: consulta ao catálogo empacotado, sem resolução de links públicos.
+- `agent-templates:install` · parcial: instalação pelo catálogo empacotado, sem modelos públicos externos.
+- `agent-templates:open-link`
 
 ### custom-agents
 

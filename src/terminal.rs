@@ -3,7 +3,6 @@
 #[cfg(windows)]
 mod conpty;
 
-
 pub fn is_request(channel: &str) -> bool {
     matches!(
         channel,
