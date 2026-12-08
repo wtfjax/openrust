@@ -93,6 +93,11 @@ fn attempt(
     if let Some(sid) = resume {
         cmd.arg("--resume").arg(sid);
     }
+    cmd.arg("--setting-sources")
+        .arg(crate::host_settings::claude_setting_sources(
+            super::workspace_only(agent),
+        ));
+    cmd.envs(crate::host_settings::claude_environment());
     if let Some(exe) = &input.mcp_exe {
         let cfg = json!({"mcpServers": {"openrust": {"command": exe, "args": input.mcp_args()}}});
         cmd.arg("--mcp-config").arg(cfg.to_string());

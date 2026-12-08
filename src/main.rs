@@ -17,6 +17,7 @@ mod browser_profiles;
 mod cli;
 mod conversation_reads;
 mod detect;
+mod host_settings;
 mod ipc;
 mod js;
 mod marketplace;

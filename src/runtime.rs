@@ -155,6 +155,8 @@ impl Runtime {
                 self.changed();
             }
             let busy: Vec<String> = self.running();
+            // Lanes that may start a turn now, with the item each would start.
+            let mut waiting: Vec<(crate::store::Agent, QueueItem)> = Vec::new();
             for agent in self.store.agents() {
                 if agent.paused || !crate::agent_duplicate::may_drain(&agent.id) {
                     continue;
@@ -169,8 +171,8 @@ impl Runtime {
                     continue;
                 }
                 if !busy.contains(&agent.id) {
-                    if let Some(item) = self.store.claim_next(&agent.id) {
-                        self.begin(&agent, item);
+                    if let Some(item) = self.store.peek_next(&agent.id) {
+                        waiting.push((agent.clone(), item));
                     }
                 }
                 // Task lanes: up to the agent's task limit at once (DrainScheduler "task-limit").
@@ -184,12 +186,13 @@ impl Runtime {
                     if self.is_running(&t.id) {
                         continue;
                     }
-                    if let Some(item) = self.store.claim_next(&t.id) {
-                        self.begin(&agent, item);
+                    if let Some(item) = self.store.peek_next(&t.id) {
+                        waiting.push((agent.clone(), item));
                         running += 1;
                     }
                 }
             }
+            self.start_waiting(waiting);
             let (lock, cv) = &self.wake;
             let mut woke = lock.lock().unwrap_or_else(|e| e.into_inner());
             if !*woke {
@@ -200,6 +203,34 @@ impl Runtime {
             }
             *woke = false;
         }
+    }
+
+    /// TurnSlots: with a server turn limit, only as many lanes start as there are free places,
+    /// a person's message before an agent's, then the oldest first.
+    fn start_waiting(self: &Arc<Self>, mut waiting: Vec<(crate::store::Agent, QueueItem)>) {
+        let free = match crate::host_settings::turn_limit() {
+            Some(limit) => limit.saturating_sub(self.running().len()),
+            None => usize::MAX,
+        };
+        if waiting.len() > free {
+            waiting.sort_by(|(_, a), (_, b)| {
+                (a.kind != "user", a.created_at, &a.agent_id).cmp(&(
+                    b.kind != "user",
+                    b.created_at,
+                    &b.agent_id,
+                ))
+            });
+        }
+        for (agent, head) in waiting.into_iter().take(free) {
+            if let Some(item) = self.store.claim_next(&head.agent_id) {
+                self.begin(&agent, item);
+            }
+        }
+    }
+
+    /// The server runs as many turns as its turn limit allows (the "machine" hold).
+    pub fn server_full(&self) -> bool {
+        crate::host_settings::turn_limit().is_some_and(|limit| self.running().len() >= limit)
     }
 
     fn is_running(&self, lane: &str) -> bool {

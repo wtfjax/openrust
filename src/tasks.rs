@@ -20,7 +20,6 @@ const PROGRESS_LIMIT: usize = 500;
 const ERROR_LIMIT: usize = 2_000;
 const QUEUED_PREVIEW: usize = 500;
 const IDENTIFIER_LIMIT: usize = 128;
-pub const LIMIT_DEFAULT: i64 = 4;
 const LIMIT_MAX: i64 = 4;
 const READS_LIMIT: usize = 1000;
 const STOP_WAIT: Duration = Duration::from_secs(15);
@@ -224,13 +223,14 @@ pub fn touch(store: &Store, id: &str) {
     set(store, id, "updated_at", Some(&iso(now_ms())));
 }
 
-/// The task's limit of turns at once (agentTaskLimit): every OpenRust provider runs turns at once.
+/// The agent's limit of task turns at once (agentTaskLimit): its own, else the server's default.
+/// Every OpenRust provider runs turns at once.
 pub fn limit(agent: &Agent) -> i64 {
     crate::ob::meta(agent)
         .get("taskLimit")
         .and_then(Value::as_i64)
         .filter(|n| (1..=LIMIT_MAX).contains(n))
-        .unwrap_or(LIMIT_DEFAULT)
+        .unwrap_or_else(crate::host_settings::agent_task_limit)
 }
 
 /// fitAgentTaskTitle.
@@ -368,6 +368,9 @@ fn hold(ob: &Ob, agent: &Agent, t: &Task) -> Option<&'static str> {
     }
     if agent.paused {
         return Some("agent-busy");
+    }
+    if ob.rt.server_full() {
+        return Some("server-busy");
     }
     None
 }
@@ -1481,7 +1484,10 @@ mod tests {
         );
         assert!(open(&store, "a1").is_empty());
         assert_eq!(list(&store, "a1").len(), 1);
-        assert_eq!(limit(&agent), LIMIT_DEFAULT);
+        assert_eq!(
+            limit(&agent),
+            crate::host_settings::AGENT_TASK_LIMIT_DEFAULT
+        );
     }
 
     #[test]

@@ -30,7 +30,12 @@ fn positional(args: &[String]) -> Vec<String> {
 /// `openrust ask [--agent NAME | --provider ID] [--model M] PROMPT…`
 /// Runs one turn in the terminal, streaming the answer.
 pub fn ask(args: &[String]) -> i32 {
-    let store = Store::open(&crate::paths::database()).ok();
+    let store = Store::open(&crate::paths::database())
+        .ok()
+        .map(std::sync::Arc::new);
+    if let Some(s) = &store {
+        crate::host_settings::load(s);
+    }
     let prompt = positional(args).join(" ");
     if prompt.trim().is_empty() {
         eprintln!("uso: openrust ask [--agent NOME | --provider ID] [--model MODELO] PERGUNTA");

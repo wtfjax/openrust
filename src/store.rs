@@ -457,30 +457,38 @@ impl Store {
         .unwrap_or_default()
     }
 
-    /// Atomically claims the oldest pending item of an agent (FIFO).
-    pub fn claim_next(&self, agent_id: &str) -> Option<QueueItem> {
-        let db = self.db();
-        let item = db
-            .query_row(
-                "SELECT id, agent_id, author, kind, content, created_at FROM queue
+    /// The item a lane would start next (its queue head), without claiming it.
+    pub fn peek_next(&self, agent_id: &str) -> Option<QueueItem> {
+        Self::next_pending(&self.db(), agent_id)
+    }
+
+    fn next_pending(db: &Connection, agent_id: &str) -> Option<QueueItem> {
+        db.query_row(
+            "SELECT id, agent_id, author, kind, content, created_at FROM queue
                  WHERE agent_id=?1 AND state='pending'
                    AND NOT (edit_id IS NOT NULL AND edit_started > ?2)
                  ORDER BY COALESCE(ord, id), id LIMIT 1",
-                params![agent_id, now_ms() - crate::queue_controls::EDIT_HOLD_MS],
-                |r| {
-                    Ok(QueueItem {
-                        id: r.get(0)?,
-                        agent_id: r.get(1)?,
-                        author: r.get(2)?,
-                        kind: r.get(3)?,
-                        content: r.get(4)?,
-                        created_at: r.get(5)?,
-                    })
-                },
-            )
-            .optional()
-            .ok()
-            .flatten()?;
+            params![agent_id, now_ms() - crate::queue_controls::EDIT_HOLD_MS],
+            |r| {
+                Ok(QueueItem {
+                    id: r.get(0)?,
+                    agent_id: r.get(1)?,
+                    author: r.get(2)?,
+                    kind: r.get(3)?,
+                    content: r.get(4)?,
+                    created_at: r.get(5)?,
+                })
+            },
+        )
+        .optional()
+        .ok()
+        .flatten()
+    }
+
+    /// Atomically claims the oldest pending item of an agent (FIFO).
+    pub fn claim_next(&self, agent_id: &str) -> Option<QueueItem> {
+        let db = self.db();
+        let item = Self::next_pending(&db, agent_id)?;
         let changed = db
             .execute(
                 "UPDATE queue SET state='running' WHERE id=?1 AND state='pending'",

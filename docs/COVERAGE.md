@@ -3,19 +3,19 @@
 Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 (`packages/contracts/src/ipc-endpoints.ts`) que o backend em Rust responde.
 
-**311 de 1004 canais (31%).**
+**331 de 1004 canais (33%).**
 
 | Área | Em Rust | Faltam |
 |---|---:|---:|
 | `messaging` | 4 | 60 |
 | `agent` | 145 | 59 |
 | `servers` | 7 | 48 |
-| `host-admin` | 7 | 47 |
 | `provider-admin` | 1 | 43 |
 | `app` | 37 | 37 |
 | `browser` | 4 | 35 |
 | `voice` | 0 | 34 |
 | `auth` | 5 | 30 |
+| `host-admin` | 27 | 27 |
 | `email` | 2 | 25 |
 | `host` | 1 | 20 |
 | `vault` | 0 | 17 |
@@ -241,56 +241,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `servers:mcp:get-access`
 - `servers:mcp:set-access`
 
-### host-admin
-
-- `host-admin:update-identity`
-- `host-admin:rotate-host-key`
-- `host-admin:restart-host`
-- `host-admin:get-release-status`
-- `host-admin:check-release`
-- `host-admin:get-update-status`
-- `host-admin:check-for-update`
-- `host-admin:start-update`
-- `host-admin:cancel-update`
-- `host-admin:set-update-settings`
-- `host-admin:get-update-early-access`
-- `host-admin:set-update-early-access`
-- `host-admin:get-signal-home`
-- `host-admin:set-signal-home`
-- `host-admin:get-voice-model`
-- `host-admin:change-voice-model`
-- `host-admin:get-turn-limits`
-- `host-admin:set-turn-limits`
-- `host-admin:get-agent-limit`
-- `host-admin:set-agent-limit`
-- `host-admin:get-memory-review`
-- `host-admin:set-memory-review`
-- `host-admin:get-skill-learning`
-- `host-admin:set-skill-learning`
-- `host-admin:get-browsing-memory`
-- `host-admin:set-browsing-memory`
-- `host-admin:set-remote-chat-content`
-- `host-admin:remote-chat-content`
-- `host-admin:get-machine-alerts`
-- `host-admin:set-machine-alerts`
-- `host-admin:get-prompt-cache-ttl`
-- `host-admin:set-prompt-cache-ttl`
-- `host-admin:get-cache-expiry-compaction`
-- `host-admin:set-cache-expiry-compaction`
-- `host-admin:get-media-approval-credits`
-- `host-admin:set-media-approval-credits`
-- `host-admin:get-claude-user-setup`
-- `host-admin:set-claude-user-setup`
-- `host-admin:get-context-compaction-sizes`
-- `host-admin:set-context-compaction-size`
-- `host-admin:get-provider-environment`
-- `host-admin:set-provider-environment`
-- `host-admin:get-model-visibility`
-- `host-admin:set-model-visibility`
-- `host-admin:get-agent-access`
-- `host-admin:set-agent-access`
-- `host-admin:get-audit-log`
-
 ### provider-admin
 
 - `provider-admin:start-code-login`
@@ -484,6 +434,36 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `auth:event`
 - `auth:owner-transfers-changed`
 - `auth:extension-sign-in-requests-changed`
+
+### host-admin
+
+- `host-admin:update-identity`
+- `host-admin:rotate-host-key`
+- `host-admin:restart-host`
+- `host-admin:get-release-status`
+- `host-admin:check-release`
+- `host-admin:get-update-status`
+- `host-admin:check-for-update`
+- `host-admin:start-update`
+- `host-admin:cancel-update`
+- `host-admin:set-update-settings`
+- `host-admin:get-update-early-access`
+- `host-admin:set-update-early-access`
+- `host-admin:get-signal-home`
+- `host-admin:set-signal-home`
+- `host-admin:get-voice-model`
+- `host-admin:change-voice-model`
+- `host-admin:get-machine-alerts`
+- `host-admin:set-machine-alerts`
+- `host-admin:get-media-approval-credits`
+- `host-admin:set-media-approval-credits`
+- `host-admin:get-provider-environment`
+- `host-admin:set-provider-environment`
+- `host-admin:get-model-visibility`
+- `host-admin:set-model-visibility`
+- `host-admin:get-agent-access`
+- `host-admin:set-agent-access`
+- `host-admin:get-audit-log`
 
 ### email
 

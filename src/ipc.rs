@@ -41,6 +41,7 @@ impl Backend {
         let _ = ob_cell.set(ob.clone());
         crate::attention::init(ob.clone());
         crate::personality::load(&store);
+        crate::host_settings::load(&store);
         crate::memories::init(store.clone());
         crate::routines::start(ob.clone());
         crate::sidebar_layout::reconcile(&ob);
@@ -206,6 +207,9 @@ impl Backend {
             return result;
         }
         if let Some(result) = crate::notification_rules::handle(&self.ob, channel, &payload) {
+            return result;
+        }
+        if let Some(result) = crate::host_settings::handle(&self.ob, channel, &payload) {
             return result;
         }
         if let Some(result) = crate::browser_profiles::handle(&self.ob, channel, &payload) {

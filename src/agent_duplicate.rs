@@ -14,9 +14,8 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-/// INPUT_LIMITS.agentName, HOST_AGENT_LIMIT_DEFAULT, AVATAR_IMAGE_LIMITS.storedBytes.
+/// INPUT_LIMITS.agentName, AVATAR_IMAGE_LIMITS.storedBytes.
 const NAME_LIMIT: usize = 80;
-pub const HOST_AGENT_LIMIT: usize = 100;
 const AVATAR_BYTES: usize = 512 * 1024;
 
 const WAIT: &str = "Wait for the agent to finish and clear its queue before duplicating it.";
@@ -59,8 +58,9 @@ pub fn is_pending(agent: &str) -> bool {
 
 /// `#requireRoomForAgent`.
 pub fn require_room(store: &Store) -> Result<(), String> {
-    if store.agents().len() >= HOST_AGENT_LIMIT {
-        return Err(format!("A host can have up to {HOST_AGENT_LIMIT} agents."));
+    let limit = crate::host_settings::agent_limit(store);
+    if store.agents().len() as i64 >= limit {
+        return Err(format!("A host can have up to {limit} agents."));
     }
     Ok(())
 }
@@ -273,7 +273,7 @@ pub fn copy_name(source: &str, taken: &[String]) -> Result<String, String> {
         .unwrap_or_else(|| crate::js::trim(source));
     let existing: std::collections::HashSet<String> =
         taken.iter().map(|n| n.to_lowercase()).collect();
-    for index in 1..=HOST_AGENT_LIMIT + 1 {
+    for index in 1..=crate::host_settings::AGENT_LIMIT_MAX + 1 {
         let suffix = if index == 1 {
             " copy".to_string()
         } else {
