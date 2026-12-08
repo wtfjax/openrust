@@ -16,6 +16,7 @@ iana-time-zone = "0.1"
 rfd = { version = "0.15", default-features = false }
 regex = { version = "1.13.2", default-features = false, features = ["std", "unicode"] }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1.0.156", features = ["preserve_order"] }
 sha2 = "0.10"
 tauri = { version = "2", features = ["tray-icon"] }
@@ -42,6 +43,7 @@ opt-level = 2
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
 windows-core = "0.62"
+windows-sys = { version = "0.61", features = ["Win32_System_SystemInformation", "Win32_System_Threading"] }
 wry = { version = "0.58", default-features = false, features = ["os-webview"] }
 
 [build-dependencies]

@@ -738,6 +738,7 @@ impl Ob {
         crate::tasks::delete_for_agent(self, id);
         self.store.delete_agent(id);
         crate::sidebar_layout::remove_agent(self, id);
+        crate::library_folders::remove_agent(self, id);
         crate::agent_duplicate::forget(id);
         crate::attention::forget_agent(self, id);
         self.event(json!({"type": "agents-changed", "agents": self.agents()}));

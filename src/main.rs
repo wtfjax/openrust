@@ -27,6 +27,8 @@ mod detect;
 mod host_settings;
 mod ipc;
 mod js;
+mod library_folders;
+mod machine_metrics;
 mod marketplace;
 mod mcp;
 mod mcp_probe;

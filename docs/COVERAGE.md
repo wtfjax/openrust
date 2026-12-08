@@ -3,7 +3,7 @@
 Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 (`packages/contracts/src/ipc-endpoints.ts`) que o backend em Rust responde. A contagem é estática e exclui os canais marcados como parciais no código.
 
-**374 de 1004 canais (37%).**
+**378 de 1004 canais (38%).**
 
 | Área | Em Rust | Faltam |
 |---|---:|---:|
@@ -33,7 +33,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 | `browser-dock` | 0 | 7 |
 | `computer-use` | 0 | 7 |
 | `update` | 5 | 7 |
-| `storage` | 6 | 7 |
 | `remote-desktop` | 1 | 7 |
 | `provider-runtimes` | 1 | 6 |
 | `acp-registry` | 0 | 6 |
@@ -51,6 +50,7 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 | `custom-providers` | 1 | 3 |
 | `credits` | 3 | 3 |
 | `local-servers` | 0 | 3 |
+| `storage` | 10 | 3 |
 | `maintenance` | 0 | 2 |
 | `background-processes` | 0 | 2 |
 | `marketplace-agents` | 5 | 2 |
@@ -671,16 +671,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `update:restart-now`
 - `update:event`
 
-### storage
-
-- `storage:get-machine-metrics`
-- `storage:open-location`
-- `storage:get-library-folders`
-- `storage:change-library-folders`
-- `storage:change-dashboard`
-- `storage:get-removable-runtimes`
-- `storage:remove-removable-runtimes`
-
 ### remote-desktop
 
 - `remote-desktop:check-setup`
@@ -814,6 +804,12 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `local-servers:create`
 - `local-servers:restart`
 - `local-servers:delete`
+
+### storage
+
+- `storage:change-dashboard`
+- `storage:get-removable-runtimes`
+- `storage:remove-removable-runtimes`
 
 ### maintenance
 

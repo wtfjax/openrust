@@ -147,11 +147,11 @@ openrust agents
 
 | | |
 |---|---|
-| Canais IPC do OpenBot respondidos em Rust | **374 de 1004 (37%)** |
+| Canais IPC do OpenBot respondidos em Rust | **378 de 1004 (38%)** |
 | Fase atual | **Fase 2 de 4: portar o backend, canal por canal** |
 | Interface | 100% a original do OpenBot (SolidJS), sem telas inventadas |
 | Backend em Node/Electron restante | nenhum: o que não foi portado cai num backend de pré-visualização vazio, só para a tela abrir |
-| Testes automáticos | 132 testes em Rust (`cargo test`), mais unidades conferidas com o rust-anything ([docs/PORTED.md](docs/PORTED.md)) |
+| Testes automáticos | 134 testes em Rust (`cargo test`), mais unidades conferidas com o rust-anything ([docs/PORTED.md](docs/PORTED.md)) |
 | Plataforma testada | Windows 11 (WebView2). Linux e macOS compilam pelo Tauri, mas ainda não foram testados |
 
 ### As fases do projeto
@@ -186,7 +186,7 @@ openrust agents
 | `workflows` | 27 | 5 | armazenamento, versões, pastas e o motor de execução completos |
 | `skills` | 11 | 5 | instalar, remover, ligar/desligar, catálogo |
 | `events`, `routine-feed`, `routine-results` | 19 | 0 | completos |
-| `storage` | 6 | 7 | uso, disco, apagar, limpar, abrir |
+| `storage` | 10 | 3 | uso, disco, métricas da máquina, abrir a pasta do agente, biblioteca e limpeza |
 | `servers` | 13 | 42 | servidor local e MCP configurável; faltam OAuth e outras integrações |
 | `host-admin` | 38 | 16 | personalidade, fuso, memória, limites de turnos e de agentes, aprendizado, cache e compactação do Claude, variáveis dos provedores, quais modelos aparecem, créditos de mídia, alertas da máquina, acesso e auditoria; faltam identidade, atualização, voz e sinal |
 | `provider-admin` | 2 | 42 | detecção local e chave por provedor; faltam contas e pools |
@@ -216,7 +216,7 @@ A lista canal por canal, com cada canal que falta, está em [docs/COVERAGE.md](d
 | Rotinas | horários idênticos aos do OpenBot (600 casos comparados), execuções, execuções perdidas, feed .ics | `routines.rs`, `schedule.rs`, `routine_feed.rs` |
 | Fluxos de trabalho | editor salvo com versões, pastas e o motor de execução (laços, condições, aprovações, gatilhos agendados) | `workflows.rs`, `workflow_*.rs` |
 | Arquivos e anexos | painel de arquivos do agente com pré-visualização (HTML, PDF, markdown, imagem), anexos no chat, `Shared/Transfers/`, download em ZIP | `workspace_files.rs`, `attachments.rs` |
-| Armazenamento | uso por máquina, agente e conversa, espaço em disco, limpar caches e logs | `storage.rs` |
+| Armazenamento | uso por máquina, agente e conversa, métricas de disco, memória e CPU, abrir a pasta do agente, organizar arquivos em pastas da biblioteca e limpar caches e logs | `storage.rs`, `library_folders.rs`, `machine_metrics.rs` |
 | Skills e Loja | catálogo real do OpenBot (29 agentes, 41 skills, 259 apps), instalar agentes e skills | `marketplace.rs`, `skills.rs` |
 | Notificações | regras do OpenBot: tipos de aviso padrão, exceções por servidor e por agente (nível, dispositivos, silenciar), ligadas aos níveis antigos da barra lateral nos dois sentidos | `notification_rules.rs`, `sidebar.rs` |
 | Perfis do navegador | perfis com nome e cor, proxies (socks5, http, https, com senha guardada pelo cofre do Windows), proxy por perfil, e qual navegador cada agente usa (compartilhado, sessão própria ou um perfil) | `browser_profiles.rs` |

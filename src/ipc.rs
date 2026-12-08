@@ -275,7 +275,10 @@ impl Backend {
         if let Some(result) = crate::app_channels::handle(self, channel, &payload) {
             return result;
         }
-        if let Some(result) = crate::storage::handle(self, channel, &payload) {
+        if let Some(result) = crate::library_folders::handle(&self.ob, channel, &payload, server) {
+            return result;
+        }
+        if let Some(result) = crate::storage::handle(self, channel, &payload, server) {
             return result;
         }
         if let Some(result) = crate::attachments::handle(self, channel, &payload) {

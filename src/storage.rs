@@ -321,7 +321,7 @@ fn log_files(dir: &Path) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
-fn safe_bytes(value: u64) -> Value {
+pub(crate) fn safe_bytes(value: u64) -> Value {
     if value <= 9_007_199_254_740_991 {
         json!(value)
     } else {
@@ -564,9 +564,12 @@ fn usage(store: &Store, input: &Input) -> Result<Value, String> {
 
 /// StorageUsageService.deleteFile (MailboxStore.deleteStoredFile): the file leaves its message,
 /// and its bytes are removed once no other file keeps them.
-fn delete_file(store: &Store, file_id: &str) -> Result<(), String> {
-    let path: Option<String> = store
-        .db()
+fn delete_file(store: &Store, file_id: &str) -> Result<bool, String> {
+    let mut db = store.db();
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|error| error.to_string())?;
+    let path: Option<String> = tx
         .query_row(
             "SELECT path FROM attachments WHERE id = ?1",
             [file_id],
@@ -576,23 +579,24 @@ fn delete_file(store: &Store, file_id: &str) -> Result<(), String> {
     let Some(path) = path else {
         return Err(FILE_GONE.into());
     };
-    let db = store.db();
-    db.execute("DELETE FROM attachments WHERE id = ?1", [file_id])
+    tx.execute("DELETE FROM attachments WHERE id = ?1", [file_id])
         .map_err(|e| e.to_string())?;
-    let in_use: bool = db
+    let library_changed = crate::library_folders::remove_file(&tx, file_id)?;
+    let in_use: bool = tx
         .query_row(
             "SELECT EXISTS (SELECT 1 FROM attachments WHERE path = ?1)",
             [&path],
             |r| r.get(0),
         )
         .unwrap_or(true);
+    tx.commit().map_err(|error| error.to_string())?;
     drop(db);
     invalidate();
     let managed = Path::new(&path).starts_with(crate::paths::shared().join("Transfers"));
     if !in_use && managed {
         let _ = std::fs::remove_file(&path);
     }
-    Ok(())
+    Ok(library_changed)
 }
 
 /// clearStorageCategory: the log files, or everything inside the cache folders.
@@ -622,13 +626,42 @@ fn file_id(p: &Value) -> Result<String, String> {
     identifier(request.get("fileId"), "file")?.ok_or_else(|| invalid("file"))
 }
 
-pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, String>> {
+pub fn handle(
+    b: &Backend,
+    channel: &str,
+    p: &Value,
+    server: Option<&Value>,
+) -> Option<Result<Value, String>> {
     Some(match channel {
         "storage:get-usage" => parse_input(p).and_then(|input| usage(&b.store, &input)),
         "storage:get-disk" => Ok(disk(&roots().data)),
-        "storage:delete-file" => file_id(p)
-            .and_then(|id| delete_file(&b.store, &id))
-            .map(|_| Value::Null),
+        "storage:get-machine-metrics" => match server.and_then(Value::as_str) {
+            Some(crate::ob::LOCAL_SERVER) => Ok(crate::machine_metrics::read(&roots().data)),
+            Some(_) => Ok(Value::Null),
+            None => Err("Invalid agent request.".into()),
+        },
+        "storage:open-location" => (|| {
+            let request = p.as_object().ok_or_else(|| invalid("location request"))?;
+            let id =
+                identifier(request.get("agentId"), "agent")?.ok_or_else(|| invalid("agent"))?;
+            let agent = b.store.agent(&id).ok_or(AGENT_MISSING)?;
+            let workspace = Path::new(&agent.workspace);
+            if !workspace.is_dir() {
+                return Err("The workspace folder does not exist.".into());
+            }
+            crate::workspace_files::open_path(workspace)?;
+            Ok(Value::Null)
+        })(),
+        "storage:delete-file" => {
+            file_id(p)
+                .and_then(|id| delete_file(&b.store, &id))
+                .map(|library_changed| {
+                    if library_changed {
+                        crate::library_folders::emit(&b.ob);
+                    }
+                    Value::Null
+                })
+        }
         "storage:clear" => p
             .as_object()
             .ok_or_else(|| invalid("clear request"))
@@ -734,7 +767,7 @@ mod tests {
             scan(&store, &other).map(|u| u["files"].as_array().map_or(0, Vec::len)),
             Ok(0)
         );
-        assert_eq!(delete_file(&store, "f1"), Ok(()));
+        assert_eq!(delete_file(&store, "f1"), Ok(false));
         assert_eq!(delete_file(&store, "f1"), Err(FILE_GONE.into()));
         let _ = std::fs::remove_dir_all(dir);
     }

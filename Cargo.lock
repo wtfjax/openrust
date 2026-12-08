@@ -2539,6 +2539,7 @@ dependencies = [
  "regex",
  "rfd",
  "rusqlite",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
  "tauri",
@@ -2550,6 +2551,7 @@ dependencies = [
  "webview2-com",
  "which",
  "windows-core",
+ "windows-sys 0.61.2",
  "wry",
  "zip",
 ]
