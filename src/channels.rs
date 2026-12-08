@@ -1,11 +1,11 @@
 //! Local shared channel settings, conversation history and lifecycle. The conversation controller and
 //! settings dialogs call this through the existing scoped IPC contract.
-// coverage-partial: agent:channels:list — inclui prévia e não lidas locais; faltam tarefas e sessões de agentes
-// coverage-partial: agent:channels:read — pagina o histórico local; faltam tarefas e sessões de agentes
-// coverage-partial: agent:channels:command — inclui mensagens de texto e leitura; faltam anexos e execução de tarefas
-// coverage-partial: agent:channels:delete-message — remove do histórico local; faltam cópias em threads de agentes e servidores remotos
-// coverage-partial: agent:channels:delete-history — apaga o histórico local; faltam históricos das threads de agentes e servidores remotos
-// coverage-partial: agent:channels:clear-context — marca o início do novo contexto local; falta encerrar as sessões dos agentes
+// coverage-partial: agent:channels:list — lista histórico e sessões locais; faltam tarefas e servidores remotos
+// coverage-partial: agent:channels:read — pagina o histórico local; faltam tarefas e servidores remotos
+// coverage-partial: agent:channels:command — executa menções explícitas locais; faltam tarefas, anexos e roteamento automático
+// coverage-partial: agent:channels:delete-message — opera no histórico local; faltam cópias de tarefas e servidores remotos
+// coverage-partial: agent:channels:delete-history — apaga o histórico e desvincula sessões locais; faltam tarefas e servidores remotos
+// coverage-partial: agent:channels:clear-context — marca o novo contexto e desvincula sessões locais; faltam tarefas e servidores remotos
 // coverage-partial: agent:channel-folders:choose — salva a seleção, sem conceder acesso aos membros
 // coverage-partial: agent:channel-folders:add — salva a pasta, sem conceder acesso aos membros
 // coverage-partial: agent:channel-folders:remove — remove a pasta das configurações; a concessão aos membros ainda falta
@@ -20,6 +20,7 @@ use uuid::Uuid;
 
 mod history;
 mod routines;
+pub(crate) mod turns;
 
 pub const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS channels (
@@ -78,6 +79,26 @@ CREATE TABLE IF NOT EXISTS channel_messages (
     PRIMARY KEY(channel_id, sequence),
     UNIQUE(channel_id, id)
 );
+CREATE TABLE IF NOT EXISTS channel_threads (
+    id TEXT PRIMARY KEY,
+    channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+    agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+    provider TEXT,
+    session_id TEXT,
+    UNIQUE(channel_id, agent_id)
+);
+CREATE INDEX IF NOT EXISTS channel_threads_agent ON channel_threads(agent_id);
+CREATE TABLE IF NOT EXISTS channel_turns (
+    queue_id INTEGER PRIMARY KEY REFERENCES queue(id) ON DELETE CASCADE,
+    thread_id TEXT NOT NULL REFERENCES channel_threads(id) ON DELETE CASCADE,
+    request_id TEXT NOT NULL,
+    operation_id TEXT NOT NULL UNIQUE
+);
+CREATE INDEX IF NOT EXISTS channel_turns_thread ON channel_turns(thread_id);
+CREATE TRIGGER IF NOT EXISTS channel_thread_delete_queue BEFORE DELETE ON channel_threads
+BEGIN
+    DELETE FROM queue WHERE id IN (SELECT queue_id FROM channel_turns WHERE thread_id = OLD.id);
+END;
 "#;
 
 const NOT_FOUND: &str = "Channel not found.";
@@ -302,7 +323,7 @@ fn list(store: &Store) -> Result<Value, String> {
             ("activeTasks".into(), json!(0)),
             ("openTasks".into(), json!(0)),
             ("lastMessage".into(), last_message),
-            ("threads".into(), json!([])),
+            ("threads".into(), turns::threads(&db, id)?),
         ]);
         result.push(channel);
     }
@@ -376,6 +397,7 @@ fn update_draft(
         }
     }
     channel.extend(draft);
+    turns::retain_members(db, id, &channel)?;
     // An omitted browser preference is retained on edit. Removing that member disables it.
     if let Some(browser) = channel
         .get("browser")
@@ -425,20 +447,30 @@ fn command(store: &Store, payload: &Value) -> Result<(String, Map<String, Value>
         if applied_channel != id {
             return Err(BAD_COMMAND.into());
         }
-        return Ok((id.into(), require(&tx, id)?));
+        let channel = require(&tx, id)?;
+        if kind == "send" {
+            turns::retry(&tx, id, operation, payload)?;
+        }
+        tx.commit().map_err(db_error)?;
+        return Ok((id.into(), channel));
     }
     let mut channel = if let Some(draft) = draft {
         update_draft(&tx, id, get(&tx, id)?, draft, payload["update"] == true)?
     } else {
         let mut channel = require(&tx, id)?;
         match kind {
-            "send" => history::send(&tx, id, &channel, payload)?,
+            "send" => history::send(&tx, id, &channel, operation, payload)?,
             "read" => history::mark_read(
                 &tx,
                 id,
                 sequence(&payload["throughSequence"]).ok_or(BAD_COMMAND)? as i64,
             )?,
             "archive" | "restore" => {
+                if kind == "archive" && turns::busy(&tx, id, None, true)? {
+                    return Err(
+                        "Wait until the work in this channel stops before archiving it.".into(),
+                    );
+                }
                 channel.insert("archived".into(), json!(kind == "archive"));
             }
             _ => return Err(BAD_COMMAND.into()),
@@ -715,6 +747,9 @@ pub fn handle(
         "agent:channels:read" => page(&b.store, payload),
         "agent:channels:command" => command(&b.store, payload).map(|(id, channel)| {
             changed(b, &id, revision(&channel));
+            if matches!(payload["type"].as_str(), Some("send" | "restore")) {
+                b.ob.rt.notify();
+            }
             Value::Object(channel)
         }),
         "agent:channels:delete-message" => {
@@ -916,10 +951,13 @@ mod tests {
         let mut draft = channel_draft();
         draft["members"] = json!([{ "agentId": "worker" }]);
         command(&store, &json!({ "type": "save", "channelId": "other", "operationId": "add-member", "draft": draft })).unwrap();
-        assert_eq!(command(&store, &send).unwrap_err(), EXECUTION_UNAVAILABLE);
+        assert!(command(&store, &send).is_ok());
         assert_eq!(
-            page(&store, &json!({ "channelId": "other" })).unwrap()["messages"],
-            json!([])
+            page(&store, &json!({ "channelId": "other" })).unwrap()["messages"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
         );
 
         command(

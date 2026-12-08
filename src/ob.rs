@@ -377,6 +377,12 @@ impl Ob {
                 crate::dashboard::refresh_event(self);
             }
             RtEvent::ContextChanged => crate::turn_state::emit(self),
+            RtEvent::ChannelChanged {
+                channel_id,
+                revision,
+            } => {
+                self.event(json!({ "type": "channels-changed", "channelId": channel_id, "revision": revision }));
+            }
             RtEvent::Changed => {
                 self.event(json!({"type": "agents-changed", "agents": self.agents()}));
                 for a in self.store.agents() {

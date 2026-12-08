@@ -274,9 +274,16 @@ impl Store {
 
     /// Items left `running` by a crash go back to the front of the queue.
     pub fn recover_queue(&self) {
-        let _ = self
-            .db()
-            .execute("UPDATE queue SET state='pending' WHERE state='running'", []);
+        let mut db = self.db();
+        let result = (|| -> rusqlite::Result<()> {
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            crate::channels::turns::discard_interrupted_sessions(&tx)?;
+            tx.execute("UPDATE queue SET state='pending' WHERE state='running'", [])?;
+            tx.commit()
+        })();
+        if let Err(error) = result {
+            eprintln!("[queue] could not recover interrupted turns: {error}");
+        }
     }
 
     // ---- agents -------------------------------------------------------------
@@ -502,7 +509,7 @@ impl Store {
         Self::next_pending(&self.db(), agent_id)
     }
 
-    fn next_pending(db: &Connection, agent_id: &str) -> Option<QueueItem> {
+    pub(crate) fn next_pending(db: &Connection, agent_id: &str) -> Option<QueueItem> {
         db.query_row(
             "SELECT id, agent_id, author, kind, content, created_at FROM queue
                  WHERE agent_id=?1 AND state='pending'

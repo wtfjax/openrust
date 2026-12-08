@@ -1,6 +1,6 @@
 //! Agent runtime: one scheduler thread drains each lane's FIFO queue, one turn at a time per
-//! lane, all lanes in parallel. A lane is an agent's main chat (keyed by the agent id) or one of
-//! its tasks (keyed by the task's thread id); an agent runs at most its task limit of task turns
+//! lane, all lanes in parallel. Lanes include an agent's main chat, tasks and local channel
+//! sessions. An agent runs at most its task limit of task turns
 //! beside its chat. Live turn state is shared with the UI behind a mutex; the UI only reads it.
 
 use crate::proc::Cancel;
@@ -34,6 +34,10 @@ pub struct Live {
 pub enum RtEvent {
     ExternalWrite,
     ContextChanged,
+    ChannelChanged {
+        channel_id: String,
+        revision: u64,
+    },
     /// Database changed (agents, queue or messages), possibly by another process.
     Changed,
     TurnStarted {
@@ -229,6 +233,15 @@ impl Runtime {
                         self.compact_idle_cache(&agent.id, &agent, None);
                     }
                 }
+                for lane in
+                    crate::channels::turns::ready_lanes(&self.store, &agent.id).unwrap_or_default()
+                {
+                    if !busy.contains(&lane) {
+                        if let Some(item) = self.store.peek_next(&lane) {
+                            waiting.push((agent.clone(), item));
+                        }
+                    }
+                }
                 // Task lanes: up to the agent's task limit at once (DrainScheduler "task-limit").
                 let tasks = crate::tasks::open(&self.store, &agent.id);
                 let limit = crate::tasks::limit(&agent) as usize;
@@ -312,11 +325,16 @@ impl Runtime {
         };
         if waiting.len() > free {
             waiting.sort_by(|(_, a), (_, b)| {
-                (a.kind != "user", a.created_at, &a.agent_id).cmp(&(
-                    b.kind != "user",
-                    b.created_at,
-                    &b.agent_id,
-                ))
+                (
+                    !matches!(a.kind.as_str(), "user" | crate::channels::turns::KIND),
+                    a.created_at,
+                    &a.agent_id,
+                )
+                    .cmp(&(
+                        !matches!(b.kind.as_str(), "user" | crate::channels::turns::KIND),
+                        b.created_at,
+                        &b.agent_id,
+                    ))
             });
         }
         for (agent, head) in waiting {
@@ -326,6 +344,17 @@ impl Runtime {
             let dispatch = self.dispatch();
             let lane = &head.agent_id;
             if self.is_running(lane) || crate::context::is_compacting(lane) {
+                continue;
+            }
+            if head.kind == crate::channels::turns::KIND {
+                if !crate::usage_limits::may_drain(&agent) && !crate::usage_limits::may_try(&agent)
+                {
+                    continue;
+                }
+                if let Ok(Some(item)) = crate::channels::turns::claim(&self.store, lane) {
+                    self.begin(&agent, item);
+                    free -= 1;
+                }
                 continue;
             }
             let Some(head) = self.store.peek_next(lane) else {
@@ -396,7 +425,9 @@ impl Runtime {
             },
         );
         drop(live);
-        (self.repaint)(RtEvent::TurnStarted { agent_id: lane });
+        if item.kind != crate::channels::turns::KIND {
+            (self.repaint)(RtEvent::TurnStarted { agent_id: lane });
+        }
         std::thread::spawn(move || rt.run_item(item));
     }
 
@@ -416,6 +447,10 @@ impl Runtime {
 
     fn run_item(self: Arc<Self>, item: QueueItem) {
         if self.stopping.load(Ordering::Acquire) {
+            return;
+        }
+        if item.kind == crate::channels::turns::KIND {
+            self.run_channel_item(&item);
             return;
         }
         // `id` is the lane: the agent's chat, or one of its tasks with the task's own session.
@@ -671,6 +706,37 @@ impl Runtime {
         });
         if let Some(work) = compaction {
             work.start(&self);
+        }
+        self.notify();
+    }
+
+    fn run_channel_item(&self, item: &QueueItem) {
+        let cancel = self
+            .live(&item.agent_id)
+            .map(|live| live.cancel)
+            .unwrap_or_default();
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            crate::channels::turns::run(&self.store, item, &cancel, providers::run_turn)
+        }));
+        let changed = match outcome {
+            Ok(Ok(changed)) => changed,
+            _ => match crate::channels::turns::fail(&self.store, item) {
+                Ok(changed) => changed,
+                Err(error) => {
+                    eprintln!("[channels] could not settle local reply: {error}");
+                    None
+                }
+            },
+        };
+        self.live
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(&item.agent_id);
+        if let Some((channel_id, revision)) = changed {
+            (self.repaint)(RtEvent::ChannelChanged {
+                channel_id,
+                revision,
+            });
         }
         self.notify();
     }

@@ -1,6 +1,6 @@
 use super::{ARCHIVED, EXECUTION_UNAVAILABLE, db_error, require, required, revision, write};
 use crate::ob::{CONTEXT_RESET, LOCAL_SERVER, iso};
-use crate::store::{Store, now_ms};
+use crate::store::{Agent, Message, Store, now_ms};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
@@ -136,13 +136,17 @@ fn require_idle(db: &Connection, id: &str, error: &str) -> Result<(), String> {
             |row| row.get(0),
         )
         .map_err(db_error)?;
-    if running {
+    if running || super::turns::busy(db, id, None, false)? {
         return Err(error.into());
     }
     Ok(())
 }
 
-fn message(db: &Connection, id: &str, message_id: &str) -> Result<Option<Value>, String> {
+pub(super) fn message(
+    db: &Connection,
+    id: &str,
+    message_id: &str,
+) -> Result<Option<Value>, String> {
     db.query_row(
         "SELECT document FROM channel_messages WHERE channel_id = ?1 AND id = ?2",
         params![id, message_id],
@@ -154,7 +158,13 @@ fn message(db: &Connection, id: &str, message_id: &str) -> Result<Option<Value>,
     .transpose()
 }
 
-fn append(db: &Connection, id: &str, message_id: &str, message: Value) -> Result<i64, String> {
+fn append(
+    db: &Connection,
+    id: &str,
+    message_id: &str,
+    author: Value,
+    message: Value,
+) -> Result<i64, String> {
     let sequence: i64 = db
         .query_row(
             "INSERT INTO channel_history (channel_id, last_sequence) VALUES (?1, 1)
@@ -168,7 +178,7 @@ fn append(db: &Connection, id: &str, message_id: &str, message: Value) -> Result
         "id": message_id,
         "channelId": id,
         "sequence": sequence,
-        "author": { "kind": "member", "id": LOCAL_SERVER, "name": "You" },
+        "author": author,
         "taskId": null,
         "superseded": false,
         "message": message,
@@ -181,22 +191,18 @@ fn append(db: &Connection, id: &str, message_id: &str, message: Value) -> Result
     Ok(sequence)
 }
 
+fn local_author() -> Value {
+    json!({ "kind": "member", "id": LOCAL_SERVER, "name": "You" })
+}
+
 pub(super) fn send(
     db: &Connection,
     id: &str,
     channel: &Map<String, Value>,
+    operation: &str,
     payload: &Value,
 ) -> Result<(), String> {
     require_open(channel)?;
-    if let Some(agent) = payload["recipientAgentId"].as_str() {
-        let member = channel["members"]
-            .as_array()
-            .is_some_and(|members| members.iter().any(|member| member["agentId"] == agent));
-        if !member || Store::agent_in(db, agent).map_err(db_error)?.is_none() {
-            return Err("A channel member is unavailable.".into());
-        }
-        return Err(EXECUTION_UNAVAILABLE.into());
-    }
     if payload["attachmentDraftIds"]
         .as_array()
         .is_some_and(|ids| !ids.is_empty())
@@ -213,6 +219,7 @@ pub(super) fn send(
         db,
         id,
         &message_id,
+        local_author(),
         json!({
             "id": message_id,
             "author": "user",
@@ -223,6 +230,87 @@ pub(super) fn send(
             "replyToMessageId": payload["replyToMessageId"],
         }),
     )?;
+    if let Some(agent) = payload["recipientAgentId"].as_str() {
+        super::turns::enqueue(db, channel, id, agent, &message_id, operation)?;
+    }
+    Ok(())
+}
+
+pub(super) fn recent_for_turn(
+    db: &Connection,
+    channel: &str,
+    agent: &str,
+    before: i64,
+) -> Result<Vec<Message>, String> {
+    let mut statement = db.prepare(
+        "SELECT entry.document FROM channel_messages AS entry WHERE entry.channel_id = ?1
+         AND entry.sequence > COALESCE((SELECT reset_sequence FROM channel_history WHERE channel_id = ?1), 0)
+         AND json_extract(entry.document, '$.message.status') = 'completed'
+         AND json_extract(entry.document, '$.message.author') IN ('user', 'assistant')
+         AND (entry.sequence < ?2 OR (
+             json_extract(entry.document, '$.message.author') = 'assistant' AND EXISTS (
+                 SELECT 1 FROM channel_messages AS request WHERE request.channel_id = entry.channel_id
+                 AND request.id = json_extract(entry.document, '$.message.replyToMessageId') AND request.sequence < ?2
+             )
+         )) ORDER BY entry.sequence DESC LIMIT 40",
+    ).map_err(db_error)?;
+    let mut recent = Vec::new();
+    for row in statement
+        .query_map(params![channel, before], |row| row.get(0))
+        .map_err(db_error)?
+    {
+        let entry = decode(row.map_err(db_error)?)?;
+        let author = entry["author"]["name"].as_str().unwrap_or_default();
+        let text = crate::js::slice(entry["message"]["text"].as_str().unwrap_or_default(), 2000);
+        let (role, content) = match entry["message"]["author"].as_str() {
+            Some("assistant") if entry["author"]["id"] == agent => ("assistant", text),
+            Some("assistant") => ("agent", format!("[{author}] {text}")),
+            _ => ("user", text),
+        };
+        recent.push(Message {
+            id: entry["sequence"].as_i64().unwrap_or_default(),
+            agent_id: agent.into(),
+            role: role.into(),
+            author: author.into(),
+            content,
+            created_at: 0,
+            ext_id: None,
+            reply_to: None,
+        });
+    }
+    recent.reverse();
+    Ok(recent)
+}
+
+pub(super) fn answer(
+    db: &Connection,
+    channel: &str,
+    agent: &Agent,
+    request: &str,
+    response: &str,
+    text: &str,
+    status: &str,
+) -> Result<(), String> {
+    let body = json!({
+        "id": response, "author": "assistant", "source": "assistant", "text": text,
+        "createdAt": iso(now_ms()), "status": status, "replyToMessageId": request,
+    });
+    if let Some(mut entry) = message(db, channel, response)? {
+        entry["message"] = body;
+        db.execute(
+            "UPDATE channel_messages SET document = ?3 WHERE channel_id = ?1 AND id = ?2",
+            params![channel, response, entry.to_string()],
+        )
+        .map_err(db_error)?;
+    } else {
+        append(
+            db,
+            channel,
+            response,
+            json!({"kind": "agent", "id": agent.id, "name": agent.name}),
+            body,
+        )?;
+    }
     Ok(())
 }
 
@@ -250,10 +338,13 @@ pub(super) fn delete_message<'a>(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(db_error)?;
     let entry = message(&tx, id, message_id)?.ok_or(MESSAGE_MISSING)?;
-    if entry["message"]["status"] == "streaming" {
+    if entry["message"]["status"] == "streaming"
+        || super::turns::busy(&tx, id, Some(message_id), false)?
+    {
         return Err(MESSAGE_BUSY.into());
     }
     let mut channel = require(&tx, id)?;
+    super::turns::forget_failed(&tx, id, Some(message_id))?;
     tx.execute(
         "DELETE FROM channel_messages WHERE channel_id = ?1 AND id = ?2",
         params![id, message_id],
@@ -286,7 +377,9 @@ pub(super) fn clear_context(store: &Store, id: &str) -> Result<Option<u64>, Stri
         .map_err(db_error)?
         .unwrap_or(0);
     let latest = last_visible_sequence(&tx, id)?;
+    super::turns::reset(&tx, id)?;
     if latest == 0 || latest == reset {
+        tx.commit().map_err(db_error)?;
         return Ok(None);
     }
     let marker = format!("context-reset-{}", Uuid::new_v4());
@@ -294,6 +387,7 @@ pub(super) fn clear_context(store: &Store, id: &str) -> Result<Option<u64>, Stri
         &tx,
         id,
         &marker,
+        local_author(),
         json!({
             "id": marker,
             "author": "system",
@@ -329,7 +423,9 @@ pub(super) fn delete_history(store: &Store, id: &str) -> Result<Option<u64>, Str
     let removed = tx
         .execute("DELETE FROM channel_messages WHERE channel_id = ?1", [id])
         .map_err(db_error)?;
+    super::turns::reset(&tx, id)?;
     if removed == 0 {
+        tx.commit().map_err(db_error)?;
         return Ok(None);
     }
     tx.execute(

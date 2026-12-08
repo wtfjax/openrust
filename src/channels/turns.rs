@@ -1,0 +1,614 @@
+//! A provider session and FIFO queue lane for each local channel member.
+
+use super::{db_error, history, require, revision, write};
+use crate::proc::Cancel;
+use crate::providers::{Ev, TurnInput, TurnResult};
+use crate::store::{Agent, QueueItem, Store};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use serde_json::{Map, Value, json};
+
+pub(crate) const KIND: &str = "channel-mention";
+const UNAVAILABLE: &str = "A channel member is unavailable.";
+const ISOLATED: &str = "Agent replies in isolated channels are not yet available in OpenRust.";
+
+fn members(channel: &Map<String, Value>) -> &Value {
+    channel.get("members").unwrap_or(&Value::Null)
+}
+
+fn contains_member(channel: &Map<String, Value>, agent: &str) -> bool {
+    members(channel)
+        .as_array()
+        .is_some_and(|members| members.iter().any(|member| member["agentId"] == agent))
+}
+
+fn is_isolated(channel: &Map<String, Value>) -> bool {
+    channel.get("isolated").and_then(Value::as_bool) == Some(true)
+}
+
+pub(super) fn retain_members(
+    db: &Connection,
+    channel: &str,
+    settings: &Map<String, Value>,
+) -> Result<(), String> {
+    if is_isolated(settings) && busy(db, channel, None, false)? {
+        return Err("Wait until the work in this channel stops before making it isolated.".into());
+    }
+    db.execute(
+        "DELETE FROM channel_threads WHERE channel_id = ?1 AND NOT EXISTS (
+            SELECT 1 FROM json_each(?2) WHERE json_extract(value, '$.agentId') = channel_threads.agent_id
+         )",
+        params![channel, members(settings).to_string()],
+    ).map_err(db_error)?;
+    Ok(())
+}
+
+pub(super) fn enqueue(
+    db: &Connection,
+    settings: &Map<String, Value>,
+    channel: &str,
+    agent: &str,
+    request: &str,
+    operation: &str,
+) -> Result<(), String> {
+    if !contains_member(settings, agent) || Store::agent_in(db, agent).map_err(db_error)?.is_none()
+    {
+        return Err(UNAVAILABLE.into());
+    }
+    if is_isolated(settings) {
+        return Err(ISOLATED.into());
+    }
+    let thread: String = db.query_row(
+        "INSERT INTO channel_threads (id, channel_id, agent_id) VALUES (?1, ?2, ?3)
+         ON CONFLICT (channel_id, agent_id) DO UPDATE SET agent_id = excluded.agent_id RETURNING id",
+        params![format!("channel-{}", uuid::Uuid::new_v4()), channel, agent],
+        |row| row.get(0),
+    ).map_err(db_error)?;
+    // The request text lives in channel_messages. The queue holds only a reference to it.
+    let item = Store::enqueue_in(db, &thread, "You", KIND, "").map_err(db_error)?;
+    db.execute(
+        "INSERT INTO channel_turns (queue_id, thread_id, request_id, operation_id) VALUES (?1, ?2, ?3, ?4)",
+        params![item, thread, request, operation],
+    ).map_err(db_error)?;
+    Ok(())
+}
+
+pub(super) fn retry(
+    db: &Connection,
+    channel: &str,
+    operation: &str,
+    payload: &Value,
+) -> Result<(), String> {
+    let Some(agent) = payload["recipientAgentId"].as_str() else {
+        return Ok(());
+    };
+    if payload["attachmentDraftIds"]
+        .as_array()
+        .is_some_and(|ids| !ids.is_empty())
+    {
+        return Ok(());
+    }
+    db.execute(
+        "UPDATE queue SET state = 'pending' WHERE state = 'failed' AND id IN (
+             SELECT turn.queue_id FROM channel_turns AS turn JOIN channel_threads AS thread ON thread.id = turn.thread_id
+             JOIN channels AS channel ON channel.id = thread.channel_id
+             JOIN channel_messages AS request ON request.channel_id = channel.id AND request.id = turn.request_id
+             WHERE channel.id = ?1 AND turn.operation_id = ?2 AND thread.agent_id = ?3
+               AND json_extract(request.document, '$.message.text') = ?4
+               AND json_extract(request.document, '$.message.replyToMessageId') IS ?5
+               AND json_extract(channel.document, '$.archived') IS NOT 1
+               AND json_extract(channel.document, '$.isolated') IS NOT 1
+         )",
+        params![channel, operation, agent, payload["text"].as_str(), payload["replyToMessageId"].as_str()],
+    ).map_err(db_error)?;
+    Ok(())
+}
+
+pub(super) fn threads(db: &Connection, channel: &str) -> Result<Value, String> {
+    let mut statement = db
+        .prepare("SELECT agent_id, id FROM channel_threads WHERE channel_id = ?1 ORDER BY agent_id")
+        .map_err(db_error)?;
+    let threads = statement
+        .query_map([channel], |row| {
+            Ok(json!({"agentId": row.get::<_, String>(0)?, "threadId": row.get::<_, String>(1)?}))
+        })
+        .map_err(db_error)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(db_error)?;
+    Ok(json!(threads))
+}
+
+pub(super) fn busy(
+    db: &Connection,
+    channel: &str,
+    message: Option<&str>,
+    running_only: bool,
+) -> Result<bool, String> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM channel_turns AS turn JOIN channel_threads AS thread ON thread.id = turn.thread_id
+         JOIN queue ON queue.id = turn.queue_id WHERE thread.channel_id = ?1
+         AND (queue.state = 'running' OR (?3 = 0 AND queue.state = 'pending'))
+         AND (?2 IS NULL OR turn.request_id = ?2 OR 'channel-reply-' || turn.request_id = ?2))",
+        params![channel, message, running_only],
+        |row| row.get(0),
+    ).map_err(db_error)
+}
+
+pub(super) fn forget_failed(
+    db: &Connection,
+    channel: &str,
+    message: Option<&str>,
+) -> Result<(), String> {
+    db.execute(
+        "DELETE FROM queue WHERE state = 'failed' AND id IN (
+             SELECT turn.queue_id FROM channel_turns AS turn JOIN channel_threads AS thread ON thread.id = turn.thread_id
+             WHERE thread.channel_id = ?1 AND (?2 IS NULL OR turn.request_id = ?2 OR 'channel-reply-' || turn.request_id = ?2)
+         )",
+        params![channel, message],
+    ).map_err(db_error)?;
+    Ok(())
+}
+
+pub(super) fn reset(db: &Connection, channel: &str) -> Result<(), String> {
+    db.execute(
+        "UPDATE channel_threads SET session_id = NULL, provider = NULL WHERE channel_id = ?1",
+        [channel],
+    )
+    .map_err(db_error)?;
+    forget_failed(db, channel, None)
+}
+
+pub(crate) fn discard_interrupted_sessions(db: &Connection) -> rusqlite::Result<()> {
+    db.execute(
+        "UPDATE channel_threads SET session_id = NULL, provider = NULL WHERE id IN (
+            SELECT turn.thread_id FROM channel_turns AS turn JOIN queue ON queue.id = turn.queue_id
+            WHERE queue.state = 'running'
+         )",
+        [],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn ready_lanes(store: &Store, agent: &str) -> rusqlite::Result<Vec<String>> {
+    let db = store.db();
+    let mut statement = db.prepare(
+        "SELECT thread.id FROM channel_threads AS thread JOIN channels AS channel ON channel.id = thread.channel_id
+         WHERE thread.agent_id = ?1 AND json_extract(channel.document, '$.archived') IS NOT 1
+           AND json_extract(channel.document, '$.isolated') IS NOT 1
+           AND EXISTS (SELECT 1 FROM queue WHERE agent_id = thread.id AND state = 'pending')
+         ORDER BY thread.id",
+    )?;
+    let rows = statement.query_map([agent], |row| row.get(0))?;
+    rows.collect()
+}
+
+pub(crate) fn claim(store: &Store, thread: &str) -> Result<Option<QueueItem>, String> {
+    let mut db = store.db();
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(db_error)?;
+    let Some(item) = Store::next_pending(&tx, thread).filter(|item| item.kind == KIND) else {
+        return Ok(None);
+    };
+    let changed = tx.execute(
+        "UPDATE queue SET state = 'running' WHERE id = ?1 AND NOT EXISTS (
+             SELECT 1 FROM queue WHERE agent_id = ?2 AND state = 'running'
+         ) AND EXISTS (
+             SELECT 1 FROM channel_threads AS thread JOIN channels AS channel ON channel.id = thread.channel_id
+             JOIN agents ON agents.id = thread.agent_id WHERE thread.id = ?2 AND agents.paused = 0
+             AND json_extract(channel.document, '$.archived') IS NOT 1
+             AND json_extract(channel.document, '$.isolated') IS NOT 1
+         )",
+        params![item.id, thread],
+    ).map_err(db_error)?;
+    tx.commit().map_err(db_error)?;
+    Ok((changed == 1).then_some(item))
+}
+
+struct Delivery {
+    channel: String,
+    request: String,
+    agent: Agent,
+}
+
+fn delivery(db: &Connection, item: &QueueItem) -> Result<Option<Delivery>, String> {
+    let entry = db.query_row(
+        "SELECT thread.channel_id, thread.agent_id, turn.request_id, thread.provider, thread.session_id
+         FROM channel_turns AS turn JOIN channel_threads AS thread ON thread.id = turn.thread_id
+         JOIN queue ON queue.id = turn.queue_id WHERE queue.id = ?1 AND queue.state = 'running' AND thread.id = ?2",
+        params![item.id, item.agent_id],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?,
+            row.get::<_, Option<String>>(3)?, row.get::<_, Option<String>>(4)?)),
+    ).optional().map_err(db_error)?;
+    let Some((channel, agent_id, request, provider, session)) = entry else {
+        return Ok(None);
+    };
+    let settings = require(db, &channel)?;
+    if !contains_member(&settings, &agent_id)
+        || is_isolated(&settings)
+        || settings.get("archived").and_then(Value::as_bool) == Some(true)
+    {
+        return Ok(None);
+    }
+    let Some(mut agent) = Store::agent_in(db, &agent_id).map_err(db_error)? else {
+        return Ok(None);
+    };
+    agent.session_id = session.filter(|_| provider.as_deref() == Some(agent.provider.as_str()));
+    if agent.model == "default" {
+        agent.model.clear();
+    }
+    Ok(Some(Delivery {
+        channel,
+        request,
+        agent,
+    }))
+}
+
+pub(crate) fn run(
+    store: &Store,
+    item: &QueueItem,
+    cancel: &Cancel,
+    run_provider: impl FnOnce(&TurnInput<'_>, &mut dyn FnMut(Ev), &Cancel) -> TurnResult,
+) -> Result<Option<(String, u64)>, String> {
+    let prepared = {
+        let mut db = store.db();
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db_error)?;
+        let prepared = prepare(&tx, item)?;
+        if prepared.is_none() {
+            tx.execute(
+                "DELETE FROM queue WHERE id = ?1 AND state = 'running'",
+                [item.id],
+            )
+            .map_err(db_error)?;
+        }
+        tx.commit().map_err(db_error)?;
+        prepared
+    };
+    let Some((delivery, prompt, history)) = prepared else {
+        return Ok(None);
+    };
+    let mut session = delivery.agent.session_id.clone();
+    let mut limit = None;
+    let input = TurnInput {
+        agent: &delivery.agent,
+        store: Some(store),
+        prompt,
+        history,
+        mcp_exe: None,
+        attachments: Vec::new(),
+        lane: Some(item.agent_id.clone()),
+        turn_id: format!("turn-{}", item.id),
+        compact: false,
+    };
+    let answer = run_provider(
+        &input,
+        &mut |event| match event {
+            Ev::Session(id) => session = Some(id),
+            Ev::UsageLimit(resets) => limit = Some(resets),
+            _ => {}
+        },
+        cancel,
+    );
+    let limit = answer.as_ref().err().and_then(|error| {
+        limit.or_else(|| crate::usage_limits::limit_from_error(&delivery.agent.provider, error))
+    });
+    let answer = answer
+        .as_deref()
+        .ok()
+        .map(str::trim)
+        .filter(|text| !text.is_empty() && !cancel.is_cancelled());
+    let change = settle(store, item, &delivery.agent.provider, session, answer)?;
+    if change.is_some()
+        && !cancel.is_cancelled()
+        && store
+            .agent(&delivery.agent.id)
+            .is_some_and(|agent| agent.provider == delivery.agent.provider)
+    {
+        let model = Some(delivery.agent.model.as_str()).filter(|model| !model.is_empty());
+        if let Some(resets) = limit {
+            crate::usage_limits::reached(&delivery.agent.id, resets, model);
+        } else if answer.is_some() {
+            crate::usage_limits::completed(&delivery.agent.id, model);
+        }
+    }
+    Ok(change)
+}
+
+fn prepare(
+    db: &Connection,
+    item: &QueueItem,
+) -> Result<Option<(Delivery, String, Vec<crate::store::Message>)>, String> {
+    let Some(delivery) = delivery(db, item)? else {
+        return Ok(None);
+    };
+    let Some(request) = history::message(db, &delivery.channel, &delivery.request)? else {
+        return Ok(None);
+    };
+    let sequence = request["sequence"]
+        .as_i64()
+        .ok_or("Invalid channel message sequence.")?;
+    let mut prompt = request["message"]["text"]
+        .as_str()
+        .ok_or("Invalid channel message text.")?
+        .to_string();
+    let history = history::recent_for_turn(db, &delivery.channel, &delivery.agent.id, sequence)?;
+    if delivery.agent.session_id.is_none()
+        && !history.is_empty()
+        && crate::providers::def(&delivery.agent.provider).kind != crate::providers::Kind::OpenAi
+    {
+        let start = history.len().saturating_sub(12);
+        let excerpt = history[start..]
+            .iter()
+            .map(|message| {
+                format!(
+                    "{}: {}",
+                    message.author,
+                    crate::js::slice(&message.content, 1000)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        prompt =
+            format!("Earlier messages from this channel:\n{excerpt}\n\nCurrent request:\n{prompt}");
+    }
+    Ok(Some((delivery, prompt, history)))
+}
+
+fn settle(
+    store: &Store,
+    item: &QueueItem,
+    original_provider: &str,
+    session: Option<String>,
+    answer: Option<&str>,
+) -> Result<Option<(String, u64)>, String> {
+    let mut db = store.db();
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(db_error)?;
+    let changed = if let Some(delivery) = delivery(&tx, item)? {
+        let succeeded = answer.is_some();
+        let response = format!("channel-reply-{}", delivery.request);
+        history::answer(
+            &tx,
+            &delivery.channel,
+            &delivery.agent,
+            &delivery.request,
+            &response,
+            answer.unwrap_or("The agent could not reply to this channel message."),
+            if succeeded { "completed" } else { "failed" },
+        )?;
+        // Failed or crashed turns may have advanced the remote session before we could commit.
+        let session =
+            session.filter(|_| succeeded && original_provider == delivery.agent.provider.as_str());
+        tx.execute(
+            "UPDATE channel_threads SET provider = ?2, session_id = ?3 WHERE id = ?1",
+            params![
+                item.agent_id,
+                session.as_ref().map(|_| original_provider),
+                session
+            ],
+        )
+        .map_err(db_error)?;
+        if !succeeded {
+            tx.execute(
+                "UPDATE queue SET state = 'failed' WHERE id = ?1 AND state = 'running'",
+                [item.id],
+            )
+            .map_err(db_error)?;
+        }
+        let mut channel = require(&tx, &delivery.channel)?;
+        write(&tx, &delivery.channel, &mut channel)?;
+        Some((delivery.channel, revision(&channel)))
+    } else {
+        None
+    };
+    if answer.is_some() || changed.is_none() {
+        tx.execute(
+            "DELETE FROM queue WHERE id = ?1 AND state = 'running'",
+            [item.id],
+        )
+        .map_err(db_error)?;
+    }
+    tx.commit().map_err(db_error)?;
+    Ok(changed)
+}
+
+pub(crate) fn fail(store: &Store, item: &QueueItem) -> Result<Option<(String, u64)>, String> {
+    settle(store, item, "", None, None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::channels::{command, list, page};
+
+    fn setup() -> Store {
+        let store = Store::memory();
+        store.db().execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+        store
+            .insert_agent(&Agent {
+                id: "worker".into(),
+                name: "Worker".into(),
+                provider: "codex".into(),
+                session_id: Some("private-chat".into()),
+                ..Agent::default()
+            })
+            .unwrap();
+        save(&store, "alpha", "create-alpha", true);
+        save(&store, "beta", "create-beta", true);
+        store
+    }
+
+    fn save(store: &Store, channel: &str, operation: &str, member: bool) {
+        let members = if member {
+            json!([{ "agentId": "worker" }])
+        } else {
+            json!([])
+        };
+        command(store, &json!({
+            "type": "save", "channelId": channel, "operationId": operation,
+            "draft": { "name": channel, "title": "", "instructions": "", "members": members, "leadAgentId": null },
+        })).unwrap();
+    }
+
+    fn mention(channel: &str, operation: &str, text: &str) -> Value {
+        json!({
+            "type": "send", "channelId": channel, "operationId": operation,
+            "recipientAgentId": "worker", "text": text, "replyToMessageId": null, "attachmentDraftIds": [],
+        })
+    }
+
+    fn thread(store: &Store, channel: &str) -> String {
+        list(store)
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["id"] == channel)
+            .unwrap()["threads"][0]["threadId"]
+            .as_str()
+            .unwrap()
+            .into()
+    }
+
+    fn messages(store: &Store, channel: &str) -> Vec<Value> {
+        page(store, &json!({"channelId": channel})).unwrap()["messages"]
+            .as_array()
+            .unwrap()
+            .clone()
+    }
+
+    #[test]
+    fn explicit_mentions_serialize_each_session_and_retry_one_response_in_place() {
+        let store = setup();
+        let first = mention("alpha", "a1", "First request");
+        let second = mention("alpha", "a2", "Second request");
+        command(&store, &first).unwrap();
+        command(&store, &first).unwrap();
+        command(&store, &second).unwrap();
+        command(&store, &mention("beta", "b1", "Other request")).unwrap();
+        let alpha = thread(&store, "alpha");
+        let beta = thread(&store, "beta");
+        assert_ne!(alpha, beta);
+        assert_eq!(ready_lanes(&store, "worker").unwrap().len(), 2);
+        let first_item = claim(&store, &alpha).unwrap().unwrap();
+        assert!(claim(&store, &alpha).unwrap().is_none());
+        assert!(history::clear_context(&store, "alpha").is_err());
+        let beta_item = claim(&store, &beta).unwrap().unwrap();
+        let cancel = Cancel::default();
+        run(&store, &beta_item, &cancel, |input, emit, _| {
+            assert_eq!(input.prompt, "Other request");
+            assert_eq!(input.agent.session_id, None);
+            assert!(input.history.is_empty());
+            emit(Ev::Session("beta-session".into()));
+            Ok("Other reply".into())
+        })
+        .unwrap()
+        .unwrap();
+        run(&store, &first_item, &cancel, |input, emit, _| {
+            assert_eq!(input.prompt, "First request");
+            assert_eq!(input.agent.session_id, None);
+            assert!(input.history.is_empty());
+            assert!(input.mcp_exe.is_none());
+            emit(Ev::Session("alpha-session".into()));
+            Ok("First reply".into())
+        })
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            store.agent("worker").unwrap().session_id.as_deref(),
+            Some("private-chat")
+        );
+        assert!(
+            run(&store, &first_item, &cancel, |_, _, _| panic!(
+                "completed delivery"
+            ))
+            .unwrap()
+            .is_none()
+        );
+
+        let second_item = claim(&store, &alpha).unwrap().unwrap();
+        run(&store, &second_item, &cancel, |input, _, _| {
+            assert_eq!(input.prompt, "Second request");
+            assert_eq!(input.agent.session_id.as_deref(), Some("alpha-session"));
+            assert_eq!(
+                input
+                    .history
+                    .iter()
+                    .map(|message| message.content.as_str())
+                    .collect::<Vec<_>>(),
+                ["First request", "First reply"]
+            );
+            Err("fake provider failed".into())
+        })
+        .unwrap()
+        .unwrap();
+        let before = messages(&store, "alpha");
+        assert_eq!(before[3]["message"]["status"], "failed");
+        command(&store, &mention("alpha", "a2", "Changed text")).unwrap();
+        assert!(claim(&store, &alpha).unwrap().is_none());
+        command(&store, &second).unwrap();
+        command(&store, &second).unwrap();
+        assert_eq!(claim(&store, &alpha).unwrap().unwrap().id, second_item.id);
+        run(&store, &second_item, &cancel, |input, emit, _| {
+            assert_eq!(input.agent.session_id, None);
+            emit(Ev::Session("fresh-alpha".into()));
+            Ok("Second reply".into())
+        })
+        .unwrap()
+        .unwrap();
+        let after = messages(&store, "alpha");
+        assert_eq!(after.len(), 4);
+        assert_eq!(after[3]["id"], before[3]["id"]);
+        assert_eq!(after[3]["message"]["replyToMessageId"], after[1]["id"]);
+        assert_eq!(after[3]["message"]["text"], "Second reply");
+        assert_eq!(after[3]["author"]["id"], "worker");
+
+        history::clear_context(&store, "alpha").unwrap().unwrap();
+        command(&store, &mention("alpha", "a3", "After reset")).unwrap();
+        let third = claim(&store, &alpha).unwrap().unwrap();
+        run(&store, &third, &cancel, |input, _, _| {
+            assert_eq!(input.agent.session_id, None);
+            assert!(input.history.is_empty());
+            Ok("After reset reply".into())
+        })
+        .unwrap()
+        .unwrap();
+        assert_eq!(messages(&store, "alpha").len(), 7);
+    }
+
+    #[test]
+    fn recovers_the_queue_and_discards_work_if_membership_changes_during_execution() {
+        let store = setup();
+        let cancel = Cancel::default();
+        command(&store, &mention("alpha", "first", "First request")).unwrap();
+        let lane = thread(&store, "alpha");
+        let first = claim(&store, &lane).unwrap().unwrap();
+        run(&store, &first, &cancel, |_, emit, _| {
+            emit(Ev::Session("old-session".into()));
+            Ok("First reply".into())
+        })
+        .unwrap()
+        .unwrap();
+        command(&store, &mention("alpha", "second", "Second request")).unwrap();
+        let interrupted = claim(&store, &lane).unwrap().unwrap();
+        store.recover_queue();
+        let retried = claim(&store, &lane).unwrap().unwrap();
+        assert_eq!(interrupted.id, retried.id);
+        assert!(
+            run(&store, &retried, &cancel, |input, _, _| {
+                assert_eq!(input.agent.session_id, None);
+                save(&store, "alpha", "remove", false);
+                save(&store, "alpha", "add", true);
+                Ok("Discarded reply".into())
+            })
+            .unwrap()
+            .is_none()
+        );
+        assert_eq!(messages(&store, "alpha").len(), 3);
+        assert!(ready_lanes(&store, "worker").unwrap().is_empty());
+        command(&store, &mention("alpha", "third", "Third request")).unwrap();
+        assert_ne!(thread(&store, "alpha"), lane);
+    }
+}
