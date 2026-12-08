@@ -47,6 +47,21 @@ pub(super) fn page(
         messages.pop();
     }
     messages.reverse();
+    if messages
+        .iter()
+        .any(|entry| entry["message"]["delivery"]["status"] == "queued")
+    {
+        let positions = super::turns::queue_positions(db, id)?;
+        for entry in &mut messages {
+            let delivery = &mut entry["message"];
+            if let Some(position) = delivery["delivery"]["id"]
+                .as_str()
+                .and_then(|id| positions.get(id))
+            {
+                delivery["delivery"]["position"] = json!(position);
+            }
+        }
+    }
     let mut page = json!({
         "channel": channel,
         "messages": messages,
@@ -287,15 +302,18 @@ pub(super) fn answer(
     channel: &str,
     agent: &Agent,
     request: &str,
-    response: &str,
+    queue_id: i64,
     text: &str,
     status: &str,
 ) -> Result<(), String> {
-    let body = json!({
+    let response = reply_id(request);
+    let mut body = json!({
         "id": response, "author": "assistant", "source": "assistant", "text": text,
         "createdAt": iso(now_ms()), "status": status, "replyToMessageId": request,
+        "turnId": format!("turn-{queue_id}"),
     });
-    if let Some(mut entry) = message(db, channel, response)? {
+    if let Some(mut entry) = message(db, channel, &response)? {
+        body["createdAt"] = entry["message"]["createdAt"].take();
         entry["message"] = body;
         db.execute(
             "UPDATE channel_messages SET document = ?3 WHERE channel_id = ?1 AND id = ?2",
@@ -306,12 +324,16 @@ pub(super) fn answer(
         append(
             db,
             channel,
-            response,
+            &response,
             json!({"kind": "agent", "id": agent.id, "name": agent.name}),
             body,
         )?;
     }
     Ok(())
+}
+
+pub(super) fn reply_id(request: &str) -> String {
+    format!("channel-reply-{request}")
 }
 
 pub(super) fn mark_read(db: &Connection, id: &str, through: i64) -> Result<(), String> {

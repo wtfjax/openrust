@@ -277,7 +277,7 @@ impl Store {
         let mut db = self.db();
         let result = (|| -> rusqlite::Result<()> {
             let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-            crate::channels::turns::discard_interrupted_sessions(&tx)?;
+            crate::channels::turns::recover_interrupted(&tx)?;
             tx.execute("UPDATE queue SET state='pending' WHERE state='running'", [])?;
             tx.commit()
         })();

@@ -1,8 +1,8 @@
 //! Local shared channel settings, conversation history and lifecycle. The conversation controller and
 //! settings dialogs call this through the existing scoped IPC contract.
 // coverage-partial: agent:channels:list — lista histórico e sessões locais; faltam tarefas e servidores remotos
-// coverage-partial: agent:channels:read — pagina o histórico local; faltam tarefas e servidores remotos
-// coverage-partial: agent:channels:command — executa menções explícitas locais; faltam tarefas, anexos e roteamento automático
+// coverage-partial: agent:channels:read — pagina histórico e estados das menções locais; faltam tarefas e servidores remotos
+// coverage-partial: agent:channels:command — executa menções locais com streaming; faltam tarefas, anexos e roteamento automático
 // coverage-partial: agent:channels:delete-message — opera no histórico local; faltam cópias de tarefas e servidores remotos
 // coverage-partial: agent:channels:delete-history — apaga o histórico e desvincula sessões locais; faltam tarefas e servidores remotos
 // coverage-partial: agent:channels:clear-context — marca o novo contexto e desvincula sessões locais; faltam tarefas e servidores remotos
@@ -98,6 +98,20 @@ CREATE INDEX IF NOT EXISTS channel_turns_thread ON channel_turns(thread_id);
 CREATE TRIGGER IF NOT EXISTS channel_thread_delete_queue BEFORE DELETE ON channel_threads
 BEGIN
     DELETE FROM queue WHERE id IN (SELECT queue_id FROM channel_turns WHERE thread_id = OLD.id);
+END;
+CREATE TRIGGER IF NOT EXISTS channel_turn_interrupt_reply BEFORE DELETE ON channel_turns
+BEGIN
+    DELETE FROM channel_messages
+    WHERE channel_id = (SELECT channel_id FROM channel_threads WHERE id = OLD.thread_id)
+      AND id = 'channel-reply-' || OLD.request_id AND json_extract(document, '$.message.status') = 'streaming'
+      AND trim(json_extract(document, '$.message.text')) = '';
+    UPDATE channel_messages SET document = json_set(document, '$.message.status', 'interrupted')
+    WHERE channel_id = (SELECT channel_id FROM channel_threads WHERE id = OLD.thread_id)
+      AND id = 'channel-reply-' || OLD.request_id AND json_extract(document, '$.message.status') = 'streaming';
+    UPDATE channel_messages SET document = json_set(document, '$.message.delivery',
+        json_object('id', 'q' || OLD.queue_id, 'status', 'cancelled', 'position', NULL))
+    WHERE channel_id = (SELECT channel_id FROM channel_threads WHERE id = OLD.thread_id) AND id = OLD.request_id
+      AND COALESCE(json_extract(document, '$.message.delivery.status'), 'queued') IN ('queued', 'running');
 END;
 "#;
 
@@ -447,9 +461,9 @@ fn command(store: &Store, payload: &Value) -> Result<(String, Map<String, Value>
         if applied_channel != id {
             return Err(BAD_COMMAND.into());
         }
-        let channel = require(&tx, id)?;
-        if kind == "send" {
-            turns::retry(&tx, id, operation, payload)?;
+        let mut channel = require(&tx, id)?;
+        if kind == "send" && turns::retry(&tx, id, operation, payload)? {
+            write(&tx, id, &mut channel)?;
         }
         tx.commit().map_err(db_error)?;
         return Ok((id.into(), channel));

@@ -715,8 +715,14 @@ impl Runtime {
             .live(&item.agent_id)
             .map(|live| live.cancel)
             .unwrap_or_default();
+        let publish = |(channel_id, revision)| {
+            (self.repaint)(RtEvent::ChannelChanged {
+                channel_id,
+                revision,
+            });
+        };
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            crate::channels::turns::run(&self.store, item, &cancel, providers::run_turn)
+            crate::channels::turns::run(&self.store, item, &cancel, publish, providers::run_turn)
         }));
         let changed = match outcome {
             Ok(Ok(changed)) => changed,
@@ -732,11 +738,8 @@ impl Runtime {
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .remove(&item.agent_id);
-        if let Some((channel_id, revision)) = changed {
-            (self.repaint)(RtEvent::ChannelChanged {
-                channel_id,
-                revision,
-            });
+        if let Some(change) = changed {
+            publish(change);
         }
         self.notify();
     }
