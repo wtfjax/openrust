@@ -1,5 +1,6 @@
 // Windows smoke test. Build the original UI first, then run in PowerShell:
 // $env:TAURI_CONFIG = '{"identifier":"org.openrust.secondarywindows.smoke","app":{"windows":[{"label":"main","visible":false}],"security":{"capabilities":["default",{"identifier":"smoke-main","windows":["main"],"permissions":["core:window:allow-close"]}]}}}'
+// A browser smoke build with the same main-window close permission also works.
 // cargo build --locked
 // node tests/secondary-windows-smoke.mjs target/debug/openrust.exe
 // Remove-Item Env:TAURI_CONFIG
@@ -13,7 +14,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
-const marker = "org.openrust.secondarywindows.smoke";
+const markers = ["org.openrust.secondarywindows.smoke", "org.openrust.browserruntime.smoke"];
 const executable = process.argv[2] ?? "target/debug/openrust.exe";
 assert.equal(process.platform, "win32");
 assert(!process.env.WEBVIEW2_USER_DATA_FOLDER, "Unset the WebView2 data directory override");
@@ -42,10 +43,11 @@ const child = spawn(executable, [], {
 
 async function containsMarker() {
   let tail = "";
+  const overlap = Math.max(...markers.map((marker) => marker.length)) - 1;
   for await (const chunk of createReadStream(executable, { encoding: "latin1" })) {
     const text = tail + chunk;
-    if (text.includes(marker)) return true;
-    tail = text.slice(1 - marker.length);
+    if (markers.some((marker) => text.includes(marker))) return true;
+    tail = text.slice(-overlap);
   }
   return false;
 }

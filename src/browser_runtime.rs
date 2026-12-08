@@ -40,6 +40,7 @@ const PREVIEW_WIDTH: u32 = 960;
 const PREVIEW_HEIGHT: u32 = 600;
 const PREVIEW_MAX_DATA_URL: usize = 2_000_000;
 const CAPTURE_MAX_BASE64: usize = 24 * 1024 * 1024;
+const PREVIEW_TIMEOUT: Duration = Duration::from_secs(8);
 const PREVIEW_CHANGED: &str = "The browser page changed during the preview. Try again.";
 const BROWSER_COORDINATE_MAX: f64 = 100_000.0;
 const BROWSER_DIMENSION_MAX: f64 = 16_384.0;
@@ -214,6 +215,10 @@ pub fn handle(
     let request = parse(channel, payload)?;
     Some((|| {
         let request = request?;
+        let timeout = match &request {
+            Request::Preview(_) => PREVIEW_TIMEOUT,
+            _ => Duration::from_secs(60),
+        };
         if server.is_some_and(|id| id.as_str() != Some(crate::ob::LOCAL_SERVER)) {
             return Err("This browser is only available on the local server.".into());
         }
@@ -230,7 +235,7 @@ pub fn handle(
         app.clone()
             .run_on_main_thread(move || dispatch(app, ob, request, reply))
             .map_err(|error| error.to_string())?;
-        match result.recv_timeout(Duration::from_secs(60)) {
+        match result.recv_timeout(timeout) {
             Ok(value) => value,
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 let _ = window.run_on_main_thread(move || expire(id));
@@ -472,6 +477,7 @@ fn expire(request_id: u64) {
         {
             page.preview = None;
             drop(page);
+            tab.hide_preview();
             tab.start_next();
             continue;
         }
@@ -607,9 +613,13 @@ fn sync_view() -> Result<(), String> {
         .filter(|tab| Some(&tab.id) != active.as_ref() || bounds.is_none())
     {
         if tab.visible.get() {
-            tab.view()
-                .set_visible(false)
-                .map_err(|error| error.to_string())?;
+            if tab.page.borrow().preview.is_some() {
+                tab.park_preview()?;
+            } else {
+                tab.view()
+                    .set_visible(false)
+                    .map_err(|error| error.to_string())?;
+            }
             tab.visible.set(false);
         }
     }
@@ -1086,6 +1096,9 @@ impl Tab {
     }
 
     fn capture_preview(self: &Rc<Self>, request_id: u64) -> Result<(), String> {
+        if !self.visible.get() {
+            self.park_preview()?;
+        }
         let id = self.id.clone();
         let app = self.app.clone();
         let callback =
@@ -1112,6 +1125,27 @@ impl Tab {
         .map_err(|error| error.to_string())
     }
 
+    fn park_preview(&self) -> Result<(), String> {
+        // WebView2 stops producing frames while its controller is hidden.
+        // Render the child outside the parent's client area during capture.
+        let (width, height) = self.size.get();
+        self.view()
+            .set_bounds(wry::Rect {
+                position: wry::dpi::LogicalPosition::new(-width - 1, 0).into(),
+                size: wry::dpi::LogicalSize::new(width, height).into(),
+            })
+            .and_then(|()| self.view().set_visible(true))
+            .map_err(|error| error.to_string())
+    }
+
+    fn hide_preview(&self) {
+        if !self.visible.get()
+            && let Err(error) = self.view().set_visible(false)
+        {
+            eprintln!("Could not hide the browser preview: {error}");
+        }
+    }
+
     fn finish_preview(self: &Rc<Self>, request_id: u64, result: Result<Value, String>) {
         let mut page = self.page.borrow_mut();
         if page
@@ -1124,6 +1158,9 @@ impl Tab {
         let Some(capture) = page.preview.take() else {
             return;
         };
+        drop(page);
+        self.hide_preview();
+        let mut page = self.page.borrow_mut();
         if capture.generation != page.generation {
             if capture.retry {
                 page.queued
