@@ -192,6 +192,11 @@ impl Ob {
         let v = match m.role.as_str() {
             "user" => {
                 let mut v = json!({"id": id, "author": "user", "source": "user", "text": m.content, "createdAt": created, "status": "completed"});
+                let attached =
+                    crate::attachments::summaries_for_message(&self.store, m.ext_id.as_deref());
+                if !attached.is_empty() {
+                    v["attachments"] = Value::Array(attached);
+                }
                 if let Some(reply) = &m.reply_to {
                     v["replyToMessageId"] = json!(reply);
                 }
@@ -287,7 +292,7 @@ impl Ob {
             deliveries.push(json!({
                 "id": format!("q{}", l.item_id), "messageId": format!("q{}", l.item_id),
                 "recipientAgentId": agent_id, "sender": {"kind": "user"},
-                "text": "", "attachments": [], "replyToMessageId": crate::message_marks::queue_reply(&self.store, l.item_id),
+                "text": "", "attachments": crate::attachments::of_queue_item(&self.store, l.item_id).iter().map(crate::attachments::Stored::summary).collect::<Vec<_>>(), "replyToMessageId": crate::message_marks::queue_reply(&self.store, l.item_id),
                 "status": "running", "position": Value::Null, "turnId": l.turn_id,
                 "error": Value::Null, "createdAt": iso(now_ms() - l.started.elapsed().as_millis() as i64),
             }));
@@ -309,7 +314,7 @@ impl Ob {
             let mut delivery = json!({
                 "id": format!("q{}", q.id), "messageId": format!("q{}", q.id),
                 "recipientAgentId": agent_id, "sender": sender,
-                "text": q.content, "attachments": [], "replyToMessageId": crate::message_marks::queue_reply(&self.store, q.id),
+                "text": q.content, "attachments": crate::attachments::of_queue_item(&self.store, q.id).iter().map(crate::attachments::Stored::summary).collect::<Vec<_>>(), "replyToMessageId": crate::message_marks::queue_reply(&self.store, q.id),
                 "status": "queued", "position": i + 1, "turnId": Value::Null,
                 "error": Value::Null, "createdAt": iso(q.created_at),
             });
@@ -644,13 +649,37 @@ impl Ob {
         if self.store.agent(id).is_none() {
             return Err("Agente não encontrado.".into());
         }
-        if text.is_empty() {
-            return Err("A mensagem está vazia.".into());
+        let draft_ids: Vec<String> = match p.get("attachmentDraftIds") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Array(list))
+                if list.len() <= 10
+                    && list
+                        .iter()
+                        .all(|i| i.as_str().is_some_and(|s| crate::js::len(s) <= 128)) =>
+            {
+                list.iter()
+                    .filter_map(|i| i.as_str().map(String::from))
+                    .collect()
+            }
+            Some(_) => return Err("Invalid attachment drafts.".into()),
+        };
+        if text.is_empty() && draft_ids.is_empty() {
+            return Err("A message or attachment is required.".into());
         }
         let reply = crate::message_marks::reply_target(p)?;
+        let drafts = crate::attachments::take_drafts(&draft_ids)?;
         crate::attention::user_message(self, id);
         crate::usage_limits::retry(id);
         let qid = self.store.enqueue(id, "Você", "user", text);
+        match crate::attachments::commit(&self.store, id, qid, &drafts) {
+            Ok(committed) => {
+                crate::attachments::rewrite_queue_text(&self.store, qid, &drafts, &committed)
+            }
+            Err(e) => {
+                self.store.cancel_item(qid);
+                return Err(e);
+            }
+        }
         if let Some(reply) = &reply {
             crate::message_marks::set_queue_reply(&self.store, qid, reply);
         }

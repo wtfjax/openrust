@@ -26,6 +26,7 @@ ureq = { version = "3.6.0", default-features = false, features = ["native-tls"] 
 uuid = { version = "1.29.3", features = ["v4"] }
 which = "8.0.7"
 zip = { version = "2", default-features = false, features = ["deflate"] }
+fs4 = "0.13"
 
 [profile.release]
 opt-level = 3

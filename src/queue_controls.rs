@@ -3,7 +3,7 @@
 //! QueueControls (queue-controls.ts), the queue edit parts of MailboxStore (mailbox-store.ts) and
 //! the input checks (agent-inputs.ts, queue-edit-v1.ts).
 //!
-//! OpenRust messages have no attachments yet, so attachment ids must be empty lists. A provider
+//! An edit keeps the files it names and adds its drafts (updateQueuedMessage). A provider
 //! here runs each turn as its own process and cannot take a message in the middle of a turn, so a
 //! steer always falls back as OpenBot's does for a provider that cannot steer: the message stays
 //! queued and the queue shows why.
@@ -116,6 +116,7 @@ fn update_text(
     delivery: &str,
     text: &str,
     edit_id: Option<&str>,
+    files: bool,
 ) -> Result<Item, String> {
     let it = item(ob, agent, delivery).ok_or(NOT_FOUND)?;
     if it.state != "pending" {
@@ -125,7 +126,7 @@ fn update_text(
         return Err(OTHER_DEVICE.into());
     }
     let text = crate::js::trim(text);
-    if text.is_empty() {
+    if text.is_empty() && !files {
         return Err(EMPTY.into());
     }
     let _ = ob.store.db().execute(
@@ -174,12 +175,12 @@ fn id_list(v: &Value, label: &str, limit: usize) -> Result<Vec<String>, String> 
     Ok(ids)
 }
 
-fn no_attachments(keep: &[String], drafts: &[String]) -> Result<(), String> {
-    if keep.is_empty() && drafts.is_empty() {
-        Ok(())
-    } else {
-        Err("This attachment is not in the message.".into())
-    }
+/// The queue item a delivery id names, for the attachment checks.
+fn queue_id(delivery: &str) -> i64 {
+    delivery
+        .strip_prefix('q')
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(-1)
 }
 
 fn edit(ob: &Ob, p: &Value) -> Result<Value, String> {
@@ -267,13 +268,21 @@ fn edit(ob: &Ob, p: &Value) -> Result<Value, String> {
         "retain-attachments" => {
             let it = it.filter(|i| i.state == "pending" && i.edit_id.as_deref() == Some(edit_id));
             it.ok_or_else(|| rejected(EDIT_UNAVAILABLE))?;
-            if !drafts.is_empty() {
-                return Err("This attachment is no longer available.".into());
-            }
+            crate::attachments::take_drafts(&drafts)
+                .map_err(|_| "This attachment is no longer available.".to_string())?;
         }
         "save" => {
-            no_attachments(&keep, &drafts)?;
-            let it = update_text(ob, &agent, delivery, &text, Some(edit_id))?;
+            let new_files =
+                crate::attachments::check_edit(&ob.store, queue_id(delivery), &keep, &drafts)?;
+            let it = update_text(
+                ob,
+                &agent,
+                delivery,
+                &text,
+                Some(edit_id),
+                !keep.is_empty() || !drafts.is_empty(),
+            )?;
+            crate::attachments::replace(&ob.store, &agent, it.id, &keep, &new_files)?;
             record_finished(
                 ob,
                 &it,
@@ -308,8 +317,16 @@ fn update(ob: &Ob, p: &Value) -> Result<Value, String> {
     }
     let agent = require(&p["agentId"], "agentId", 128)?;
     let delivery = require(&p["deliveryId"], "deliveryId", 128)?;
-    no_attachments(&keep, &drafts)?;
-    update_text(ob, &agent, &delivery, text, None)?;
+    let new_files = crate::attachments::check_edit(&ob.store, queue_id(&delivery), &keep, &drafts)?;
+    let it = update_text(
+        ob,
+        &agent,
+        &delivery,
+        text,
+        None,
+        !keep.is_empty() || !drafts.is_empty(),
+    )?;
+    crate::attachments::replace(&ob.store, &agent, it.id, &keep, &new_files)?;
     changed(ob, &agent);
     ob.event(json!({ "type": "conversation", "snapshot": ob.snapshot(&agent) }));
     Ok(Value::Null)

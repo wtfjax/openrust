@@ -67,6 +67,13 @@ não mostra dados de exemplo:
 - **Arquivos do agente**: o painel "Arquivos" do OpenBot navega pela pasta do agente e mostra a
   pré-visualização de páginas HTML (com o tema do app e as imagens ao lado), PDF, markdown, imagens e texto.
   Também abre, mostra no Explorador ou baixa cada arquivo.
+- **Anexos no chat**: colar, arrastar ou escolher arquivos (até 10 por mensagem), com miniaturas no campo de
+  mensagem. Ao enviar, os arquivos vão para `Shared/Transfers/` como no OpenBot. O Codex e os agentes ACP
+  recebem as imagens de verdade (o ACP também recebe áudio); os outros provedores recebem o caminho de cada
+  arquivo. A mensagem mostra os anexos, que podem ser abertos, baixados ou baixados juntos em ZIP.
+- **Armazenamento**: o painel "Arquivos" do chat lista os anexos da conversa, e Configurações > Armazenamento
+  mede o espaço de cada agente, o histórico, os caches e os logs. Também mostra o espaço livre no disco e o
+  aviso de disco quase cheio. Dá para apagar um arquivo e limpar caches e logs.
 - **Mensagens entre agentes** com o servidor MCP `openrust mcp` (`list_agents` e `send_message`).
 - **CLI sem interface**: `openrust ask`, `new`, `agents` e `send`.
 - **Uma instância por vez**: abrir de novo só traz a janela aberta para a frente.
@@ -136,12 +143,12 @@ openrust agents
 O contrato entre a interface e o backend do OpenBot tem **1004 canais IPC**
 (`packages/contracts/src/ipc-endpoints.ts`). Portar o OpenBot é responder a cada um deles em Rust.
 
-**268 de 1004 canais (27%) já respondem em Rust.** O andamento canal por canal está em
+**280 de 1004 canais (28%) já respondem em Rust.** O andamento canal por canal está em
 [docs/COVERAGE.md](docs/COVERAGE.md), gerado por `bun ui/coverage.ts`.
 
 | Área | Em Rust | Faltam |
 |---|---:|---:|
-| `agent` (agentes, conversa, fila, rotinas, memórias, pastas, perguntas…) | 99 | 105 |
+| `agent` (agentes, conversa, fila, rotinas, memórias, pastas, perguntas, anexos…) | 114 | 90 |
 | `app` | 37 | 37 |
 | `servers` | 7 | 48 |
 | `host-admin` | 7 | 47 |
@@ -149,7 +156,7 @@ O contrato entre a interface e o backend do OpenBot tem **1004 canais IPC**
 | `provider-admin` | 1 | 43 |
 | `browser` (navegador embutido) | 4 | 35 |
 | `voice` | 0 | 34 |
-| demais áreas (`auth`, `email`, `vault`, `github-connector`, `agent-import`…) | 102 | 334 |
+| demais áreas (`auth`, `email`, `vault`, `github-connector`, `agent-import`…) | 106 | 330 |
 
 O que cada parte já em Rust faz, com as lacunas de cada uma, está em [docs/ROADMAP.md](docs/ROADMAP.md).
 
@@ -159,7 +166,7 @@ Em ordem de prioridade:
 
 1. **Restante dos canais `agent:*`**:
    - tarefas;
-   - anexos no chat (escolher, colar, enviar ao provedor e abrir) e a lista de arquivos do chat;
+   - gravações de voz como anexo;
    - canais compartilhados entre agentes;
    - regras de notificação;
    - perfis de navegador e proxies;

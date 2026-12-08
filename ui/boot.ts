@@ -35,26 +35,30 @@ window.addEventListener("error", (e) => report("error", [e.error ?? e.message]))
 window.addEventListener("unhandledrejection", (e) => report("error", ["unhandled rejection", e.reason]));
 
 
-// OpenBot serves file preview pages at openbot-visual://preview/<id>. WebView2 reaches a custom
-// protocol at http://<scheme>.localhost/, so iframes that load such a page get that address.
-const VISUAL = /^openbot-visual:\/\//u;
-const visualAddress = (value: string) => value.replace(VISUAL, "http://openbot-visual.localhost/");
+// OpenBot serves file preview pages at openbot-visual:// and chat attachments at
+// openbot-attachment://. WebView2 reaches a custom protocol at http://<scheme>.localhost/, so
+// iframes, images, media and fetch calls that load such an address get that one.
+const LOCAL_PROTOCOL = /^openbot-(visual|attachment):\/\//u;
+const localAddress = (value: string) => value.replace(LOCAL_PROTOCOL, "http://openbot-$1.localhost/");
 if (navigator.userAgent.includes("Windows")) {
-  const src = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "src");
-  if (src?.set && src.get) {
+  for (const element of [HTMLIFrameElement, HTMLImageElement, HTMLMediaElement, HTMLSourceElement]) {
+    const src = Object.getOwnPropertyDescriptor(element.prototype, "src");
+    if (!src?.set || !src.get) continue;
     const set = src.set;
-    Object.defineProperty(HTMLIFrameElement.prototype, "src", {
+    Object.defineProperty(element.prototype, "src", {
       ...src,
-      set(this: HTMLIFrameElement, value: string) {
-        set.call(this, visualAddress(String(value)));
+      set(this: HTMLElement, value: string) {
+        set.call(this, localAddress(String(value)));
       },
     });
   }
   const setAttribute = Element.prototype.setAttribute;
   Element.prototype.setAttribute = function (this: Element, name: string, value: string) {
-    const shown = this instanceof HTMLIFrameElement && name.toLowerCase() === "src" ? visualAddress(String(value)) : value;
-    setAttribute.call(this, name, shown);
+    setAttribute.call(this, name, name.toLowerCase() === "src" ? localAddress(String(value)) : value);
   };
+  const fetch = window.fetch.bind(window);
+  window.fetch = (input: RequestInfo | URL, init?: RequestInit) =>
+    fetch(typeof input === "string" || input instanceof URL ? localAddress(String(input)) : input, init);
 }
 
 // OpenBot's promo cards and prompts (mobile app, Chrome extension, OpenBot's

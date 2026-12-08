@@ -77,6 +77,7 @@ pub fn ask(args: &[String]) -> i32 {
         prompt: prompt.clone(),
         history,
         mcp_exe: persistent.then(|| std::env::current_exe().ok()).flatten(),
+        attachments: Vec::new(),
     };
     let mut out = std::io::stdout();
     let mut last_session = None;

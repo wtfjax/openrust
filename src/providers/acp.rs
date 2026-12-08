@@ -314,7 +314,7 @@ fn session(
     };
     let id = conn.request(
         "session/prompt",
-        json!({"sessionId": sid, "prompt": [{"type": "text", "text": prompt_text}]}),
+        json!({"sessionId": sid, "prompt": prompt_blocks(&prompt_text, input, &init)}),
     )?;
     let mut text = String::new();
     let res = conn.wait(
@@ -375,4 +375,57 @@ mod tests {
         assert_eq!(slice_lines(s, Some(4), None), "d\n");
         assert_eq!(slice_lines(s, None, Some(1)), "a\n");
     }
+}
+
+/// ACP_PROMPT_AUDIO_BASE64_BYTES / ACP_PROMPT_MEDIA_BASE64_BYTES.
+const PROMPT_AUDIO_BASE64_BYTES: usize = 19 * 1024 * 1024;
+const PROMPT_MEDIA_BASE64_BYTES: usize = 24 * 1024 * 1024;
+
+/// promptBlocks: the text, then each attached file. Images go as image blocks while the agent
+/// takes images and they fit; other files are named by path, and audio is also sent to an agent
+/// that takes audio.
+fn prompt_blocks(text: &str, input: &TurnInput, init: &Value) -> Value {
+    use base64::Engine;
+    let caps = &init["agentCapabilities"]["promptCapabilities"];
+    let (accepts_images, accepts_audio) = (caps["image"] == true, caps["audio"] == true);
+    let mut blocks = vec![json!({"type": "text", "text": text})];
+    let (mut media, mut audio, mut images_full) = (0usize, 0usize, false);
+    for a in &input.attachments {
+        let path = a.path.to_string_lossy().to_string();
+        if !a.is_image() {
+            blocks.push(json!({"type": "text", "text": format!("Attached local file: {path}")}));
+            let mime = crate::workspace_files::mime_type_for_name(&path);
+            if !accepts_audio || !mime.starts_with("audio/") {
+                continue;
+            }
+            let size = (a.size as usize).div_ceil(3) * 4;
+            if audio + size > PROMPT_AUDIO_BASE64_BYTES || media + size > PROMPT_MEDIA_BASE64_BYTES
+            {
+                continue;
+            }
+            if let Ok(bytes) = std::fs::read(&a.path) {
+                let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+                audio += data.len();
+                media += data.len();
+                blocks.push(json!({"type": "audio", "data": data, "mimeType": mime}));
+            }
+            continue;
+        }
+        let image = (!images_full && accepts_images)
+            .then(|| std::fs::read(&a.path).ok())
+            .flatten()
+            .map(|bytes| base64::engine::general_purpose::STANDARD.encode(bytes));
+        match image {
+            Some(data) if media + data.len() <= PROMPT_MEDIA_BASE64_BYTES => {
+                media += data.len();
+                blocks.push(json!({"type": "image", "data": data, "mimeType": crate::workspace_files::mime_type_for_name(&path), "uri": path}));
+            }
+            _ => {
+                images_full = true;
+                blocks
+                    .push(json!({"type": "text", "text": format!("Attached local file: {path}")}));
+            }
+        }
+    }
+    Value::Array(blocks)
 }

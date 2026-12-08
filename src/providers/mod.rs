@@ -205,6 +205,8 @@ pub struct TurnInput<'a> {
     pub history: Vec<Message>,
     /// Our own executable, for the `openrust mcp` bridge.
     pub mcp_exe: Option<PathBuf>,
+    /// The message's files (already listed in the prompt): Codex and ACP also get them as input items.
+    pub attachments: Vec<crate::attachments::Stored>,
 }
 
 impl TurnInput<'_> {

@@ -313,12 +313,12 @@ fn busy(ob: &Ob, agent: &str, message: &Message) -> bool {
 
 // ---- search --------------------------------------------------------------------
 
-fn encode_cursor(offset: usize) -> String {
+pub(crate) fn encode_cursor(offset: usize) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD
         .encode(json!({ "version": 1, "offset": offset }).to_string())
 }
 
-fn decode_cursor(cursor: &str) -> Result<usize, String> {
+pub(crate) fn decode_cursor(cursor: &str) -> Result<usize, String> {
     let invalid = || "The conversation search cursor is invalid.".to_string();
     let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(cursor.trim_end_matches('='))

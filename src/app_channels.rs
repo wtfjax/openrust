@@ -87,7 +87,7 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
         "agent:get-usage" => {
             crate::usage::get_usage(&b.ob, &b.detected, p.as_str().filter(|s| !s.is_empty()))
         }
-        "storage:get-disk" | "storage:get-dashboard" => Ok(Value::Null),
+        "storage:get-dashboard" => Ok(Value::Null),
         _ => return None,
     })
 }

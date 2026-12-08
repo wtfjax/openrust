@@ -249,6 +249,9 @@ impl Runtime {
             }
             _ => prompt,
         };
+        // The message's files, listed with their paths (deliveryPromptInput).
+        let attached = crate::attachments::of_queue_item(&self.store, item.id);
+        let prompt = crate::attachments::prompt_with_files(&prompt, &attached);
         // Work that stopped at a usage limit goes on from where it stopped.
         let prompt = match crate::usage_limits::continuation(&self.store, item.id) {
             Some(resume) => crate::usage_limits::continuation_prompt(&resume, &prompt),
@@ -266,6 +269,7 @@ impl Runtime {
             prompt,
             history,
             mcp_exe: self.mcp_exe.clone(),
+            attachments: attached,
         };
         let store = self.store.clone();
         let mut sink = |ev: Ev| match ev {

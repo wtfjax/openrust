@@ -1729,6 +1729,7 @@ fn generate(
         prompt: prompt.to_string(),
         history: Vec::new(),
         mcp_exe: None,
+        attachments: Vec::new(),
     };
     crate::providers::run_turn(&input, &mut |_| {}, cancel).map_err(|e| {
         let e = js_trim(&e).to_string();

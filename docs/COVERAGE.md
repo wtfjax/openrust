@@ -3,11 +3,11 @@
 Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 (`packages/contracts/src/ipc-endpoints.ts`) que o backend em Rust responde.
 
-**268 de 1004 canais (27%).**
+**280 de 1004 canais (28%).**
 
 | Área | Em Rust | Faltam |
 |---|---:|---:|
-| `agent` | 106 | 98 |
+| `agent` | 114 | 90 |
 | `messaging` | 4 | 60 |
 | `servers` | 7 | 48 |
 | `host-admin` | 7 | 47 |
@@ -24,7 +24,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 | `agent-dock` | 1 | 12 |
 | `dynamic-island` | 4 | 11 |
 | `onepassword-connector` | 1 | 11 |
-| `storage` | 2 | 11 |
 | `password-managers` | 1 | 10 |
 | `hosted-servers` | 1 | 9 |
 | `agent-import` | 0 | 9 |
@@ -34,6 +33,7 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 | `browser-dock` | 0 | 7 |
 | `computer-use` | 0 | 7 |
 | `update` | 5 | 7 |
+| `storage` | 6 | 7 |
 | `remote-desktop` | 1 | 7 |
 | `provider-runtimes` | 1 | 6 |
 | `acp-registry` | 0 | 6 |
@@ -89,7 +89,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `agent:open-message-link`
 - `agent:paste-message-link`
 - `agent:cancel-message-link`
-- `agent:search-conversation-files`
 - `agent:withdraw-feedback`
 - `agent:cancel-wait`
 - `agent:tasks:list-archived`
@@ -132,14 +131,7 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `agent:channel-routines:delete`
 - `agent:channel-routines:test`
 - `agent:channel-routines:runs`
-- `agent:import-attachment-data`
-- `agent:choose-attachments`
-- `agent:discard-draft-attachment`
-- `agent:download-attachments`
-- `agent:open-attachment`
-- `agent:stop-attachment-download`
 - `agent:attachment-download`
-- `agent:import-attachments`
 - `agent:attachment-import-progress`
 - `agent:admin:preview-template`
 - `agent:admin:publish-template`
@@ -673,20 +665,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `onepassword-connector:host-connect-with-token`
 - `onepassword-connector:host-disconnect`
 
-### storage
-
-- `storage:get-usage`
-- `storage:get-machine-metrics`
-- `storage:delete-file`
-- `storage:clear`
-- `storage:open-file`
-- `storage:open-location`
-- `storage:get-library-folders`
-- `storage:change-library-folders`
-- `storage:change-dashboard`
-- `storage:get-removable-runtimes`
-- `storage:remove-removable-runtimes`
-
 ### password-managers
 
 - `password-managers:connect`
@@ -786,6 +764,16 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `update:cancel-idle-restart`
 - `update:restart-now`
 - `update:event`
+
+### storage
+
+- `storage:get-machine-metrics`
+- `storage:open-location`
+- `storage:get-library-folders`
+- `storage:change-library-folders`
+- `storage:change-dashboard`
+- `storage:get-removable-runtimes`
+- `storage:remove-removable-runtimes`
 
 ### remote-desktop
 

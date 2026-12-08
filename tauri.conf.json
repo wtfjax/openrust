@@ -27,12 +27,12 @@
         "default-src": "'self'",
         "script-src": "'self'",
         "style-src": "'self' 'unsafe-inline'",
-        "img-src": "'self' data: blob: https: http://openbot-avatar.localhost openbot-avatar:",
+        "img-src": "'self' data: blob: https: http://openbot-avatar.localhost openbot-avatar: http://openbot-attachment.localhost openbot-attachment:",
         "font-src": "'self' data:",
-        "media-src": "'self' blob:",
-        "connect-src": "'self' ipc: http://ipc.localhost",
+        "media-src": "'self' blob: http://openbot-attachment.localhost openbot-attachment:",
+        "connect-src": "'self' ipc: http://ipc.localhost http://openbot-attachment.localhost openbot-attachment:",
         "object-src": "'none'",
-        "frame-src": "'self' http://openbot-visual.localhost openbot-visual:",
+        "frame-src": "'self' http://openbot-visual.localhost openbot-visual: http://openbot-attachment.localhost openbot-attachment:",
         "base-uri": "'none'"
       },
       "dangerousDisableAssetCspModification": [

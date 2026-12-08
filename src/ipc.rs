@@ -54,6 +54,7 @@ impl Backend {
             );
         });
         crate::usage_limits::init(ob.clone(), detected.clone());
+        crate::attachments::init();
         let log = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -208,6 +209,12 @@ impl Backend {
             return result;
         }
         if let Some(result) = crate::app_channels::handle(self, channel, &payload) {
+            return result;
+        }
+        if let Some(result) = crate::storage::handle(self, channel, &payload) {
+            return result;
+        }
+        if let Some(result) = crate::attachments::handle(self, channel, &payload) {
             return result;
         }
         if let Some(result) = crate::workspace_files::handle(self, channel, &payload) {

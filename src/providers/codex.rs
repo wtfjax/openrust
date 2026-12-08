@@ -297,7 +297,7 @@ impl Server {
         };
         let mut params = json!({
             "threadId": thread_id,
-            "input": [{ "type": "text", "text": input.prompt, "text_elements": [] }],
+            "input": turn_input(input),
             "cwd": agent.workspace,
             "approvalPolicy": policy,
             "approvalsReviewer": "user",
@@ -555,4 +555,19 @@ mod tests {
         assert_eq!(t.text, "Oi\n\nTchau");
         assert_eq!(t.status.as_deref(), Some("completed"));
     }
+}
+
+/// The turn's input items (deliveryPromptInput): the text, then each attached image as a
+/// `localImage` and each other file as a `mention`.
+fn turn_input(input: &TurnInput) -> Value {
+    let mut items = vec![json!({ "type": "text", "text": input.prompt, "text_elements": [] })];
+    for a in &input.attachments {
+        let path = a.path.to_string_lossy();
+        items.push(if a.is_image() {
+            json!({ "type": "localImage", "path": path })
+        } else {
+            json!({ "type": "mention", "name": a.name, "path": path })
+        });
+    }
+    Value::Array(items)
 }

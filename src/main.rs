@@ -11,6 +11,7 @@ mod agent_folders;
 mod agent_instructions;
 mod agent_settings;
 mod app_channels;
+mod attachments;
 mod attention;
 mod cli;
 mod conversation_reads;
@@ -39,6 +40,7 @@ mod sidebar;
 mod sidebar_layout;
 mod skills;
 mod status;
+mod storage;
 mod store;
 mod timezone;
 mod tray;
@@ -157,14 +159,33 @@ fn main() {
             }
         })
         // File preview pages (OpenBot's `openbot-visual:` protocol).
-        .register_uri_scheme_protocol("openbot-visual", |_ctx, request| {
-            let served =
-                workspace_files::serve(request.method().as_str(), &request.uri().to_string());
-            let mut response = tauri::http::Response::builder().status(served.status);
-            for (name, value) in served.headers {
-                response = response.header(name, value);
+        .register_uri_scheme_protocol("openbot-visual", {
+            let store = store.clone();
+            move |_ctx, request| {
+                let served = workspace_files::serve(
+                    &store,
+                    request.method().as_str(),
+                    &request.uri().to_string(),
+                );
+                let mut response = tauri::http::Response::builder().status(served.status);
+                for (name, value) in served.headers {
+                    response = response.header(name, value);
+                }
+                response.body(served.body).unwrap_or_default()
             }
-            response.body(served.body).unwrap_or_default()
+        })
+        // Chat attachments (OpenBot's `openbot-attachment:` protocol).
+        .register_uri_scheme_protocol("openbot-attachment", {
+            let store = store.clone();
+            move |_ctx, request| {
+                let range = request.headers().get("Range").and_then(|v| v.to_str().ok());
+                let served = attachments::serve(&store, &request.uri().to_string(), range);
+                let mut response = tauri::http::Response::builder().status(served.status);
+                for (name, value) in served.headers {
+                    response = response.header(name, value);
+                }
+                response.body(served.body).unwrap_or_default()
+            }
         })
         .setup(move |app| {
             if bench {

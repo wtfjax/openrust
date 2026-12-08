@@ -151,15 +151,6 @@ pub fn image_extensions() -> &'static [&'static str] {
     IMAGE_EXTENSIONS
 }
 
-/// supportedAttachmentExtensions with every kind supported (the local server).
-pub fn supported_extensions() -> Vec<&'static str> {
-    let mut all: Vec<&str> = IMAGE_EXTENSIONS.to_vec();
-    all.extend(MEDIA_EXTENSIONS);
-    all.extend(["zip", "mp4", "svg"]);
-    all.extend(CONTEXT_EXTENSIONS);
-    all
-}
-
 /// attachmentMimeTypeForName.
 pub fn mime_type_for_name(name: &str) -> &'static str {
     match extension(name).as_deref() {
@@ -961,25 +952,6 @@ pub fn local_preview(path: &Path, name: &str, size: u64, max_bytes: u64) -> Resu
     Ok(out)
 }
 
-/// filePreviewFromBytes.
-pub fn preview_from_bytes(name: &str, bytes: &[u8]) -> Result<Value, String> {
-    if bytes.len() as u64 > FILE_BYTES {
-        return Err("The file exceeds the 100 MB limit.".into());
-    }
-    let mime = mime_type_for_name(name);
-    let kind = preview_kind(name, mime);
-    if kind == "none" {
-        return Ok(
-            json!({ "name": name, "size": bytes.len(), "mimeType": mime, "previewKind": kind, "bytes": null }),
-        );
-    }
-    let mut out = json!({ "name": name, "size": bytes.len(), "mimeType": mime, "previewKind": kind, "bytes": bytes_json(bytes) });
-    if let Some(url) = add_page(mime, bytes, None, Some(name)) {
-        out["pageUrl"] = Value::String(url);
-    }
-    Ok(out)
-}
-
 // ---------- the openbot-visual protocol ----------
 
 /// chatVisualDocument.
@@ -1121,9 +1093,12 @@ fn origin() -> &'static str {
 }
 
 /// FilePreviewPages.response for one request URI.
-pub fn serve(method: &str, uri: &str) -> Served {
+pub fn serve(store: &crate::store::Store, method: &str, uri: &str) -> Served {
     if method != "GET" {
         return not_found();
+    }
+    if let Some(served) = serve_attachment_page(store, uri) {
+        return served;
     }
     // `openbot-visual://preview/<id>[/asset]`; on Windows the webview asks for
     // `http://openbot-visual.localhost/preview/<id>[/asset]`, which Tauri hands over with its own host.
@@ -1260,6 +1235,120 @@ pub fn serve(method: &str, uri: &str) -> Served {
         headers,
         body,
     }
+}
+
+/// The `openbot-visual://file/<attachment>` page: an HTML attachment shown as a chat visual, or
+/// OpenBot's "This page did not load" page (session-configuration.ts).
+fn serve_attachment_page(store: &crate::store::Store, uri: &str) -> Option<Served> {
+    let url = url::Url::parse(uri).ok()?;
+    let rest = if url.host_str() == Some("file") {
+        url.path().to_string()
+    } else {
+        url.path().strip_prefix("/file")?.to_string()
+    };
+    let id = rest
+        .split('/')
+        .rfind(|s| !s.is_empty())
+        .map(decode_uri_component);
+    let query = url.query().unwrap_or("");
+    let appearance = (query_param(query, "static") == Some("1")).then(|| {
+        query_param(query, "appearance")
+            .filter(|a| *a == "light" || *a == "dark")
+            .unwrap_or("")
+    });
+    let unavailable = |reason: &str| {
+        let lang = if crate::tray::portuguese_in(store) {
+            "pt"
+        } else {
+            "en"
+        };
+        let look = match appearance {
+            Some(a) if !a.is_empty() => a,
+            _ => "plain",
+        };
+        Served {
+            status: 404,
+            headers: vec![
+                ("Content-Type", "text/html; charset=utf-8".into()),
+                (
+                    "Content-Security-Policy",
+                    format!(
+                        "sandbox; {}",
+                        VISUAL["staticPreviewPolicy"]
+                            .as_str()
+                            .unwrap_or("default-src 'none'")
+                    ),
+                ),
+                ("Cache-Control", "no-store".into()),
+                ("X-Content-Type-Options", "nosniff".into()),
+            ],
+            body: VISUAL["unavailable"][lang][reason][look]
+                .as_str()
+                .unwrap_or("Not found")
+                .as_bytes()
+                .to_vec(),
+        }
+    };
+    let Some(attachment) = id.and_then(|id| crate::attachments::resolve(store, &id)) else {
+        return Some(unavailable("missing"));
+    };
+    if base_mime(&attachment.mime_type) != "text/html" {
+        return Some(unavailable("unreadable"));
+    }
+    let bytes = match std::fs::read(&attachment.path) {
+        Ok(b) => b,
+        Err(e) => {
+            return Some(unavailable(if e.kind() == std::io::ErrorKind::NotFound {
+                "missing"
+            } else {
+                "unreadable"
+            }));
+        }
+    };
+    if bytes.len() as u64 > page_limit() {
+        return Some(unavailable("tooLarge"));
+    }
+    let html = String::from_utf8_lossy(&bytes).to_string();
+    let (document, policy) = match appearance {
+        Some(a) => {
+            let look = (!a.is_empty()).then_some(a);
+            let theme = look.and_then(|a| VISUAL["themes"][a].as_object());
+            (
+                chat_visual_document(
+                    &without_resource_hints(&html),
+                    theme,
+                    look,
+                    VISUAL["noDnsPrefetch"].as_str().unwrap_or(""),
+                    false,
+                ),
+                format!(
+                    "sandbox; {}",
+                    VISUAL["staticPreviewPolicy"]
+                        .as_str()
+                        .unwrap_or("default-src 'none'")
+                ),
+            )
+        }
+        None => (
+            chat_visual_document(&html, None, None, "", true),
+            format!(
+                "sandbox {}",
+                VISUAL["frameSandbox"]
+                    .as_str()
+                    .unwrap_or("allow-scripts allow-forms")
+            ),
+        ),
+    };
+    Some(Served {
+        status: 200,
+        headers: vec![
+            ("Content-Type", "text/html; charset=utf-8".into()),
+            ("Content-Security-Policy", policy),
+            ("Cache-Control", "no-store".into()),
+            ("X-Content-Type-Options", "nosniff".into()),
+        ],
+        body: document.into_bytes(),
+    })
 }
 
 /// inlineContentDisposition.
@@ -1511,6 +1600,10 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
 mod tests {
     use super::*;
 
+    fn test_store() -> crate::store::Store {
+        crate::store::Store::memory()
+    }
+
     #[test]
     fn mime_and_kind() {
         assert_eq!(mime_type_for_name("a/b/Report.PDF"), "application/pdf");
@@ -1617,19 +1710,23 @@ mod tests {
         assert!(doc.contains(":root{color-scheme:dark;}"));
         let url = add_page("text/html", b"<b>hi</b>", None, None).unwrap();
         assert!(is_page_url(&url));
-        let served = serve("GET", &url);
+        let served = serve(&test_store(), "GET", &url);
         assert_eq!(served.status, 200);
         assert!(String::from_utf8_lossy(&served.body).contains("openbot-visual-bootstrap"));
-        assert_eq!(serve("GET", &format!("{url}?x=1")).status, 404);
+        assert_eq!(
+            serve(&test_store(), "GET", &format!("{url}?x=1")).status,
+            404
+        );
         let id = url.trim_start_matches("openbot-visual://preview/");
         for form in [
             format!("http://openbot-visual.localhost/preview/{id}?static=1&appearance=dark"),
             format!("openbot-visual://localhost/preview/{id}"),
         ] {
-            assert_eq!(serve("GET", &form).status, 200, "{form}");
+            assert_eq!(serve(&test_store(), "GET", &form).status, 200, "{form}");
         }
         let themed = String::from_utf8(
             serve(
+                &test_store(),
                 "GET",
                 &format!("http://openbot-visual.localhost/preview/{id}?static=1&appearance=light"),
             )
