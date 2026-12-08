@@ -94,8 +94,10 @@ async function evaluate(page, expression) {
     }));
     const [message] = await pending;
     const reply = JSON.parse(message.data);
-    if (reply.error || reply.result.exceptionDetails) {
-      throw new Error(reply.error?.message ?? reply.result.result.description ?? reply.result.exceptionDetails.text);
+    const exception = reply.result?.exceptionDetails;
+    if (reply.error || exception) {
+      throw new Error(reply.error?.message ?? exception.exception?.description
+        ?? exception.exception?.value ?? reply.result.result.description ?? exception.text);
     }
     return reply.result.result.value;
   } finally {
@@ -107,18 +109,18 @@ try {
   await once(child, "spawn");
   const main = await until(async () => nativePages(await pages(), null)[0], "the main renderer", 45);
   await until(
-    () => evaluate(main, "Boolean(window.openbot?.app?.openDashboardWindow && window.openbot?.app?.openEmailWindow)"),
+    () => evaluate(main, "Boolean(window.openbot?.openDashboardWindow && window.openbot?.openEmailWindow)"),
     "the original preload",
   );
   await evaluate(main, `window.chatWindowEvents = [];
-    window.openbot.app.onChatWindows((targets) => window.chatWindowEvents.push(targets));
-    window.openbot.app.getChatWindows()`);
+    window.openbot.onChatWindows((targets) => window.chatWindowEvents.push(targets));
+    window.openbot.getChatWindows()`);
   // The email renderer closes its own window when the feature is disabled.
   await evaluate(main, `window.__TAURI_INTERNALS__.invoke("openbot_ipc", {
     channel: "email:set-settings", args: [{ serverId: "local", payload: { enabled: true } }],
   })`);
   await assert.rejects(
-    evaluate(main, 'window.openbot.app.openDashboardWindow({ serverId: "remote" })'),
+    evaluate(main, 'window.openbot.openDashboardWindow({ serverId: "remote" })'),
     /local server/,
   );
   await assert.rejects(
@@ -130,7 +132,7 @@ try {
 
   const open = (method) => evaluate(
     main,
-    `window.openbot.app[${JSON.stringify(method)}]({ serverId: "local" })`,
+    `window.openbot[${JSON.stringify(method)}]({ serverId: "local" })`,
   );
   for (const [kind, method] of [["dashboard", "openDashboardWindow"], ["email", "openEmailWindow"]]) {
     await Promise.all([open(method), open(method)]);
@@ -138,7 +140,7 @@ try {
     assert.deepEqual([...new URL(page.url).searchParams], [["window", kind], ["server", "local"]]);
     await open(method);
     assert.deepEqual(nativePages(await pages(), kind).map((entry) => entry.id), [page.id]);
-    await until(() => evaluate(page, "Boolean(window.openbot?.app?.getChatWindows)"), `the ${kind} preload`);
+    await until(() => evaluate(page, "Boolean(window.openbot?.getChatWindows)"), `the ${kind} preload`);
     await evaluate(page, "window.close()").catch(() => {});
     await until(async () => !nativePages(await pages(), kind).length, `the ${kind} window to close`);
     await open(method);
@@ -147,7 +149,7 @@ try {
   }
   assert.equal(nativePages(await pages(), "dashboard").length, 1);
   assert.equal(nativePages(await pages(), "email").length, 1);
-  assert.deepEqual(await evaluate(main, "window.openbot.app.getChatWindows()"), []);
+  assert.deepEqual(await evaluate(main, "window.openbot.getChatWindows()"), []);
   assert.deepEqual(await evaluate(main, "window.chatWindowEvents"), []);
 
   const exited = once(child, "exit", { signal: AbortSignal.timeout(15_000) });

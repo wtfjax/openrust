@@ -147,11 +147,11 @@ openrust agents
 
 | | |
 |---|---|
-| Canais IPC do OpenBot respondidos em Rust | **412 de 1004 (41%)** |
+| Canais IPC do OpenBot respondidos em Rust | **413 de 1004 (41%)** |
 | Fase atual | **Fase 2 de 4: portar o backend, canal por canal** |
 | Interface | 100% a original do OpenBot (SolidJS), sem telas inventadas |
 | Backend em Node/Electron restante | nenhum: o que não foi portado cai num backend de pré-visualização vazio, só para a tela abrir |
-| Testes automáticos | 136 testes em Rust (`cargo test`), mais unidades conferidas com o rust-anything ([docs/PORTED.md](docs/PORTED.md)) |
+| Testes automáticos | 225 testes em Rust (`cargo test`), mais unidades conferidas com o rust-anything ([docs/PORTED.md](docs/PORTED.md)) |
 | Plataforma testada | Windows 11 (WebView2). Linux e macOS compilam pelo Tauri, mas ainda não foram testados |
 
 ### As fases do projeto
@@ -185,7 +185,7 @@ openrust agents
 | `app` | 48 | 26 | informações, navegador externo, configuração inicial, status, janelas locais e acesso aos ajustes de versão; faltam ajustes avançados |
 | `workflows` | 29 | 3 | armazenamento, versões, pastas, execução, exportação portátil e retenção de mídia |
 | `skills` | 11 | 5 | instalar, remover, ligar/desligar, catálogo |
-| `events`, `routine-feed`, `routine-results` | 19 | 0 | completos |
+| `events`, `routine-feed`, `routine-results` | 18 | 1 | eventos e feed completos; falta concluir destinos de entrega de resultados |
 | `storage` | 11 | 2 | uso, disco, métricas da máquina, abrir a pasta do agente, biblioteca, painel de cartões local e limpeza |
 | `servers` | 13 | 42 | servidor local e MCP configurável; faltam OAuth e outras integrações |
 | `host-admin` | 38 | 16 | personalidade, fuso, memória, limites de turnos e de agentes, aprendizado, cache e compactação, variáveis dos provedores, modelos, créditos de mídia, alertas da máquina, acesso e auditoria; falta completar identidade remota, atualização, voz e sinal |
