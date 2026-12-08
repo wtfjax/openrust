@@ -78,6 +78,8 @@ não mostra dados de exemplo:
   mede o espaço de cada agente, o histórico, os caches e os logs. Também mostra o espaço livre no disco e o
   aviso de disco quase cheio. Dá para apagar um arquivo e limpar caches e logs.
 - **Mensagens entre agentes** com o servidor MCP `openrust mcp` (`list_agents` e `send_message`).
+- **Navegador local no Windows** com abas, histórico de navegação por aba e sessões separadas por perfil. [Detalhes e lacunas](docs/browser-runtime.md).
+- **Cargos do Discord** com consulta e configuração da lista de acesso para um bot cadastrado localmente. O recebimento de mensagens ainda falta.
 - **CLI sem interface**: `openrust ask`, `new`, `agents` e `send`.
 - **Uma instância por vez**: abrir de novo só traz a janela aberta para a frente.
 - **Segundo plano e inicialização**: as opções do OpenBot "Manter em execução em segundo plano" (ícone na
@@ -145,11 +147,11 @@ openrust agents
 
 | | |
 |---|---|
-| Canais IPC do OpenBot respondidos em Rust | **372 de 1004 (37%)** |
+| Canais IPC do OpenBot respondidos em Rust | **374 de 1004 (37%)** |
 | Fase atual | **Fase 2 de 4: portar o backend, canal por canal** |
 | Interface | 100% a original do OpenBot (SolidJS), sem telas inventadas |
 | Backend em Node/Electron restante | nenhum: o que não foi portado cai num backend de pré-visualização vazio, só para a tela abrir |
-| Testes automáticos | 126 testes em Rust (`cargo test`), mais unidades conferidas com o rust-anything ([docs/PORTED.md](docs/PORTED.md)) |
+| Testes automáticos | 132 testes em Rust (`cargo test`), mais unidades conferidas com o rust-anything ([docs/PORTED.md](docs/PORTED.md)) |
 | Plataforma testada | Windows 11 (WebView2). Linux e macOS compilam pelo Tauri, mas ainda não foram testados |
 
 ### As fases do projeto
@@ -160,14 +162,15 @@ openrust agents
    - O preload original do OpenBot ligado ao Rust por um shim (`ui/electron-shim.ts` → `invoke("openbot_ipc")`).
    - Banco SQLite (WAL), fila FIFO por agente, provedores (Claude Code, Codex, ACP, OpenAI) e o servidor MCP.
    - Telemetria e serviços de nuvem do OpenBot desligados.
-2. **Fase 2: portar o backend, canal por canal (em andamento, 34%).**
+2. **Fase 2: portar o backend, canal por canal (em andamento).**
    - Cada área de canais do contrato IPC do OpenBot é lida no código original e reescrita em Rust com as mesmas
      regras, limites, mensagens de erro, formato de dados e eventos.
    - Já portadas: agentes, conversa, fila, tarefas, rotinas, memórias, anexos, armazenamento, fluxos de trabalho,
      perguntas e aprovações, limites de uso, skills, Loja, preferências e outras (lista completa abaixo).
-3. **Fase 3: integrações (não começada).**
+3. **Fase 3: integrações (em andamento).**
    - Mensageiros (Slack, Discord, Telegram, WhatsApp), e-mail, navegador embutido, Computer Use, voz, cofre de
      senhas e conectores (GitHub, 1Password, Bitwarden).
+   - Já começaram o navegador local no Windows e as configurações de cargos do Discord.
 4. **Fase 4: desempenho e acabamento (parcial).**
    - Meta: abrir em menos de 1 segundo e usar muito menos memória que o OpenBot.
    - Já feito: backend com cerca de 7,5 MB de RAM, `.exe` de 22 MB, reabrir da bandeja em 0,1 a 0,4 s.
@@ -178,17 +181,17 @@ openrust agents
 
 | Área | Em Rust | Faltam | Situação |
 |---|---:|---:|---|
-| `agent` (agentes, conversa, fila, tarefas, rotinas, memórias, pastas, perguntas, anexos, notificações, perfis de navegador…) | 145 | 59 | quase tudo do chat; faltam canais compartilhados, modelos de agente, voz, compactar contexto |
-| `app` | 37 | 37 | informações, links, preferências, status dos provedores; faltam diagnósticos, exportações e ajustes avançados |
+| `agent` (agentes, conversa, fila, tarefas, rotinas, memórias, pastas, perguntas, anexos, notificações, perfis de navegador…) | 162 | 42 | conversa, compactação de contexto e configuração de canais; faltam outros recursos de canais compartilhados, modelos de agente e voz |
+| `app` | 40 | 34 | informações, links, preferências, status dos provedores; faltam diagnósticos, exportações e ajustes avançados |
 | `workflows` | 27 | 5 | armazenamento, versões, pastas e o motor de execução completos |
 | `skills` | 11 | 5 | instalar, remover, ligar/desligar, catálogo |
 | `events`, `routine-feed`, `routine-results` | 19 | 0 | completos |
 | `storage` | 6 | 7 | uso, disco, apagar, limpar, abrir |
-| `servers` | 7 | 48 | só o servidor "Local"; faltam servidores MCP configuráveis e servidores de equipe |
+| `servers` | 13 | 42 | servidor local e MCP configurável; faltam OAuth e outras integrações |
 | `host-admin` | 38 | 16 | personalidade, fuso, memória, limites de turnos e de agentes, aprendizado, cache e compactação do Claude, variáveis dos provedores, quais modelos aparecem, créditos de mídia, alertas da máquina, acesso e auditoria; faltam identidade, atualização, voz e sinal |
-| `provider-admin` | 1 | 43 | contas e pools de provedores não começados |
-| `messaging` (Slack, Discord, Telegram, WhatsApp…) | 4 | 60 | não começado (Fase 3) |
-| `browser`, `browser-dock` (navegador embutido) | 4 | 42 | não começado (Fase 3) |
+| `provider-admin` | 2 | 42 | detecção local e chave por provedor; faltam contas e pools |
+| `messaging` (Slack, Discord, Telegram, WhatsApp…) | 2 | 62 | lista de acesso por cargos do Discord; falta transportar mensagens e aplicar as permissões aos eventos |
+| `browser`, `browser-dock` (navegador embutido) | 11 | 35 | navegação e perfis no Windows; faltam restauração de abas, proxies, automação e janelas separadas |
 | `voice` | 0 | 34 | não começado (Fase 3) |
 | `email` | 2 | 25 | não começado (Fase 3) |
 | `vault`, `password-managers`, conectores | 4 | 58 | não começado (Fase 3) |

@@ -20,4 +20,4 @@ Remove-Item Env:TAURI_CONFIG
 
 O teste usa Node.js com `WebSocket` nativo, um servidor HTTP local, uma home temporária e a interface original com o depurador em uma porta local. Ele verifica os IPCs reais, o evento no preload da interface, a navegação por fragmento, a recarga sem cache, a parada de uma resposta pendente, o compartilhamento de cookies entre abas da mesma sessão e o isolamento dos perfis e do IPC do app. Use um build sem `TAURI_CONFIG` para distribuir.
 
-Ao integrar o commit, regenere `docs/COVERAGE.md` com `bun ui/coverage.ts` após reunir os outros lotes. Os registros de cobertura e roadmap ficam para a integração.
+Após mudanças nos canais, atualize [a cobertura](COVERAGE.md) com `bun ui/coverage.ts` e registre as lacunas no [roadmap](ROADMAP.md).

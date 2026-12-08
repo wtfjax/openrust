@@ -3,18 +3,18 @@
 Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 (`packages/contracts/src/ipc-endpoints.ts`) que o backend em Rust responde. A contagem é estática e exclui os canais marcados como parciais no código.
 
-**372 de 1004 canais (37%).**
+**374 de 1004 canais (37%).**
 
 | Área | Em Rust | Faltam |
 |---|---:|---:|
-| `messaging` | 4 | 60 |
+| `messaging` | 2 | 62 |
 | `provider-admin` | 2 | 42 |
+| `agent` | 162 | 42 |
 | `servers` | 13 | 42 |
-| `agent` | 165 | 39 |
-| `browser` | 4 | 35 |
 | `app` | 40 | 34 |
 | `voice` | 0 | 34 |
 | `auth` | 5 | 30 |
+| `browser` | 11 | 28 |
 | `email` | 2 | 25 |
 | `host` | 1 | 20 |
 | `vault` | 0 | 17 |
@@ -67,24 +67,26 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 
 ### messaging
 
+- `messaging:get-slack-overview` · parcial: estado vazio, sem integração local.
 - `messaging:connect-slack-workspace`
 - `messaging:disconnect-slack-workspace`
 - `messaging:reconnect-slack-workspace`
 - `messaging:set-slack-enabled`
 - `messaging:add-slack-orchestrator`
+- `messaging:get-discord-overview` · parcial: metadados do Discord local, sem transporte de eventos.
 - `messaging:connect-discord-guild`
-- `messaging:disconnect-discord-guild`
+- `messaging:disconnect-discord-guild` · parcial: remove a credencial local, sem desvincular pelo relay do OpenBot.
 - `messaging:reconnect-discord-guild`
 - `messaging:set-discord-enabled`
 - `messaging:add-discord-orchestrator`
-- `messaging:get-discord-access`
-- `messaging:list-discord-roles`
-- `messaging:set-discord-access`
+- `messaging:list-discord-roles` · parcial: consulta direta com bot configurado localmente, sem relay.
+- `messaging:get-telegram-overview` · parcial: estado vazio, sem integração local.
 - `messaging:connect-telegram-chat`
 - `messaging:disconnect-telegram-chat`
 - `messaging:reconnect-telegram-chat`
 - `messaging:set-telegram-enabled`
 - `messaging:add-telegram-orchestrator`
+- `messaging:get-whatsapp-overview` · parcial: estado vazio, sem integração local.
 - `messaging:start-whatsapp-link`
 - `messaging:get-whatsapp-link-state`
 - `messaging:cancel-whatsapp-link`
@@ -101,15 +103,15 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `messaging:set-whatsapp-status-reactions`
 - `messaging:set-whatsapp-sender-read-only`
 - `messaging:set-whatsapp-group-every-message`
-- `messaging:host-overview`
+- `messaging:host-overview` · parcial: somente Discord local, sem transporte de eventos.
 - `messaging:host-connect`
-- `messaging:host-disconnect`
+- `messaging:host-disconnect` · parcial: somente Discord local, sem relay.
 - `messaging:host-reconnect`
 - `messaging:host-set-enabled`
 - `messaging:host-add-orchestrator`
-- `messaging:host-get-discord-access`
-- `messaging:host-list-discord-roles`
-- `messaging:host-set-discord-access`
+- `messaging:host-get-discord-access` · parcial: somente servidor local.
+- `messaging:host-list-discord-roles` · parcial: somente servidor local, sem relay.
+- `messaging:host-set-discord-access` · parcial: somente servidor local.
 - `messaging:host-get-whatsapp-overview`
 - `messaging:host-start-whatsapp-link`
 - `messaging:host-get-whatsapp-link-state`
@@ -173,6 +175,51 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `provider-admin:provider-use`
 - `provider-admin:set-provider-use`
 
+### agent
+
+- `agent:get-analytics`
+- `agent:channels:list` · parcial: lista persistida, sem mensagens, tarefas ou threads de execução
+- `agent:channels:read` · parcial: abre as configurações do canal, sem histórico ou tarefas
+- `agent:channels:command` · parcial: salva, arquiva e restaura; falta a execução de conversas e tarefas
+- `agent:channels:delete-message`
+- `agent:channels:clear-context`
+- `agent:channels:delete-history`
+- `agent:channels:compact-context`
+- `agent:channels:compact-availability`
+- `agent:generate-profile`
+- `agent:ask-side-question`
+- `agent:save-skill-suggestion`
+- `agent:paste-message-link` · parcial: o encaminhamento de login do servidor de equipe fica desligado.
+- `agent:cancel-message-link` · parcial: o encaminhamento de login do servidor de equipe fica desligado.
+- `agent:withdraw-feedback`
+- `agent:cancel-wait`
+- `agent:read-media-approval`
+- `agent:respond-to-media-approval`
+- `agent:respond-to-credits-hold`
+- `agent:respond-to-browser-secret`
+- `agent:respond-to-browser-takeover`
+- `agent:sync-changed`
+- `agent:automation-run-command`
+- `agent:channel-folders:choose` · parcial: salva a seleção, sem conceder acesso aos membros
+- `agent:channel-folders:add` · parcial: salva a pasta, sem conceder acesso aos membros
+- `agent:channel-folders:remove` · parcial: remove a pasta das configurações; a concessão aos membros ainda falta
+- `agent:channel-routines:list`
+- `agent:channel-routines:create`
+- `agent:channel-routines:update`
+- `agent:channel-routines:delete`
+- `agent:channel-routines:test`
+- `agent:channel-routines:runs`
+- `agent:attachment-download`
+- `agent:attachment-import-progress`
+- `agent:admin:preview-template`
+- `agent:admin:publish-template`
+- `agent:admin:unpublish-template`
+- `agent:admin:clear-browser-data` · parcial: sessões WebView2 com dados ainda não podem ser apagadas
+- `agent:admin:delete-browser-profile` · parcial: perfis WebView2 com dados ainda não podem ser apagados
+- `agent:admin:set-browser-profile-proxy` · parcial: persiste a configuração; sai com erro se houver abas no perfil
+- `agent:admin:read-github-skills`
+- `agent:admin:add-template-agent`
+
 ### servers
 
 - `servers:select`
@@ -217,86 +264,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `servers:mcp:sign-in-app`
 - `servers:mcp:save-sign-in-app`
 - `servers:mcp:remove-sign-in-app`
-
-### agent
-
-- `agent:get-analytics`
-- `agent:channels:list` · parcial: lista persistida, sem mensagens, tarefas ou threads de execução
-- `agent:channels:read` · parcial: abre as configurações do canal, sem histórico ou tarefas
-- `agent:channels:command` · parcial: salva, arquiva e restaura; falta a execução de conversas e tarefas
-- `agent:channels:delete-message`
-- `agent:channels:clear-context`
-- `agent:channels:delete-history`
-- `agent:channels:compact-context`
-- `agent:channels:compact-availability`
-- `agent:generate-profile`
-- `agent:ask-side-question`
-- `agent:save-skill-suggestion`
-- `agent:paste-message-link` · parcial: o encaminhamento de login do servidor de equipe fica desligado.
-- `agent:cancel-message-link` · parcial: o encaminhamento de login do servidor de equipe fica desligado.
-- `agent:withdraw-feedback`
-- `agent:cancel-wait`
-- `agent:read-media-approval`
-- `agent:respond-to-media-approval`
-- `agent:respond-to-credits-hold`
-- `agent:respond-to-browser-secret`
-- `agent:respond-to-browser-takeover`
-- `agent:sync-changed`
-- `agent:automation-run-command`
-- `agent:channel-folders:choose` · parcial: salva a seleção, sem conceder acesso aos membros
-- `agent:channel-folders:add` · parcial: salva a pasta, sem conceder acesso aos membros
-- `agent:channel-folders:remove` · parcial: remove a pasta das configurações; a concessão aos membros ainda falta
-- `agent:channel-routines:list`
-- `agent:channel-routines:create`
-- `agent:channel-routines:update`
-- `agent:channel-routines:delete`
-- `agent:channel-routines:test`
-- `agent:channel-routines:runs`
-- `agent:attachment-download`
-- `agent:attachment-import-progress`
-- `agent:admin:preview-template`
-- `agent:admin:publish-template`
-- `agent:admin:unpublish-template`
-- `agent:admin:read-github-skills`
-- `agent:admin:add-template-agent`
-
-### browser
-
-- `browser:open`
-- `browser:activate`
-- `browser:navigate`
-- `browser:reload`
-- `browser:stop`
-- `browser:close`
-- `browser:take-control`
-- `browser:release-control`
-- `browser:answer-permission`
-- `browser:teach-start`
-- `browser:teach-stop`
-- `browser:list-tabs`
-- `browser:capture-preview`
-- `browser:start-live-view`
-- `browser:stop-live-view`
-- `browser:live-view-event`
-- `browser:display-state-event`
-- `browser:picture-in-picture-open`
-- `browser:picture-in-picture-dock`
-- `browser:picture-in-picture-hide`
-- `browser:picture-in-picture-event`
-- `browser:window-open`
-- `browser:window-close`
-- `browser:window-focus`
-- `browser:window-dock`
-- `browser:window-model-publish`
-- `browser:window-model-get`
-- `browser:window-action`
-- `browser:window-model-event`
-- `browser:window-event`
-- `browser:local-sign-in-open`
-- `browser:local-sign-in-finish`
-- `browser:http-sign-in-answer`
-- `browser:element-notes-change`
-- `browser:element-notes-take`
 
 ### app
 
@@ -404,6 +371,37 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `auth:event`
 - `auth:owner-transfers-changed`
 - `auth:extension-sign-in-requests-changed`
+
+### browser
+
+- `browser:take-control`
+- `browser:release-control`
+- `browser:answer-permission`
+- `browser:teach-start`
+- `browser:teach-stop`
+- `browser:capture-preview`
+- `browser:set-visible` · parcial: janela principal no Windows; picture-in-picture pendente
+- `browser:start-live-view`
+- `browser:stop-live-view`
+- `browser:live-view-event`
+- `browser:picture-in-picture-open`
+- `browser:picture-in-picture-dock`
+- `browser:picture-in-picture-hide`
+- `browser:picture-in-picture-event`
+- `browser:window-open`
+- `browser:window-close`
+- `browser:window-focus`
+- `browser:window-dock`
+- `browser:window-model-publish`
+- `browser:window-model-get`
+- `browser:window-action`
+- `browser:window-model-event`
+- `browser:window-event`
+- `browser:local-sign-in-open`
+- `browser:local-sign-in-finish`
+- `browser:http-sign-in-answer`
+- `browser:element-notes-change`
+- `browser:element-notes-take`
 
 ### email
 
