@@ -1,0 +1,73 @@
+{
+  "manifest": {
+    "format": "openbot-agent-import",
+    "version": 1,
+    "source": { "app": "fixture", "exportedAt": "2026-01-01T00:00:00.000Z" },
+    "agents": [
+      {
+        "key": "demo",
+        "name": " Existing Name ",
+        "description": "Example instructions",
+        "skills": ["agents/demo/skill/"],
+        "avatar": "agents/demo/avatar.png",
+        "files": "agents/demo/files",
+        "routines": [
+          { "name": "Regular check", "instruction": "Review notes", "schedule": { "kind": "interval", "unit": "hours", "amount": 2 } },
+          { "name": "Invalid check", "instruction": "", "schedule": { "kind": "unknown" } }
+        ],
+        "memories": ["Example note", false]
+      }
+    ],
+    "channels": [
+      {
+        "key": "review",
+        "name": "Review",
+        "members": ["demo", "missing", "demo"],
+        "lead": "missing"
+      },
+      { "key": "omitted", "name": "Omitted", "members": ["missing"] }
+    ]
+  },
+  "avatar": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAADUlEQVR4AQECAP3/AH8AgQCAfEtsowAAAABJRU5ErkJggg==",
+  "preview": {
+    "token": "fixture-preview",
+    "sourceApp": "fixture",
+    "exportedAt": "2026-01-01T00:00:00.000Z",
+    "agents": [
+      {
+        "key": "demo",
+        "name": "Existing Name",
+        "title": "",
+        "description": "Example instructions",
+        "avatarUrl": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAADUlEQVR4AQECAP3/AH8AgQCAfEtsowAAAABJRU5ErkJggg==",
+        "skillCount": 1,
+        "routineCount": 1,
+        "memoryCount": 1,
+        "fileCount": 1,
+        "fileBytes": 4,
+        "nameExists": true
+      }
+    ],
+    "channels": [
+      {
+        "key": "review",
+        "name": "Review",
+        "title": "",
+        "memberKeys": ["demo"],
+        "leadKey": null,
+        "routineCount": 0,
+        "memoryCount": 0
+      }
+    ],
+    "warnings": [
+      "This agent export can be previewed. Applying it is unavailable.",
+      "1 excluded file entries were skipped.",
+      "Existing Name: routine 2 is invalid and was skipped.",
+      "Existing Name: 1 invalid or oversized memories were skipped.",
+      "Review: unknown or duplicate members were skipped.",
+      "Review: the leader is not in the member list.",
+      "Omitted: unknown or duplicate members were skipped.",
+      "Omitted: the channel was skipped because it has no known members."
+    ]
+  }
+}

@@ -16,6 +16,11 @@ const CATALOG_INVALID: &str = "This bundled agent template is invalid.";
 const NOT_FOUND: &str = "This agent template is unavailable in the local catalog.";
 const CHANGED: &str = "This agent template changed since you opened it.";
 const LOCAL_ONLY: &str = "Agent templates are only available for the local server.";
+pub(crate) const AGENT_NAME_LIMIT: usize = 80;
+pub(crate) const AGENT_TITLE_LIMIT: usize = 120;
+pub(crate) const AGENT_DESCRIPTION_LIMIT: usize = 2_000;
+pub(crate) const ROUTINE_NAME_LIMIT: usize = 80;
+pub(crate) const ROUTINE_INSTRUCTION_LIMIT: usize = 100_000;
 
 struct Install<'a> {
     id: &'a str,
@@ -23,11 +28,11 @@ struct Install<'a> {
     expected_updated_at: &'a str,
 }
 
-fn bounded(value: &Value, max: usize) -> Option<&str> {
+pub(crate) fn bounded(value: &Value, max: usize) -> Option<&str> {
     value.as_str().filter(|value| crate::js::len(value) <= max)
 }
 
-fn required(value: &Value, max: usize) -> Option<&str> {
+pub(crate) fn required(value: &Value, max: usize) -> Option<&str> {
     bounded(value, max).filter(|value| !crate::js::trim(value).is_empty())
 }
 
@@ -57,16 +62,17 @@ fn valid_hue(hue: &Value) -> bool {
 }
 
 fn released_routine(routine: &Value) -> bool {
-    required(&routine["name"], 80).is_some()
-        && required(&routine["instruction"], 100_000).is_some()
+    required(&routine["name"], ROUTINE_NAME_LIMIT).is_some()
+        && required(&routine["instruction"], ROUTINE_INSTRUCTION_LIMIT).is_some()
         && routine["active"].is_boolean()
         && crate::schedule::Schedule::parse(&routine["schedule"]).is_some_and(|s| !s.is_once())
 }
 
 fn catalog_snapshot(listing: &Value, id: &str) -> Result<Value, String> {
-    let name = required(&listing["name"], 80).ok_or(CATALOG_INVALID)?;
-    let title = bounded(&listing["title"], 120).ok_or(CATALOG_INVALID)?;
-    let description = required(&listing["description"], 2_000).ok_or(CATALOG_INVALID)?;
+    let name = required(&listing["name"], AGENT_NAME_LIMIT).ok_or(CATALOG_INVALID)?;
+    let title = bounded(&listing["title"], AGENT_TITLE_LIMIT).ok_or(CATALOG_INVALID)?;
+    let description =
+        required(&listing["description"], AGENT_DESCRIPTION_LIMIT).ok_or(CATALOG_INVALID)?;
     let updated_at = required(&listing["updatedAt"], 64)
         .filter(|value| crate::schedule::parse_instant(value).is_some())
         .ok_or(CATALOG_INVALID)?;

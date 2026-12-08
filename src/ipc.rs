@@ -21,6 +21,7 @@ pub struct Backend {
     pub updates: crate::updates::Updates,
     pub side_runs: crate::agent_side_requests::Runs,
     pub workspace_ready: AtomicBool,
+    agent_import: crate::agent_import::PreviewSession,
     seen: Mutex<HashSet<String>>,
     log: Mutex<Option<std::fs::File>>,
     bench: Mutex<Option<Instant>>,
@@ -79,6 +80,7 @@ impl Backend {
             updates: crate::updates::Updates::default(),
             side_runs: Default::default(),
             workspace_ready: AtomicBool::new(false),
+            agent_import: crate::agent_import::PreviewSession::default(),
             seen: Mutex::new(HashSet::new()),
             log: Mutex::new(log),
             bench: Mutex::new(bench),
@@ -192,6 +194,9 @@ impl Backend {
             return result;
         }
         if let Some(result) = crate::agent_templates::handle(&self.ob, channel, &arg) {
+            return result;
+        }
+        if let Some(result) = self.agent_import.dispatch(self, channel, &arg) {
             return result;
         }
         if channel == "marketplace-agents:install" {
