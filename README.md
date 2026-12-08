@@ -111,7 +111,7 @@ Os detalhes estão em [docs/benchmarks.md](docs/benchmarks.md).
 Requisitos: [Rust](https://rustup.rs) (stable), [Bun](https://bun.sh), Git e o WebView2 (já vem no Windows 11).
 
 ```sh
-git clone <este repositório> openrust
+git clone https://github.com/wtfjax/openrust.git openrust
 cd openrust
 bun ui/build.mjs build     # baixa o OpenBot (commit fixo) e compila a interface original em ui/dist
 cargo build --release      # embute ui/dist no executável
