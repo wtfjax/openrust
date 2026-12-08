@@ -236,10 +236,43 @@ try {
   assert.equal((await getFirst()).environment.viewport.height, sidebar.height);
   assert.equal(hits.filter(({ pathname }) => pathname === "/first").length, 1);
 
+  const isBrowserDock = (url) => /tauri\.localhost\/helper\.html\?surface=browser-dock$/.test(url);
+  const publishDock = (data) => evaluate(`window.openbot.browserDock.publishPresentation(${JSON.stringify(data)}).then(() => true)`);
+  const waitForDock = (shown) => until(() => evaluate(`window.dockStates.at(-1) === ${shown}`), `browser dock shown=${shown}`);
+  await evaluate(`window.dockStates = []; window.dockActions = [];
+    window.openbot.browserDock.onShown(state => window.dockStates.push(state));
+    window.openbot.browserDock.onAction(action => window.dockActions.push(action)); true`);
+  await assert.rejects(ipc("browser-dock:get-presentation"), /unavailable/);
+  await assert.rejects(ipc("browser-dock:set-frame", { seq: 1, height: 80, glass: [] }), /unavailable/);
+  await assert.rejects(ipc("browser-dock:perform-action", { type: "stop" }), /unavailable/);
+  const dockAgent = { id: agent.id, name: "Browser smoke", title: "", description: "", avatarSeed: agent.id, avatarHue: null, avatarUrl: null };
+  const dockPresentation = {
+    agent: dockAgent, agents: [dockAgent], skills: [], mcpServers: [], draft: { text: "Fixture draft", revision: 1 },
+    focusRequest: 0, sendShortcut: "enter", working: false, deliveries: [], hold: null, editingDeliveryId: null,
+    canSteer: false, steerSupported: false, canRunAsTask: false, island: null, handoffPending: false, canHandoff: false, notes: [],
+  };
+  await publishDock(dockPresentation);
+  const overlay = await connectTarget(isBrowserDock, "the upstream browser dock helper");
+  await until(() => overlay("Boolean(window.openbot?.browserDock?.getPresentation)"), "the browser dock preload");
+  await waitForDock(true);
+  assert.equal(await overlay("window.openbot.browserDock.getPresentation().then(model => model.draft.text)"), "Fixture draft");
+  await assert.rejects(invokeIn(overlay, "browser-dock:publish-presentation", null), /unavailable/);
+  await assert.rejects(invokeIn(overlay, "browser:window-open"), /unavailable/);
+  await assert.rejects(invokeIn(overlay, "app:set-language-preference", { language: "en" }), /unavailable/);
+  await assert.rejects(invokeIn(overlay, "browser-dock:set-frame", { seq: 400, height: -1, glass: [] }), /Invalid browser dock frame/);
+  await invokeIn(overlay, "browser-dock:set-frame", { seq: 400, height: 96, glass: [], anchor: { width: 416 } });
+  await until(() => overlay("Math.abs(innerWidth - 416) <= 2 && Math.abs(innerHeight - 96) <= 2"), "the anchored dock frame");
+  await invokeIn(overlay, "browser-dock:set-frame", { seq: 399, height: 200, glass: [] });
+  assert(await overlay("Math.abs(innerWidth - 416) <= 2"));
+  await invokeIn(overlay, "browser-dock:perform-action", { type: "value-change", text: "Edited fixture draft" });
+  await until(() => evaluate("window.dockActions.some(action => action.type === 'value-change' && action.text === 'Edited fixture draft')"), "the main-window draft action");
+  await overlay("window.dockPresentations = []; window.openbot.browserDock.onPresentation(model => window.dockPresentations.push(model)); true");
+
   const beforeDetach = hits.length;
   await evaluate("window.browserWindowEvents = []; window.openbot.browser.onWindowEvent(event => window.browserWindowEvents.push(event)); true");
   await assert.rejects(browser("window-action", { type: "activate", tabId: first.id }), /unavailable/);
   const windowBounds = await browser("window-open", { x: 40, y: 50, width: 780, height: 580 });
+  await waitForDock(false);
   assert(windowBounds.width >= 480 && windowBounds.height >= 360);
   assert.deepEqual(await browser("window-open"), windowBounds);
   await browser("window-focus");
@@ -248,6 +281,7 @@ try {
   await until(() => detached("Boolean(window.openbot?.browser?.getWindowModel)"), "the detached browser preload");
   await detached("window.windowModels = []; window.openbot.browser.onWindowModel(model => window.windowModels.push(model)); true");
   await assert.rejects(invokeIn(detached, "browser:window-close"), /unavailable/);
+  await assert.rejects(invokeIn(detached, "browser-dock:get-presentation"), /unavailable/);
   await assert.rejects(invokeIn(detached, "browser:set-visible", { visible: true, target: "main", bounds: sidebar }), /unavailable/);
   await assert.rejects(invokeIn(detached, "agent:list", { serverId: "local", payload: null }), /unavailable/);
   const model = {
@@ -269,9 +303,15 @@ try {
   await until(() => evaluate("window.browserWindowEvents.some(event => event.type === 'dock')"), "the dock event");
   await until(async () => !(await listTargets()).some(({ url }) => isDetached(url)), "the docked window to close");
   await browser("set-visible", { visible: true, target: "main", bounds: sidebar });
+  await waitForDock(true);
   assert.equal((await getFirst()).environment.viewport.width, sidebar.width);
   const dockedPage = await until(() => viewportHit(beforeDock, sidebar.width, sidebar.height), "the docked native page bounds");
   assert.equal(dockedPage.get("document"), inlinePage.get("document"));
+  await publishDock(null);
+  await waitForDock(false);
+  await until(() => overlay("window.dockPresentations.includes(null)"), "the cleared presentation event");
+  assert.equal(await overlay("window.openbot.browserDock.getPresentation()"), null);
+  await assert.rejects(invokeIn(overlay, "browser-dock:perform-action", { type: "value-change", text: "Hidden fixture" }), /hidden/);
   await browser("window-open", windowBounds);
   await connectTarget(isDetached, "the reopened detached renderer");
   await browser("window-close");

@@ -1,5 +1,4 @@
-// Keep the original inline dock in the app renderer. Native child WebViews
-// render above HTML, so only the page area may be handed to WebView2.
+// Reserve page space while the original inline dock acts as a fallback.
 function replace(source: string, before: string, after: string) {
   const start = source.indexOf(before);
   if (start === -1 || source.indexOf(before, start + before.length) !== -1) {
@@ -49,11 +48,10 @@ export function browserPanelLayout() {
           '      onSurface={full() ? setBrowserSurfaceElement : setPaneSurface}\n' +
           '      inlineNativeDock={full() && !props.runtime && props.server?.kind === "local"}',
         );
-        code = replace(code, 'overlay={!props.runtime && props.server?.kind === "local"}', "overlay={false}");
         code = replace(code, 'canEnterPip={browserCanDetach()}', 'canEnterPip={props.server?.kind === "remote" && browserCanDetach()}');
         return { code, map: null };
       }
-      if (path.endsWith("/src/renderer/src/features/browser/browser-window.tsx")) {
+      if (path.endsWith("/src/renderer/src/features/browser/browser-window.tsx") || path.endsWith("/src/renderer/src/helper.tsx")) {
         return { code: 'import "@openbot-preload";\n' + input, map: null };
       }
       return null;

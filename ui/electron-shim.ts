@@ -5,6 +5,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { isBrowserDockAction, isBrowserDockFrame, isBrowserDockPresentation } from "@openbot-browser-dock-contract";
 import { installQuitShortcut } from "./quit-shortcut";
 
 type Handler = (event: unknown, value: unknown) => void;
@@ -14,8 +15,12 @@ const listeners = new Map<string, Set<Handler>>();
 const fakeEvent = { sender: null };
 // Bounds updates and hide requests come from the same renderer but the command
 // workers can run out of order. Keep transitions in the order Solid sent them.
-let browserVisibility = Promise.resolve();
-let browserWindowModel = Promise.resolve();
+const ordered = new Map([
+  "browser:set-visible",
+  "browser:window-model-publish",
+  "browser-dock:publish-presentation",
+  "browser-dock:perform-action",
+].map((channel) => [channel, Promise.resolve()] as const));
 
 function deliver({ payload }: { payload: BackendEvent }) {
   const set = listeners.get(payload.channel);
@@ -32,22 +37,22 @@ function deliver({ payload }: { payload: BackendEvent }) {
 }
 
 const webview = getCurrentWebview();
-const detachedBrowser = webview.label.startsWith("browser-window-");
+const browserHelper = /^(browser-window|browser-dock)-/.test(webview.label);
 if (/^(chat|email|dashboard)-/.test(webview.label)) {
   // WebView2 can close the child view without closing its native window.
   window.close = () => {
     void invoke("close_secondary_window").catch((error) => console.warn("[openrust] Could not close the window", error));
   };
 }
-if (detachedBrowser) {
-  window.addEventListener("openrust-browser-window-model", (event) => deliver({ payload: (event as CustomEvent).detail }));
+if (browserHelper) {
+  window.addEventListener("openrust-browser-renderer-event", (event) => deliver({ payload: (event as CustomEvent).detail }));
 }
-const eventBridge = detachedBrowser ? Promise.resolve() : webview.listen<BackendEvent>("openbot-ipc", deliver);
+const eventBridge = browserHelper ? Promise.resolve() : webview.listen<BackendEvent>("openbot-ipc", deliver);
 const terminalEvents = webview.label === "main"
   ? webview.listen<BackendEvent>("openrust-terminal", deliver)
   : Promise.resolve();
 
-if (!detachedBrowser && navigator.platform.startsWith("Mac")) {
+if (!browserHelper && navigator.platform.startsWith("Mac")) {
   installQuitShortcut(window, (action) => eventBridge.then(() => invoke<boolean>("quit_shortcut", { action })));
 }
 
@@ -97,15 +102,19 @@ function decodeBytes(value: unknown): unknown {
 // The asynchronous Tauri dispatcher can finish adjacent keystrokes and resizes in either order.
 const terminalCalls = new Map<string, Promise<void>>();
 function invokeBackend(channel: string, args: unknown[]): Promise<unknown> {
-  const send = () => invoke("openbot_ipc", { channel, args: args.map(encodeBytes) });
-  if (channel === "browser:set-visible") {
-    const request = browserVisibility.then(send);
-    browserVisibility = request.then(() => {}, () => {});
-    return request;
-  }
-  if (channel === "browser:window-model-publish") {
-    const request = browserWindowModel.then(send);
-    browserWindowModel = request.then(() => {}, () => {});
+  const send = async () => {
+    if (channel === "browser-dock:publish-presentation" && args[0] !== null && !isBrowserDockPresentation(args[0]))
+      throw new Error("Invalid browser dock presentation.");
+    if (channel === "browser-dock:perform-action" && !isBrowserDockAction(args[0]))
+      throw new Error("Invalid browser dock action.");
+    if (channel === "browser-dock:set-frame" && !isBrowserDockFrame(args[0]))
+      throw new Error("Invalid browser dock frame.");
+    return invoke("openbot_ipc", { channel, args: args.map(encodeBytes) });
+  };
+  const previous = ordered.get(channel);
+  if (previous) {
+    const request = previous.then(send);
+    ordered.set(channel, request.then(() => {}, () => {}));
     return request;
   }
   const agentId = (args[0] as { agentId?: unknown } | null | undefined)?.agentId;

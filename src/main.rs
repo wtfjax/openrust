@@ -266,6 +266,8 @@ fn main() {
             let backend = ipc::Backend::start(
                 store.clone(),
                 Arc::new(move |channel: &str, value: serde_json::Value| {
+                    #[cfg(windows)]
+                    browser_runtime::dock_preference_changed(&emitter, channel, &value);
                     let payload = serde_json::json!({ "channel": channel, "value": value });
                     if channel.starts_with("terminal:") {
                         let _ = emitter.emit_to(
@@ -304,8 +306,12 @@ fn main() {
         })
         .on_page_load(|webview, load| {
             #[cfg(windows)]
-            if webview.label() == "main" && load.event() == tauri::webview::PageLoadEvent::Started {
-                browser_runtime::main_page_loading(webview.app_handle());
+            if load.event() == tauri::webview::PageLoadEvent::Started {
+                if webview.label() == "main" {
+                    browser_runtime::main_page_loading(webview.app_handle());
+                } else {
+                    browser_runtime::dock_page_loading(webview.label());
+                }
             }
         })
         .on_window_event(|window, event| {

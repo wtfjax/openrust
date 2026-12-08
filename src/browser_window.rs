@@ -216,12 +216,7 @@ pub(super) fn dispatch(app: &AppHandle, request: Request) -> Result<Value, Strin
         Request::Publish(model) => {
             STATE.with_borrow_mut(|state| state.model = Some(model.clone()));
             if let Some(window) = current() {
-                // This renderer does not have access to Tauri's application event bus.
-                let payload = json!({"channel": MODEL_EVENT, "value": model});
-                let encoded = serde_json::to_string(&payload.to_string())
-                    .map_err(|error| error.to_string())?;
-                window.eval(format!("window.dispatchEvent(new CustomEvent('openrust-browser-window-model', {{ detail: JSON.parse({encoded}) }}));"))
-                    .map_err(|error| error.to_string())?;
+                emit_renderer(&window, MODEL_EVENT, model)?;
             }
         }
         Request::Model => {
@@ -239,7 +234,24 @@ pub(super) fn dispatch(app: &AppHandle, request: Request) -> Result<Value, Strin
     Ok(Value::Null)
 }
 
-fn emit_to(app: &AppHandle, label: &str, channel: &str, value: Value) -> Result<(), String> {
+pub(super) fn emit_renderer(
+    window: &WebviewWindow,
+    channel: &str,
+    value: Value,
+) -> Result<(), String> {
+    // Secondary renderers do not have access to Tauri's application event bus.
+    let payload = json!({"channel": channel, "value": value});
+    let encoded = Value::String(payload.to_string());
+    window.eval(format!("window.dispatchEvent(new CustomEvent('openrust-browser-renderer-event', {{ detail: JSON.parse({encoded}) }}));"))
+        .map_err(|error| error.to_string())
+}
+
+pub(super) fn emit_to(
+    app: &AppHandle,
+    label: &str,
+    channel: &str,
+    value: Value,
+) -> Result<(), String> {
     app.emit_to(
         EventTarget::labeled(label),
         "openbot-ipc",

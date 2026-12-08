@@ -1,5 +1,7 @@
 //! The local browser runs in native WebView2 child views, outside Tauri's IPC and protocols.
 
+#[path = "browser_dock.rs"]
+mod dock;
 #[path = "browser_window.rs"]
 mod window;
 
@@ -165,6 +167,7 @@ enum Request {
         delete: bool,
     },
     Display,
+    Dock(dock::Request),
     Window(window::Request),
     Visible {
         visible: bool,
@@ -218,7 +221,11 @@ pub fn handle(
     server: Option<&Value>,
     renderer: &str,
 ) -> Option<Result<Value, String>> {
-    let request = parse(channel, payload)?;
+    let request = if dock::is_renderer_label(renderer) {
+        dock::parse(channel, payload, true).map(|request| request.map(Request::Dock))
+    } else {
+        parse(channel, payload)
+    }?;
     Some((|| {
         let request = request?;
         if server.is_some_and(|id| id.as_str() != Some(crate::ob::LOCAL_SERVER)) {
@@ -362,12 +369,19 @@ fn parse(channel: &str, payload: &Value) -> Option<Result<Request, String>> {
                 target,
             })
         })(),
-        _ => return window::parse(channel, payload).map(|request| request.map(Request::Window)),
+        _ => {
+            return window::parse(channel, payload)
+                .map(|request| request.map(Request::Window))
+                .or_else(|| {
+                    dock::parse(channel, payload, false).map(|request| request.map(Request::Dock))
+                });
+        }
     })
 }
 
 fn dispatch(app: AppHandle, ob: Arc<Ob>, request: Request, reply: Reply, renderer: &str) {
     let authorized = match &request {
+        Request::Dock(request) => request.authorized(renderer),
         Request::Window(request) => request.authorized(renderer),
         Request::Visible {
             visible,
@@ -380,6 +394,7 @@ fn dispatch(app: AppHandle, ob: Arc<Ob>, request: Request, reply: Reply, rendere
         return reply.send(Err("Browser IPC is unavailable in this window.".into()));
     }
     let result = match request {
+        Request::Dock(request) => dock::dispatch(&app, &ob, request),
         Request::Window(request) => window::dispatch(&app, request),
         Request::Open {
             url,
@@ -510,21 +525,36 @@ fn expire(request_id: u64) {
 }
 
 pub fn close_all() {
+    dock::shutdown();
     drop(BROWSER.take());
     window::shutdown();
 }
 
 pub fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     window::on_event(window, event);
+    dock::on_event(window, event);
 }
 
 pub fn main_page_loading(app: &AppHandle) {
+    dock::shutdown();
     BROWSER.with_borrow_mut(|browser| {
         browser.visible = false;
         browser.bounds = None;
     });
     window::main_page_loading(app);
     let _ = sync_view();
+}
+
+pub fn main_visibility_changed() {
+    dock::refresh();
+}
+
+pub fn dock_page_loading(renderer: &str) {
+    dock::page_loading(renderer);
+}
+
+pub fn dock_preference_changed(app: &AppHandle, channel: &str, value: &Value) {
+    dock::preference_changed(app, channel, value);
 }
 
 pub fn restore(app: &AppHandle, ob: &Arc<Ob>) {
@@ -630,6 +660,29 @@ fn focus_main_renderer(app: &AppHandle) {
 }
 
 fn sync_view() -> Result<(), String> {
+    let result = sync_native_view();
+    dock::refresh();
+    result
+}
+
+fn main_page() -> Option<Bounds> {
+    if window::is_open() {
+        return None;
+    }
+    BROWSER.with_borrow(|browser| {
+        browser.bounds.filter(|bounds| {
+            browser.visible
+                && bounds.has_area()
+                && browser.tabs.iter().any(|tab| {
+                    Some(&tab.id) == browser.active.as_ref()
+                        && tab.visible.get()
+                        && !tab.detached.get()
+                })
+        })
+    })
+}
+
+fn sync_native_view() -> Result<(), String> {
     let (tabs, active, main_bounds) = BROWSER.with_borrow(|browser| {
         (
             browser.tabs.clone(),

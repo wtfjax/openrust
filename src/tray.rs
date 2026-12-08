@@ -25,6 +25,8 @@ pub fn show_window(app: &AppHandle) {
             return;
         }
         let _ = window.set_focus();
+        #[cfg(windows)]
+        crate::browser_runtime::main_visibility_changed();
         crate::memory::set_low(&window, false);
         if let Some(backend) = app.try_state::<Arc<Backend>>()
             && backend
@@ -52,6 +54,8 @@ pub fn hide_window(app: &AppHandle, b: &Backend, temporary: bool) {
         }
         return;
     }
+    #[cfg(windows)]
+    crate::browser_runtime::main_visibility_changed();
     crate::memory::set_low(&window, true);
 }
 

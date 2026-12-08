@@ -157,6 +157,7 @@ impl Backend {
                 || (channel == "agent:channels:command"
                     && arg.get("payload").unwrap_or(&arg)["type"] == "send")
                 || channel.starts_with("browser:window-")
+                || channel.starts_with("browser-dock:")
             {
                 let outcome = if result.is_ok() { "" } else { " -> ERR" };
                 self.log(&format!("[ipc] {channel} [redacted]{outcome}"));
@@ -183,7 +184,7 @@ impl Backend {
         };
         let server = arg.get("serverId");
         #[cfg(windows)]
-        if renderer.starts_with("browser-window-") {
+        if renderer.starts_with("browser-window-") || renderer.starts_with("browser-dock-") {
             return crate::browser_runtime::handle(self, channel, &payload, server, renderer)
                 .unwrap_or_else(|| Err("IPC is unavailable in this window.".into()));
         }

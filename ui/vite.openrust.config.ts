@@ -127,6 +127,7 @@ export default defineConfig({
     alias: [
       { find: /^electron$/, replacement: resolve(ui, "electron-shim.ts") },
       { find: /^@openbot-preload$/, replacement: resolve(__dirname, "src/preload/index.ts") },
+      { find: /^@openbot-browser-dock-contract$/, replacement: resolve(__dirname, "packages/contracts/src/ipc-browser-dock.ts") },
       { find: /^@openbot-mock$/, replacement: resolve(__dirname, "src/renderer/src/preview/mock-openbot.ts") },
       { find: /^@openbot-renderer$/, replacement: resolve(__dirname, "src/renderer/src/index.tsx") },
       // No analytics: OpenBot's OpenPanel client is replaced by a no-op.
@@ -146,8 +147,9 @@ export default defineConfig({
       input: {
         index: resolve(__dirname, "src/renderer/index.html"),
         browserWindow: resolve(__dirname, "src/renderer/browser-window.html"),
+        helper: resolve(__dirname, "src/renderer/helper.html"),
       },
-      // Bundle the startup graph without loading the main interface in the detached window.
+      // Keep main, detached browser and compositor entries isolated at startup.
       output: { codeSplitting: { groups: [{ name: "app", tags: ["$initial"], entriesAware: true }] } },
     },
   },
