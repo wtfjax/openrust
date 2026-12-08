@@ -51,7 +51,7 @@ impl Backend {
         crate::workflow_runs::start(ob.clone());
         let discord = ob.clone();
         crate::messaging::start(store.clone(), move |mention| {
-            crate::workflow_runs::receive_discord(&discord, &mention);
+            crate::messaging::receive(&discord, &mention);
         });
         crate::routine_feed::start(ob.clone());
         // Detect installed agent CLIs in the background; tell the renderer when done.
@@ -311,6 +311,9 @@ impl Backend {
             return result;
         }
         if let Some(result) = crate::messaging::handle(&self.store, channel, &arg) {
+            return result;
+        }
+        if let Some(result) = crate::messaging::add_orchestrator(&self.ob, channel, &arg) {
             return result;
         }
         if let Some(result) = crate::app_local::handle(&self.store, channel) {

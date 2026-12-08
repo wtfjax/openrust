@@ -129,6 +129,13 @@ impl Runtime {
         }
     }
 
+    pub(crate) fn cancel_delivery(&self, lane: &str, item_id: i64) {
+        let live = self.live.lock().unwrap_or_else(|error| error.into_inner());
+        if let Some(turn) = live.get(lane).filter(|turn| turn.item_id == item_id) {
+            turn.cancel.cancel();
+        }
+    }
+
     pub fn live(&self, agent_id: &str) -> Option<Live> {
         self.live
             .lock()
@@ -439,12 +446,21 @@ impl Runtime {
         self.changed();
 
         let cancel = self.live(&id).map(|l| l.cancel).unwrap_or_default();
+        if item.kind == crate::messaging::DISCORD_KIND
+            && crate::messaging::stopped(&self.store, item.id)
+        {
+            cancel.cancel();
+        }
         let input = TurnInput {
             agent: &agent,
             store: Some(&self.store),
             prompt,
             history,
-            mcp_exe: self.mcp_exe.clone(),
+            mcp_exe: if item.kind == crate::messaging::DISCORD_KIND {
+                None
+            } else {
+                self.mcp_exe.clone()
+            },
             attachments: attached,
             lane: task.as_ref().map(|t| t.id.clone()),
             turn_id: self.live(&id).map(|l| l.turn_id).unwrap_or_default(),
@@ -478,7 +494,11 @@ impl Runtime {
                 crate::context::observe_compaction(&store, &id, &agent.provider, status, compare)
             }
         };
-        let result = providers::run_turn(&input, &mut sink, &cancel);
+        let result = if item.kind == crate::messaging::DISCORD_KIND && cancel.is_cancelled() {
+            Ok(String::new())
+        } else {
+            providers::run_turn(&input, &mut sink, &cancel)
+        };
         crate::context::finish_provider_turn(&self.store, &id, &agent.provider);
         let status: &'static str = if cancel.is_cancelled() {
             "interrupted"

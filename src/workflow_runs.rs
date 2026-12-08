@@ -2161,7 +2161,7 @@ fn start_scheduled(ob: &Ob, workflow_id: &str, node: &str, scheduled_for: &str) 
     );
 }
 
-pub(crate) fn receive_discord(ob: &Ob, mention: &crate::messaging::Mention) {
+pub(crate) fn receive_discord(ob: &Ob, mention: &crate::messaging::Mention) -> bool {
     let _one = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let eligible = (|| -> rusqlite::Result<Vec<String>> {
         let db = ob.store.db();
@@ -2169,20 +2169,17 @@ pub(crate) fn receive_discord(ob: &Ob, mention: &crate::messaging::Mention) {
             "SELECT DISTINCT n.workflow_id FROM workflow_nodes AS n
              JOIN workflows AS w USING(workflow_id)
              WHERE w.paused = 0 AND n.kind = 'trigger'
-               AND json_extract(n.fields_json, '$.trigger') = 'discord'
-               AND NOT EXISTS (
-                 SELECT 1 FROM workflow_runs r WHERE r.workflow_id = w.workflow_id
-                   AND r.status IN ('running', 'approval', 'stopping')
-               )",
+               AND json_extract(n.fields_json, '$.trigger') = 'discord'",
         )?;
         let rows = query.query_map([], |row| row.get(0))?;
         rows.collect()
     })();
+    let mut matched = false;
     for workflow_id in eligible.unwrap_or_default() {
         let Ok(detail) = detail_of(ob, &workflow_id) else {
             continue;
         };
-        if detail["summary"]["paused"] == true {
+        if detail["summary"]["paused"] == true || detail["needsNewerApp"] == true {
             continue;
         }
         let Some(trigger) = graph::nodes(&detail["graph"])
@@ -2191,6 +2188,13 @@ pub(crate) fn receive_discord(ob: &Ob, mention: &crate::messaging::Mention) {
         else {
             continue;
         };
+        matched = true;
+        if open_runs(&ob.store.db())
+            .iter()
+            .any(|run| run.workflow_id == workflow_id)
+        {
+            continue;
+        }
         let _ = begin(
             ob,
             &detail,
@@ -2202,6 +2206,7 @@ pub(crate) fn receive_discord(ob: &Ob, mention: &crate::messaging::Mention) {
             None,
         );
     }
+    matched
 }
 
 /// `runStep`: one step alone, with the latest answers of the steps before it.

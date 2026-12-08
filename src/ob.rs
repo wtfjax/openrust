@@ -469,6 +469,9 @@ impl Ob {
                 answer,
                 kind,
             } => {
+                if kind == crate::messaging::DISCORD_KIND {
+                    crate::messaging::turn_ended(&self.store, item_id, status, answer.as_deref());
+                }
                 let lane = agent_id;
                 let task = crate::tasks::task(&self.store, &lane);
                 let agent_id = task
@@ -609,6 +612,7 @@ impl Ob {
                         self.store.cancel_item(id);
                         crate::routines::delivery_cancelled(self, id);
                         crate::workflow_runs::delivery_cancelled(self, id);
+                        crate::messaging::delivery_cancelled(&self.store, id);
                     }
                 }
                 self.queue_changed(agent);

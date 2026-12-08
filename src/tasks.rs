@@ -8,7 +8,7 @@
 
 use crate::ob::{Ob, iso};
 use crate::store::{Agent, Store, now_ms};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
@@ -269,26 +269,45 @@ fn new_thread_id() -> String {
 
 /// AgentTasks.create.
 pub fn create(store: &Store, agent_id: &str, text: &str, origin: &str) -> Result<Task, String> {
+    let id = create_in(&store.db(), agent_id, text, origin)?;
+    task(store, &id).ok_or_else(|| THREAD_NOT_FOUND.to_string())
+}
+
+pub(crate) fn create_in(
+    db: &Connection,
+    agent_id: &str,
+    text: &str,
+    origin: &str,
+) -> Result<String, String> {
     let title = title_of(text);
     if title.is_empty() {
         return Err(TITLE_REQUIRED.into());
     }
-    require_room(store, agent_id)?;
+    require_room_in(db, agent_id)?;
     let now = iso(now_ms());
     let id = new_thread_id();
     let source = if origin == "agent" { "agent" } else { "auto" };
-    store
-        .db()
-        .execute(
+    db.execute(
             "INSERT INTO agent_tasks (id, agent_id, origin, title, title_source, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
             params![id, agent_id, origin, title, source, now],
         )
         .map_err(|e| e.to_string())?;
-    task(store, &id).ok_or_else(|| THREAD_NOT_FOUND.to_string())
+    Ok(id)
 }
 
 fn require_room(store: &Store, agent_id: &str) -> Result<(), String> {
-    if open(store, agent_id).len() >= OPEN_LIMIT {
+    require_room_in(&store.db(), agent_id)
+}
+
+fn require_room_in(db: &Connection, agent_id: &str) -> Result<(), String> {
+    let count: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM agent_tasks WHERE agent_id = ? AND closed_at IS NULL",
+            [agent_id],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())?;
+    if count >= OPEN_LIMIT as i64 {
         return Err(open_limit_reached());
     }
     Ok(())
@@ -1062,6 +1081,7 @@ fn stop(ob: &Ob, t: &Task, by_user: bool) {
         ob.store.cancel_item(q.id);
         crate::routines::delivery_cancelled(ob, q.id);
         crate::workflow_runs::delivery_cancelled(ob, q.id);
+        crate::messaging::delivery_cancelled(&ob.store, q.id);
     }
     if let Some(live) = ob.rt.live(&t.id) {
         STOPPED

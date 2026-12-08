@@ -3,8 +3,12 @@
 mod gateway;
 mod inbound;
 mod places;
+mod replies;
 
 pub(crate) use inbound::Mention;
+pub(crate) use replies::{
+    DISCORD_KIND, add_orchestrator, delivery_cancelled, receive, stopped, turn_ended,
+};
 
 pub(crate) fn discord_options(store: &Store) -> Result<Value, String> {
     places::options(store, DISCORD_API)
@@ -37,6 +41,32 @@ CREATE TABLE IF NOT EXISTS messaging_discord_controls (
     enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
     generation INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS messaging_discord_orchestrators (
+    workspace_id TEXT PRIMARY KEY REFERENCES messaging_discord_workspaces(workspace_id),
+    agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS messaging_discord_turns (
+    message_id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL,
+    channel_id TEXT NOT NULL,
+    bot_id TEXT NOT NULL,
+    author_id TEXT NOT NULL,
+    lane_id TEXT NOT NULL,
+    queue_id INTEGER NOT NULL UNIQUE,
+    state TEXT NOT NULL CHECK (state IN ('queued', 'ready', 'sending', 'sent', 'stopped', 'failed')),
+    answer TEXT
+);
+CREATE INDEX IF NOT EXISTS messaging_discord_turns_delivery
+    ON messaging_discord_turns(state, queue_id);
+CREATE INDEX IF NOT EXISTS messaging_discord_turns_lane
+    ON messaging_discord_turns(lane_id, author_id, queue_id);
+CREATE TABLE IF NOT EXISTS messaging_discord_posts (
+    post_id TEXT PRIMARY KEY,
+    message_id TEXT NOT NULL REFERENCES messaging_discord_turns(message_id)
+);
+CREATE TABLE IF NOT EXISTS messaging_discord_stops (
+    message_id TEXT PRIMARY KEY
+);
 "#;
 
 const DISCORD_API: &str = "https://discord.com/api/v10";
@@ -57,6 +87,7 @@ pub(crate) fn start(
     store: std::sync::Arc<Store>,
     receive: impl Fn(Mention) + Send + Sync + 'static,
 ) {
+    replies::start(store.clone());
     gateway::start(store, receive);
 }
 
@@ -253,8 +284,10 @@ fn credential(db: &Connection, workspace: &str) -> Result<Option<String>, String
 fn overview(store: &Store, status: impl Fn(&str, &str) -> &'static str) -> rusqlite::Result<Value> {
     let db = store.db();
     let mut stmt = db.prepare(
-        "SELECT w.workspace_id, w.name, w.bot_user_id, w.credential, COALESCE(c.enabled, 1)
+        "SELECT w.workspace_id, w.name, w.bot_user_id, w.credential, COALESCE(c.enabled, 1), a.id
          FROM messaging_discord_workspaces w LEFT JOIN messaging_discord_controls c USING(workspace_id)
+         LEFT JOIN messaging_discord_orchestrators o USING(workspace_id)
+         LEFT JOIN agents a ON a.id = o.agent_id
          WHERE w.credential IS NOT NULL ORDER BY w.created_at, w.workspace_id",
     )?;
     let connections = stmt
@@ -281,7 +314,7 @@ fn overview(store: &Store, status: impl Fn(&str, &str) -> &'static str) -> rusql
                 "credentials": credentials,
                 "missingScopes": [],
                 "retryAt": null,
-                "orchestratorAgentId": null,
+                "orchestratorAgentId": row.get::<_, Option<String>>(5)?,
             }))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -328,27 +361,30 @@ fn replace_access(store: &Store, workspace: &str, roles: &[(&str, &str)]) -> Res
     Ok(access)
 }
 
-fn discord_get(api: &str, path: &str, token: &str) -> Option<Value> {
+fn http_agent() -> ureq::Agent {
     let tls = ureq::tls::TlsConfig::builder()
         .provider(ureq::tls::TlsProvider::NativeTls)
         .build();
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(8)))
         .max_redirects(0)
+        .http_status_as_error(false)
         .tls_config(tls)
         .build()
-        .into();
-    let mut response = agent
+        .into()
+}
+
+const USER_AGENT: &str = concat!(
+    "DiscordBot (https://github.com/wtfjax/openrust, ",
+    env!("CARGO_PKG_VERSION"),
+    ")"
+);
+
+fn discord_get(api: &str, path: &str, token: &str) -> Option<Value> {
+    let mut response = http_agent()
         .get(format!("{api}{path}"))
         .header("Authorization", format!("Bot {token}"))
-        .header(
-            "User-Agent",
-            concat!(
-                "DiscordBot (https://github.com/wtfjax/openrust, ",
-                env!("CARGO_PKG_VERSION"),
-                ")"
-            ),
-        )
+        .header("User-Agent", USER_AGENT)
         .call()
         .ok()?;
     if !response.status().is_success() {

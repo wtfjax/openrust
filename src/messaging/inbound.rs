@@ -5,13 +5,16 @@ use serde_json::{Value, json};
 
 pub(crate) struct Mention {
     pub(crate) workspace: String,
-    channel: String,
+    pub(super) channel: String,
     pub(crate) message: String,
+    pub(super) bot: String,
+    pub(super) reply_to: Option<String>,
+    pub(super) request: String,
     roles: Vec<String>,
     text: String,
     server_name: String,
-    author: String,
-    author_name: String,
+    pub(super) author: String,
+    pub(super) author_name: String,
 }
 
 impl Mention {
@@ -71,11 +74,19 @@ pub(super) fn authorize(store: &Store, bot: &str, data: &Value) -> Option<Mentio
         || data["author"]["bot"].as_bool() == Some(true)
         || data["author"]["system"].as_bool() == Some(true)
         || !data["webhook_id"].is_null()
-        || !data["mentions"]
-            .as_array()?
-            .iter()
-            .any(|user| id(&user["id"]) == Some(bot))
     {
+        return None;
+    }
+    let pinged = data["mentions"]
+        .as_array()?
+        .iter()
+        .any(|user| id(&user["id"]) == Some(bot));
+    let reference = &data["message_reference"];
+    let same_scope = reference["type"] != 1
+        && (reference["guild_id"].is_null() || reference["guild_id"] == workspace)
+        && (reference["channel_id"].is_null() || reference["channel_id"] == channel);
+    let reference = same_scope.then(|| id(&reference["message_id"])).flatten();
+    if !pinged && reference.is_none() {
         return None;
     }
     let text = data["content"].as_str()?.trim();
@@ -88,8 +99,8 @@ pub(super) fn authorize(store: &Store, bot: &str, data: &Value) -> Option<Mentio
         .map(|role| id(role).map(str::to_owned))
         .collect::<Option<Vec<_>>>()?;
     roles.push(workspace.into()); // Discord omits the guild's implicit @everyone role.
-    let server_name = store
-        .db()
+    let db = store.db();
+    let server_name = db
         .query_row(
             "SELECT w.name FROM messaging_discord_workspaces w
              LEFT JOIN messaging_discord_controls c USING(workspace_id)
@@ -105,6 +116,15 @@ pub(super) fn authorize(store: &Store, bot: &str, data: &Value) -> Option<Mentio
         .optional()
         .ok()
         .flatten()?;
+    let reply_to = reference.filter(|reference| {
+        super::replies::linked(&db, workspace, channel, bot, reference)
+            .ok()
+            .flatten()
+            .is_some()
+    });
+    if !pinged && reply_to.is_none() {
+        return None;
+    }
     let author_name = data["member"]["nick"]
         .as_str()
         .or_else(|| data["author"]["global_name"].as_str())
@@ -113,10 +133,17 @@ pub(super) fn authorize(store: &Store, bot: &str, data: &Value) -> Option<Mentio
     let text = text
         .replace(&format!("<@{bot}>"), &format!("@{bot}"))
         .replace(&format!("<@!{bot}>"), &format!("@{bot}"));
+    let request = data["content"]
+        .as_str()?
+        .replace(&format!("<@{bot}>"), "")
+        .replace(&format!("<@!{bot}>"), "");
     Some(Mention {
         workspace: workspace.into(),
         channel: channel.into(),
         message: message.into(),
+        bot: bot.into(),
+        reply_to: reply_to.map(str::to_owned),
+        request: request.trim().into(),
         roles,
         text,
         server_name,
