@@ -208,6 +208,9 @@ impl Backend {
         if let Some(result) = crate::notification_rules::handle(&self.ob, channel, &payload) {
             return result;
         }
+        if let Some(result) = crate::browser_profiles::handle(&self.ob, channel, &payload) {
+            return result;
+        }
         if let Some(result) = crate::skills::handle(self, channel, &payload) {
             return result;
         }

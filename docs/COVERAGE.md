@@ -3,12 +3,12 @@
 Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 (`packages/contracts/src/ipc-endpoints.ts`) que o backend em Rust responde.
 
-**297 de 1004 canais (30%).**
+**311 de 1004 canais (31%).**
 
 | Área | Em Rust | Faltam |
 |---|---:|---:|
-| `agent` | 131 | 73 |
 | `messaging` | 4 | 60 |
+| `agent` | 145 | 59 |
 | `servers` | 7 | 48 |
 | `host-admin` | 7 | 47 |
 | `provider-admin` | 1 | 43 |
@@ -64,82 +64,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 | `events` | 11 | 0 |
 
 ## Canais que faltam
-
-### agent
-
-- `agent:get-analytics`
-- `agent:channels:read`
-- `agent:channels:command`
-- `agent:channels:delete`
-- `agent:channels:delete-message`
-- `agent:channels:set-image`
-- `agent:channels:clear-context`
-- `agent:channels:delete-history`
-- `agent:channels:compact-context`
-- `agent:channels:compact-availability`
-- `agent:generate-profile`
-- `agent:save-profile`
-- `agent:ask-side-question`
-- `agent:save-skill-suggestion`
-- `agent:set-voices`
-- `agent:open-message-link`
-- `agent:paste-message-link`
-- `agent:cancel-message-link`
-- `agent:withdraw-feedback`
-- `agent:cancel-wait`
-- `agent:compact-context`
-- `agent:tasks:compact-context`
-- `agent:read-media-approval`
-- `agent:respond-to-media-approval`
-- `agent:respond-to-credits-hold`
-- `agent:set-credits-ask-muted`
-- `agent:read-credits-ask-muted`
-- `agent:respond-to-browser-secret`
-- `agent:respond-to-browser-takeover`
-- `agent:sync-changed`
-- `agent:automation-run-command`
-- `agent:channel-memories:list`
-- `agent:channel-memories:create`
-- `agent:channel-memories:update`
-- `agent:channel-memories:delete`
-- `agent:channel-memories:clear`
-- `agent:channel-folders:list`
-- `agent:channel-folders:choose`
-- `agent:channel-folders:add`
-- `agent:channel-folders:remove`
-- `agent:channel-folders:browse`
-- `agent:channel-routines:list`
-- `agent:channel-routines:create`
-- `agent:channel-routines:update`
-- `agent:channel-routines:delete`
-- `agent:channel-routines:test`
-- `agent:channel-routines:runs`
-- `agent:attachment-download`
-- `agent:attachment-import-progress`
-- `agent:admin:preview-template`
-- `agent:admin:publish-template`
-- `agent:admin:unpublish-template`
-- `agent:admin:list-browser-profiles`
-- `agent:admin:create-browser-profile`
-- `agent:admin:edit-browser-profile`
-- `agent:admin:clear-browser-data`
-- `agent:admin:delete-browser-profile`
-- `agent:admin:get-browser-profile`
-- `agent:admin:update-browser-profile`
-- `agent:admin:list-browser-proxies`
-- `agent:admin:save-browser-proxy`
-- `agent:admin:delete-browser-proxy`
-- `agent:admin:set-browser-profile-proxy`
-- `agent:admin:get-browser-computer-sharing`
-- `agent:admin:set-browser-computer-sharing`
-- `agent:admin:list-browser-tab-profiles`
-- `agent:admin:list-skills`
-- `agent:admin:install-skill`
-- `agent:admin:uninstall-skill`
-- `agent:admin:set-skill-enabled`
-- `agent:admin:read-github-skills`
-- `agent:admin:add-marketplace-agent`
-- `agent:admin:add-template-agent`
 
 ### messaging
 
@@ -203,6 +127,68 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `messaging:host-set-whatsapp-status-reactions`
 - `messaging:host-set-whatsapp-sender-read-only`
 - `messaging:host-set-whatsapp-group-every-message`
+
+### agent
+
+- `agent:get-analytics`
+- `agent:channels:read`
+- `agent:channels:command`
+- `agent:channels:delete`
+- `agent:channels:delete-message`
+- `agent:channels:set-image`
+- `agent:channels:clear-context`
+- `agent:channels:delete-history`
+- `agent:channels:compact-context`
+- `agent:channels:compact-availability`
+- `agent:generate-profile`
+- `agent:save-profile`
+- `agent:ask-side-question`
+- `agent:save-skill-suggestion`
+- `agent:set-voices`
+- `agent:open-message-link`
+- `agent:paste-message-link`
+- `agent:cancel-message-link`
+- `agent:withdraw-feedback`
+- `agent:cancel-wait`
+- `agent:compact-context`
+- `agent:tasks:compact-context`
+- `agent:read-media-approval`
+- `agent:respond-to-media-approval`
+- `agent:respond-to-credits-hold`
+- `agent:set-credits-ask-muted`
+- `agent:read-credits-ask-muted`
+- `agent:respond-to-browser-secret`
+- `agent:respond-to-browser-takeover`
+- `agent:sync-changed`
+- `agent:automation-run-command`
+- `agent:channel-memories:list`
+- `agent:channel-memories:create`
+- `agent:channel-memories:update`
+- `agent:channel-memories:delete`
+- `agent:channel-memories:clear`
+- `agent:channel-folders:list`
+- `agent:channel-folders:choose`
+- `agent:channel-folders:add`
+- `agent:channel-folders:remove`
+- `agent:channel-folders:browse`
+- `agent:channel-routines:list`
+- `agent:channel-routines:create`
+- `agent:channel-routines:update`
+- `agent:channel-routines:delete`
+- `agent:channel-routines:test`
+- `agent:channel-routines:runs`
+- `agent:attachment-download`
+- `agent:attachment-import-progress`
+- `agent:admin:preview-template`
+- `agent:admin:publish-template`
+- `agent:admin:unpublish-template`
+- `agent:admin:list-skills`
+- `agent:admin:install-skill`
+- `agent:admin:uninstall-skill`
+- `agent:admin:set-skill-enabled`
+- `agent:admin:read-github-skills`
+- `agent:admin:add-marketplace-agent`
+- `agent:admin:add-template-agent`
 
 ### servers
 

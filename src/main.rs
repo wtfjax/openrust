@@ -13,6 +13,7 @@ mod agent_settings;
 mod app_channels;
 mod attachments;
 mod attention;
+mod browser_profiles;
 mod cli;
 mod conversation_reads;
 mod detect;
