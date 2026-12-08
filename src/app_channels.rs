@@ -4,7 +4,12 @@
 use crate::ipc::Backend;
 use serde_json::{Value, json};
 
-pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, String>> {
+pub fn handle(
+    b: &Backend,
+    channel: &str,
+    p: &Value,
+    server: Option<&Value>,
+) -> Option<Result<Value, String>> {
     if let Some(result) = crate::local_profile::handle(&b.store, channel, p, |channel, state| {
         b.ob.emit_channel(channel, state)
     }) {
@@ -50,6 +55,8 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
         }
         "app:list-external-link-browsers" => Ok(browsers()),
         "app:choose-external-link-app" => Ok(crate::external_links::choose(b)),
+        // coverage-partial: app:set-provider-on — preferência local para provedores nativos, sem inicialização de clientes gerenciados.
+        "app:set-provider-on" => crate::provider_use::set_local(b, p, server),
         "agent:get-status" => Ok(crate::provider_admin::status(&b.store, &b.detected)),
         "agent:list-models" => Ok(Value::Array(crate::model_visibility::picker(
             &b.store,

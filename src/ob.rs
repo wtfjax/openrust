@@ -672,8 +672,10 @@ impl Ob {
     pub fn create(&self, p: &Value) -> Result<Value, String> {
         let agent = Self::new_agent(p, crate::paths::agent_workspace)?;
         crate::agent_duplicate::require_room(&self.store)?;
+        let admission = crate::provider_use::acquire(&self.store, &agent.provider)?;
         std::fs::create_dir_all(&agent.workspace).map_err(|e| e.to_string())?;
         self.store.insert_agent(&agent).map_err(|e| e.to_string())?;
+        drop(admission);
         crate::providers::write_instruction_files(&agent);
         let summary = self.summary(&agent);
         self.event(json!({"type": "agents-changed", "agents": self.agents()}));

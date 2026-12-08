@@ -25,11 +25,29 @@ pub struct Detector {
 pub type Shared = Arc<Detector>;
 
 impl Detector {
+    #[cfg(test)]
+    pub(crate) fn with_snapshot(found: Vec<Detected>) -> Shared {
+        Arc::new(Self {
+            snapshot: Mutex::new(Some(found)),
+            ..Self::default()
+        })
+    }
+
     pub fn snapshot(&self) -> Option<Vec<Detected>> {
         self.snapshot
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
+    }
+
+    pub fn is_checking(&self) -> bool {
+        let scanning = *self.in_progress.lock().unwrap_or_else(|e| e.into_inner());
+        scanning
+            || self
+                .snapshot
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_none()
     }
 
     /// Shares a concurrent scan instead of starting a second set of CLI processes.

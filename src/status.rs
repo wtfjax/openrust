@@ -2,10 +2,11 @@
 //! agent CLIs installed on this machine (no sample data).
 
 use crate::detect::{Detected, Shared};
+use crate::store::Store;
 use serde_json::{Value, json};
 
 /// OpenBot provider ids OpenRust can run, in OpenBot's order.
-const RUNNABLE: &[&str] = &[
+pub(crate) const RUNNABLE: &[&str] = &[
     "codex",
     "claude",
     "opencode",
@@ -103,11 +104,15 @@ fn find<'a>(list: &'a [Detected], id: &str) -> Option<&'a Detected> {
     list.iter().find(|d| d.id == id)
 }
 
-pub fn status(shared: &Shared) -> Value {
+pub fn status(store: &Store, shared: &Shared) -> Value {
     let list = shared.snapshot();
+    let off = crate::provider_use::off_providers(store);
     let providers: Vec<Value> = RUNNABLE
         .iter()
         .map(|id| {
+            if off.contains(*id) {
+                return json!({ "id": id, "state": "not-started", "version": null, "message": null, "off": true });
+            }
             let d = list.as_deref().and_then(|l| find(l, id));
             let def = crate::providers::def(id);
             let (state, message) = match (&list, d) {
@@ -130,29 +135,39 @@ pub fn status(shared: &Shared) -> Value {
         })
         .collect();
     let any = list.as_ref().is_some_and(|l| {
-        l.iter()
-            .any(|d| d.available && RUNNABLE.contains(&d.id) && d.id != "acp")
+        l.iter().any(|d| {
+            d.available && RUNNABLE.contains(&d.id) && d.id != "acp" && !off.contains(d.id)
+        })
     });
+    let installed_off = list
+        .as_ref()
+        .is_some_and(|l| l.iter().any(|d| d.available && off.contains(d.id)));
     let cli = list
         .as_deref()
-        .and_then(|l| find(l, "claude").or_else(|| find(l, "codex")))
+        .and_then(|l| {
+            ["claude", "codex"]
+                .into_iter()
+                .filter(|id| !off.contains(*id))
+                .find_map(|id| find(l, id))
+        })
         .and_then(version_number);
     json!({
         "phase": if list.is_none() { "starting" } else if any { "ready" } else { "blocked" },
         "cliVersion": cli,
         "auth": { "kind": "unknown" },
         "providers": providers,
-        "capabilities": { "chat": if any || list.is_none() { "ready" } else { "setup-required" }, "browser": "unavailable", "computerUse": "unavailable" },
-        "message": if list.is_some() && !any { json!("Nenhum agente de IA instalado (Claude Code, Codex, Gemini CLI…).") } else { Value::Null },
+        "capabilities": { "chat": if any || list.is_none() { "ready" } else if installed_off { "unavailable" } else { "setup-required" }, "browser": "unavailable", "computerUse": "unavailable" },
+        "message": if list.is_some() && !any && !installed_off { json!("Nenhum agente de IA instalado (Claude Code, Codex, Gemini CLI…).") } else { Value::Null },
         "fullAccess": true,
     })
 }
 
-pub fn models(shared: &Shared) -> Value {
+pub fn models(store: &Store, shared: &Shared) -> Value {
     let list = shared.snapshot().unwrap_or_default();
+    let off = crate::provider_use::off_providers(store);
     let mut out = Vec::new();
     for id in RUNNABLE {
-        if !find(&list, id).is_some_and(|d| d.available) {
+        if off.contains(*id) || !find(&list, id).is_some_and(|d| d.available) {
             continue;
         }
         out.push(json!({
@@ -177,10 +192,22 @@ pub fn models(shared: &Shared) -> Value {
 }
 
 pub fn models_with_custom(shared: &Shared, store: &crate::store::Store) -> Value {
-    let mut result = models(shared);
+    let mut result = models(store, shared);
     if let Some(models) = result.as_array_mut() {
-        models.extend(crate::custom_providers::model_choices(store));
+        models.extend(enabled_custom_models(store));
         models.extend(crate::custom_agents::model_choices(store));
     }
     result
+}
+
+pub(crate) fn enabled_custom_models(store: &Store) -> Vec<Value> {
+    let off = crate::provider_use::off_providers(store);
+    crate::custom_providers::model_choices(store)
+        .into_iter()
+        .filter(|model| {
+            model["provider"]
+                .as_str()
+                .is_some_and(|id| !off.contains(id))
+        })
+        .collect()
 }

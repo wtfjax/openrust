@@ -84,6 +84,7 @@ pub struct QueueItem {
 pub struct Store {
     conn: Mutex<Connection>,
     restart_gate: Mutex<bool>,
+    provider_activity: Mutex<HashMap<String, usize>>,
 }
 
 const SCHEMA: &str = r#"
@@ -235,6 +236,7 @@ impl Store {
         Ok(Store {
             conn: Mutex::new(conn),
             restart_gate: Mutex::new(false),
+            provider_activity: Mutex::new(HashMap::new()),
         })
     }
 
@@ -249,6 +251,7 @@ impl Store {
         Store {
             conn: Mutex::new(conn),
             restart_gate: Mutex::new(false),
+            provider_activity: Mutex::new(HashMap::new()),
         }
     }
 
@@ -263,6 +266,12 @@ impl Store {
     pub(crate) fn admit_work(&self) -> Option<std::sync::MutexGuard<'_, bool>> {
         let gate = self.restart_gate();
         (!*gate).then_some(gate)
+    }
+
+    pub(crate) fn provider_activity(&self) -> std::sync::MutexGuard<'_, HashMap<String, usize>> {
+        self.provider_activity
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
     }
 
     /// Changes whenever *another* connection commits (e.g. an `openrust mcp` helper).
@@ -330,27 +339,62 @@ impl Store {
                 r.get(0)
             })
             .unwrap_or(0);
-        db.execute(
-            &format!("INSERT INTO agents ({AGENT_COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)"),
+        let changed = db.execute(
+            &format!(
+                "INSERT INTO agents ({AGENT_COLS})
+             SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14
+             WHERE NOT EXISTS(SELECT 1 FROM settings WHERE key=?15 AND value='1')"
+            ),
             params![
-                a.id, a.name, a.provider, a.model, a.instructions, a.workspace, a.session_id,
-                a.paused as i64, a.endpoint, a.api_key, a.command, a.created_at, pos,
-                if a.meta.is_empty() { "{}" } else { a.meta.as_str() }
+                a.id,
+                a.name,
+                a.provider,
+                a.model,
+                a.instructions,
+                a.workspace,
+                a.session_id,
+                a.paused as i64,
+                a.endpoint,
+                a.api_key,
+                a.command,
+                a.created_at,
+                pos,
+                if a.meta.is_empty() {
+                    "{}"
+                } else {
+                    a.meta.as_str()
+                },
+                crate::provider_use::key(&a.provider)
             ],
         )?;
+        if changed == 0 {
+            return Err(crate::provider_use::assignment_error(&a.provider));
+        }
         Ok(())
     }
 
     pub fn update_agent(&self, a: &Agent) -> rusqlite::Result<()> {
-        self.db().execute(
+        let db = self.db();
+        let changed = db.execute(
             "UPDATE agents SET name=?2, provider=?3, model=?4, instructions=?5, workspace=?6, session_id=?7,
-             paused=?8, endpoint=?9, api_key=?10, command=?11, meta=?12 WHERE id=?1",
+             paused=?8, endpoint=?9, api_key=?10, command=?11, meta=?12 WHERE id=?1
+             AND ((provider=?3 AND model=?4) OR NOT EXISTS(SELECT 1 FROM settings WHERE key=?13 AND value='1'))",
             params![
                 a.id, a.name, a.provider, a.model, a.instructions, a.workspace, a.session_id,
                 a.paused as i64, a.endpoint, a.api_key, a.command,
-                if a.meta.is_empty() { "{}" } else { a.meta.as_str() }
+                if a.meta.is_empty() { "{}" } else { a.meta.as_str() },
+                crate::provider_use::key(&a.provider)
             ],
         )?;
+        if changed == 0
+            && db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM agents WHERE id=?1)",
+                [&a.id],
+                |row| row.get::<_, bool>(0),
+            )?
+        {
+            return Err(crate::provider_use::assignment_error(&a.provider));
+        }
         Ok(())
     }
 

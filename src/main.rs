@@ -68,6 +68,7 @@ mod prefs;
 mod proc;
 mod provider_admin;
 mod provider_detection;
+mod provider_use;
 mod providers;
 mod queue_controls;
 mod routine_feed;

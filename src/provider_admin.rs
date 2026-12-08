@@ -146,8 +146,8 @@ pub fn launch_key(store: Option<&Store>, provider: &str) -> Option<String> {
 }
 
 pub fn status(store: &Store, detected: &crate::detect::Shared) -> Value {
-    let mut status = crate::status::status(detected);
-    let models = crate::custom_providers::model_choices(store);
+    let mut status = crate::status::status(store, detected);
+    let models = crate::status::enabled_custom_models(store);
     let acp_available = crate::custom_agents::available(store);
     if let Some(rows) = status["providers"].as_array_mut() {
         for row in rows.iter_mut() {

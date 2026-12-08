@@ -15,6 +15,7 @@ const HISTORY: usize = 40;
 
 #[derive(Clone)]
 pub struct Live {
+    provider: String,
     pub started: Instant,
     pub turn_id: String,
     pub item_id: i64,
@@ -169,11 +170,21 @@ impl Runtime {
             .collect()
     }
 
+    pub fn has_provider_turn(&self, provider: &str) -> bool {
+        self.live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .any(|turn| turn.provider == provider)
+    }
+
     pub fn has_queued_work(&self) -> bool {
         let pending = self.store.pending_counts();
+        let off = crate::provider_use::off_providers(&self.store);
         !pending.is_empty()
             && self.store.agents().iter().any(|agent| {
                 !agent.paused
+                    && !off.contains(&agent.provider)
                     && crate::agent_duplicate::may_drain(&agent.id)
                     && (crate::usage_limits::may_drain(agent)
                         || crate::usage_limits::may_try(agent))
@@ -212,8 +223,12 @@ impl Runtime {
             let busy: Vec<String> = self.running();
             // Lanes that may start a turn now, with the item each would start.
             let mut waiting: Vec<(crate::store::Agent, QueueItem)> = Vec::new();
+            let off = crate::provider_use::off_providers(&self.store);
             for agent in self.store.agents() {
-                if agent.paused || !crate::agent_duplicate::may_drain(&agent.id) {
+                if agent.paused
+                    || off.contains(&agent.provider)
+                    || !crate::agent_duplicate::may_drain(&agent.id)
+                {
                     continue;
                 }
                 // followUsageLimit: move to a backup model or back before draining.
@@ -412,6 +427,7 @@ impl Runtime {
         live.insert(
             lane.clone(),
             Live {
+                provider: agent.provider.clone(),
                 started: Instant::now(),
                 turn_id: format!("turn-{}", item.id),
                 item_id: item.id,

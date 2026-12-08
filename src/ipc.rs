@@ -373,7 +373,7 @@ impl Backend {
         if let Some(result) = crate::secondary_windows::handle(self, channel, &arg) {
             return result;
         }
-        if let Some(result) = crate::app_channels::handle(self, channel, &payload) {
+        if let Some(result) = crate::app_channels::handle(self, channel, &payload, server) {
             return result;
         }
         if let Some(result) = crate::library_folders::handle(&self.ob, channel, &payload, server) {

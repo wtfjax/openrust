@@ -658,7 +658,8 @@ fn same_choice(c: &Value, provider: &str, model: &str) -> bool {
 fn models() -> Value {
     DETECTED
         .get()
-        .map(crate::status::models)
+        .zip(OB.get())
+        .map(|(detected, ob)| crate::status::models(&ob.store, detected))
         .unwrap_or_else(|| json!([]))
 }
 
@@ -849,10 +850,10 @@ pub fn follow(a: &Agent) -> bool {
             .get("usageLimitReturn")
             .filter(|r| r.is_object())
             .is_some_and(|r| {
-                return_pending(
-                    r["provider"].as_str().unwrap_or(""),
-                    r["model"].as_str().unwrap_or(""),
-                )
+                let provider = r["provider"].as_str().unwrap_or("");
+                !OB.get()
+                    .is_some_and(|ob| crate::provider_use::is_off(&ob.store, provider))
+                    && return_pending(provider, r["model"].as_str().unwrap_or(""))
             });
     };
     let Some(ob) = OB.get() else { return false };

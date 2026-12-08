@@ -136,7 +136,7 @@ fn array(value: &Value) -> &[Value] {
 }
 
 fn collect_diagnostics(backend: &Backend, root: &Path) -> Result<Value, String> {
-    let status = crate::status::status(&backend.detected);
+    let status = crate::status::status(&backend.store, &backend.detected);
     let queues: Vec<_> = array(&backend.ob.agents())
         .iter()
         .filter_map(|agent| agent["id"].as_str())

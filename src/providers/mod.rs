@@ -272,7 +272,7 @@ pub fn compact(
     };
     let cancel = Cancel::default();
     match provider {
-        Kind::Codex => run_provider(&input, sink, &cancel).map(|_| ()),
+        Kind::Codex => run_provider(&input, sink, &cancel, false).map(|_| ()),
         Kind::Claude => std::thread::scope(|scope| {
             let (done, wait) = std::sync::mpsc::channel::<()>();
             let cancel_compaction = &cancel;
@@ -285,7 +285,7 @@ pub fn compact(
                 }
                 false
             });
-            let result = run_provider(&input, sink, &cancel).map(|_| ());
+            let result = run_provider(&input, sink, &cancel, false).map(|_| ());
             drop(done);
             if watchdog.join().unwrap_or(false) {
                 Err("Claude context compaction timed out.".into())
@@ -298,23 +298,34 @@ pub fn compact(
 }
 
 pub fn run_turn(input: &TurnInput, sink: &mut dyn FnMut(Ev), cancel: &Cancel) -> TurnResult {
-    let _ = std::fs::create_dir_all(&input.agent.workspace);
-    write_instruction_files(input.agent);
-    run_provider(input, sink, cancel)
+    run_provider(input, sink, cancel, true)
 }
 
 pub fn run_text_only(input: &TurnInput, sink: &mut dyn FnMut(Ev), cancel: &Cancel) -> TurnResult {
     if !input.text_only || !can_run_text_only(&input.agent.provider) {
         return Err("This provider does not support text-only side requests.".into());
     }
-    run_provider(input, sink, cancel)
+    run_provider(input, sink, cancel, false)
 }
 
 pub fn can_run_text_only(provider: &str) -> bool {
     PROVIDERS.iter().any(|def| def.id == provider)
 }
 
-fn run_provider(input: &TurnInput, sink: &mut dyn FnMut(Ev), cancel: &Cancel) -> TurnResult {
+fn run_provider(
+    input: &TurnInput,
+    sink: &mut dyn FnMut(Ev),
+    cancel: &Cancel,
+    prepare_workspace: bool,
+) -> TurnResult {
+    let _active = input
+        .store
+        .map(|store| crate::provider_use::acquire(store, &input.agent.provider))
+        .transpose()?;
+    if prepare_workspace {
+        let _ = std::fs::create_dir_all(&input.agent.workspace);
+        write_instruction_files(input.agent);
+    }
     if let Some(store) = input.store
         && let Some(selection) = crate::custom_providers::selection(store, input.agent)?
     {
