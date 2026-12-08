@@ -157,6 +157,9 @@ impl Backend {
         if let Some(result) = crate::agent_instructions::handle(&self.store, channel, &payload) {
             return result;
         }
+        if let Some(result) = crate::tasks::handle(&self.ob, channel, &payload) {
+            return result;
+        }
         if let Some(result) = crate::conversation_reads::handle(&self.ob, channel, &payload) {
             return result;
         }

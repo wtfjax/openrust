@@ -278,7 +278,12 @@ fn set_reaction(ob: &Ob, p: &Value) -> Result<Value, String> {
 fn can_pin(m: &Message) -> bool {
     matches!(
         m.role.as_str(),
-        "user" | "agent" | "assistant" | "error" | crate::routines::ROUTINE_ROLE
+        "user"
+            | "agent"
+            | "assistant"
+            | "error"
+            | crate::tasks::REPORT_KIND
+            | crate::routines::ROUTINE_ROLE
     )
 }
 

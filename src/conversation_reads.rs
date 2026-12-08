@@ -119,7 +119,7 @@ pub fn read_state(ob: &Ob, agent: &str) -> Value {
 }
 
 fn read_state_in(ob: &Ob, agent: &str, messages: &[Value]) -> Value {
-    if ob.store.agent(agent).is_none() {
+    if crate::tasks::lane_agent(&ob.store, agent).is_none() {
         return json!({ "unreadCount": 0, "firstUnreadMessageId": Value::Null, "throughMessageId": Value::Null });
     }
     let latest = messages
@@ -151,15 +151,22 @@ fn message_exists(store: &Store, agent: &str, id: &str) -> bool {
 }
 
 fn invalidated(ob: &Ob, agent: &str) {
+    // A task's read cursor changes go out as agent-thread-reads-changed, by its caller.
+    if crate::tasks::task(&ob.store, agent).is_some() {
+        return;
+    }
     let revision = ob.snapshot(agent)["revision"].clone();
     ob.event(json!({ "type": "conversation-invalidated", "agentId": agent, "revision": revision }));
 }
 
+/// markThreadRead for a chat or a task's lane.
+pub fn mark_lane_read(ob: &Ob, lane: &str, through: Option<&str>) -> Result<Value, String> {
+    mark_read(ob, lane, through)
+}
+
 /// ConversationReader.markRead: the cursor never moves back.
 fn mark_read(ob: &Ob, agent: &str, through: Option<&str>) -> Result<Value, String> {
-    ob.store
-        .agent(agent)
-        .ok_or_else(|| format!("Unknown agent: {agent}"))?;
+    crate::tasks::lane_agent(&ob.store, agent).ok_or_else(|| format!("Unknown agent: {agent}"))?;
     let messages = messages_of(ob, agent);
     let previous = read_state_in(ob, agent, &messages)["throughMessageId"]
         .as_str()
@@ -229,9 +236,19 @@ fn delete_message(ob: &Ob, p: &Value) -> Result<Value, String> {
         Some(t) => Some(required(t, "taskId", IDENTIFIER_LIMIT)?),
     };
     let not_found = || "This message is not in the chat.".to_string();
-    if ob.store.agent(&agent).is_none() || task.is_some() {
+    if ob.store.agent(&agent).is_none() {
         return Err(not_found());
     }
+    // A task's message is kept under the task's lane.
+    let owner = agent.clone();
+    let agent = match &task {
+        Some(t) => {
+            crate::tasks::require(&ob.store, &owner, t)
+                .map_err(|_| not_found())?
+                .id
+        }
+        None => agent,
+    };
     let message = crate::message_marks::message(&ob.store, &agent, &message_id)
         .filter(|m| m.role != "tool")
         .ok_or_else(not_found)?;
@@ -262,8 +279,11 @@ fn delete_message(ob: &Ob, p: &Value) -> Result<Value, String> {
             );
         }
     }
-    ob.event(json!({ "type": "conversation", "snapshot": ob.snapshot(&agent) }));
-    ob.event(json!({ "type": "message-pins-changed", "agentId": agent }));
+    match crate::tasks::task(&ob.store, &agent) {
+        Some(t) => crate::tasks::conversation(ob, &t),
+        None => ob.event(json!({ "type": "conversation", "snapshot": ob.snapshot(&agent) })),
+    }
+    ob.event(json!({ "type": "message-pins-changed", "agentId": owner }));
     Ok(Value::Null)
 }
 

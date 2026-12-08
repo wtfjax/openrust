@@ -1,6 +1,7 @@
-//! Agent runtime: one scheduler thread drains each agent's FIFO queue, one turn
-//! at a time per agent, all agents in parallel. Live turn state is shared with
-//! the UI behind a mutex; the UI only reads it.
+//! Agent runtime: one scheduler thread drains each lane's FIFO queue, one turn at a time per
+//! lane, all lanes in parallel. A lane is an agent's main chat (keyed by the agent id) or one of
+//! its tasks (keyed by the task's thread id); an agent runs at most its task limit of task turns
+//! beside its chat. Live turn state is shared with the UI behind a mutex; the UI only reads it.
 
 use crate::proc::Cancel;
 use crate::providers::{self, Ev, TurnInput};
@@ -52,6 +53,8 @@ pub enum RtEvent {
         status: &'static str,
         error: Option<String>,
         answer: Option<String>,
+        /// The queue kind of the message the turn answered.
+        kind: String,
     },
 }
 
@@ -121,6 +124,16 @@ impl Runtime {
             .cloned()
     }
 
+    /// The lane running a turn.
+    pub fn lane_of_turn(&self, turn_id: &str) -> Option<String> {
+        self.live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .find(|(_, l)| l.turn_id == turn_id)
+            .map(|(lane, _)| lane.clone())
+    }
+
     pub fn running(&self) -> Vec<String> {
         self.live
             .lock()
@@ -137,14 +150,13 @@ impl Runtime {
             let dv = self.store.data_version();
             if dv != last_data_version {
                 last_data_version = dv;
+                // close_task from a bridge stops the task's running turn.
+                crate::tasks::stop_requested(&self, &self.store);
                 self.changed();
             }
             let busy: Vec<String> = self.running();
             for agent in self.store.agents() {
-                if agent.paused
-                    || busy.contains(&agent.id)
-                    || !crate::agent_duplicate::may_drain(&agent.id)
-                {
+                if agent.paused || !crate::agent_duplicate::may_drain(&agent.id) {
                     continue;
                 }
                 // followUsageLimit: move to a backup model or back before draining.
@@ -156,28 +168,26 @@ impl Runtime {
                     crate::usage_limits::announce_held(&agent);
                     continue;
                 }
-                if let Some(item) = self.store.claim_next(&agent.id) {
-                    crate::usage_limits::try_started(&agent);
-                    let rt = self.clone();
-                    self.live.lock().unwrap_or_else(|e| e.into_inner()).insert(
-                        agent.id.clone(),
-                        Live {
-                            started: Instant::now(),
-                            turn_id: format!("turn-{}", item.id),
-                            item_id: item.id,
-                            kind: item.kind.clone(),
-                            text: String::new(),
-                            thought: String::new(),
-                            tools: Vec::new(),
-                            notes: Vec::new(),
-                            cancel: Cancel::default(),
-                            limit: None,
-                        },
-                    );
-                    (self.repaint)(RtEvent::TurnStarted {
-                        agent_id: agent.id.clone(),
-                    });
-                    std::thread::spawn(move || rt.run_item(item));
+                if !busy.contains(&agent.id) {
+                    if let Some(item) = self.store.claim_next(&agent.id) {
+                        self.begin(&agent, item);
+                    }
+                }
+                // Task lanes: up to the agent's task limit at once (DrainScheduler "task-limit").
+                let tasks = crate::tasks::open(&self.store, &agent.id);
+                let limit = crate::tasks::limit(&agent) as usize;
+                let mut running = tasks.iter().filter(|t| self.is_running(&t.id)).count();
+                for t in &tasks {
+                    if running >= limit {
+                        break;
+                    }
+                    if self.is_running(&t.id) {
+                        continue;
+                    }
+                    if let Some(item) = self.store.claim_next(&t.id) {
+                        self.begin(&agent, item);
+                        running += 1;
+                    }
                 }
             }
             let (lock, cv) = &self.wake;
@@ -190,6 +200,37 @@ impl Runtime {
             }
             *woke = false;
         }
+    }
+
+    fn is_running(&self, lane: &str) -> bool {
+        self.live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(lane)
+    }
+
+    /// Starts a claimed item's turn in its lane.
+    fn begin(self: &Arc<Self>, agent: &crate::store::Agent, item: QueueItem) {
+        crate::usage_limits::try_started(agent);
+        let rt = self.clone();
+        let lane = item.agent_id.clone();
+        self.live.lock().unwrap_or_else(|e| e.into_inner()).insert(
+            lane.clone(),
+            Live {
+                started: Instant::now(),
+                turn_id: format!("turn-{}", item.id),
+                item_id: item.id,
+                kind: item.kind.clone(),
+                text: String::new(),
+                thought: String::new(),
+                tools: Vec::new(),
+                notes: Vec::new(),
+                cancel: Cancel::default(),
+                limit: None,
+            },
+        );
+        (self.repaint)(RtEvent::TurnStarted { agent_id: lane });
+        std::thread::spawn(move || rt.run_item(item));
     }
 
     fn with_live(&self, agent_id: &str, f: impl FnOnce(&mut Live)) {
@@ -207,8 +248,9 @@ impl Runtime {
     }
 
     fn run_item(self: Arc<Self>, item: QueueItem) {
+        // `id` is the lane: the agent's chat, or one of its tasks with the task's own session.
         let id = item.agent_id.clone();
-        let Some(mut agent) = self.store.agent(&id) else {
+        let Some((mut agent, task)) = crate::tasks::lane_agent(&self.store, &id) else {
             self.store.finish_item(item.id);
             self.live
                 .lock()
@@ -216,6 +258,7 @@ impl Runtime {
                 .remove(&id);
             return;
         };
+        let owner = agent.id.clone();
         let turn_model = agent.model.clone();
         if agent.model == "default" {
             agent.model.clear();
@@ -233,6 +276,11 @@ impl Runtime {
             crate::workflow_runs::ROLE => (
                 crate::routines::ROUTINE_ROLE,
                 crate::workflow_runs::prompt(&self.store, &item.author, &item.content),
+            ),
+            crate::tasks::BRIEF_KIND => ("agent", crate::tasks::brief_prompt(&item.content)),
+            crate::tasks::REPORT_KIND => (
+                crate::tasks::REPORT_KIND,
+                crate::tasks::report_prompt(&self.store, &item.author, &item.content),
             ),
             _ => ("user", item.content.clone()),
         };
@@ -270,6 +318,8 @@ impl Runtime {
             history,
             mcp_exe: self.mcp_exe.clone(),
             attachments: attached,
+            lane: task.as_ref().map(|t| t.id.clone()),
+            turn_id: self.live(&id).map(|l| l.turn_id).unwrap_or_default(),
         };
         let store = self.store.clone();
         let mut sink = |ev: Ev| match ev {
@@ -277,7 +327,10 @@ impl Runtime {
             Ev::Thought(t) => self.with_live(&id, |l| l.thought.push_str(&t)),
             Ev::Tool(t) => self.with_live(&id, |l| l.tools.push(t)),
             Ev::Note(t) => self.with_live(&id, |l| l.notes.push(t)),
-            Ev::Session(s) => store.set_session(&id, Some(&s)),
+            Ev::Session(s) => match &task {
+                Some(t) => crate::tasks::set_session(&store, &t.id, Some(&s)),
+                None => store.set_session(&id, Some(&s)),
+            },
             Ev::UsageLimit(r) => self.with_live(&id, |l| l.limit = Some(r)),
         };
         let result = providers::run_turn(&input, &mut sink, &cancel);
@@ -367,8 +420,10 @@ impl Runtime {
             .unwrap_or_default();
         self.version.fetch_add(1, Ordering::SeqCst);
         match limit {
-            Some(resets_at) => crate::usage_limits::reached(&id, resets_at, Some(&turn_model)),
-            None if status == "completed" => crate::usage_limits::completed(&id, Some(&turn_model)),
+            Some(resets_at) => crate::usage_limits::reached(&owner, resets_at, Some(&turn_model)),
+            None if status == "completed" => {
+                crate::usage_limits::completed(&owner, Some(&turn_model))
+            }
             None => {}
         }
         (self.repaint)(RtEvent::TurnEnded {
@@ -378,6 +433,7 @@ impl Runtime {
             status,
             error,
             answer,
+            kind: item.kind.clone(),
         });
         self.notify();
     }
@@ -421,13 +477,14 @@ impl Runtime {
             .map(|l| l.turn_id)
             .unwrap_or_default();
         self.version.fetch_add(1, Ordering::SeqCst);
-        crate::usage_limits::reached(id, resets_at, Some(turn_model));
+        crate::usage_limits::reached(&agent.id, resets_at, Some(turn_model));
         (self.repaint)(RtEvent::TurnEnded {
             agent_id: id.to_string(),
             turn_id,
             item_id: item.id,
             status: "interrupted",
             error: None,
+            kind: item.kind.clone(),
             answer: None,
         });
         self.changed();

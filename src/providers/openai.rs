@@ -19,7 +19,7 @@ pub fn build_messages(input: &TurnInput) -> Vec<Value> {
     })];
     for m in &input.history {
         let role = match m.role.as_str() {
-            "user" | "agent" => "user",
+            "user" | "agent" | crate::tasks::REPORT_KIND => "user",
             "assistant" => "assistant",
             _ => continue,
         };

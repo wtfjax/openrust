@@ -207,11 +207,22 @@ pub struct TurnInput<'a> {
     pub mcp_exe: Option<PathBuf>,
     /// The message's files (already listed in the prompt): Codex and ACP also get them as input items.
     pub attachments: Vec<crate::attachments::Stored>,
+    /// The task this turn runs in (its lane), when it is not the agent's main chat.
+    pub lane: Option<String>,
+    /// The turn's id, which keys the bridge's retried tool calls.
+    pub turn_id: String,
 }
 
 impl TurnInput<'_> {
     pub fn mcp_args(&self) -> Vec<String> {
-        vec!["mcp".into(), "--agent".into(), self.agent.id.clone()]
+        let mut args = vec!["mcp".into(), "--agent".into(), self.agent.id.clone()];
+        if !self.turn_id.is_empty() {
+            args.extend(["--turn".into(), self.turn_id.clone()]);
+        }
+        if let Some(lane) = &self.lane {
+            args.extend(["--lane".into(), lane.clone()]);
+        }
+        args
     }
 }
 

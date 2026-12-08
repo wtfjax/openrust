@@ -78,6 +78,8 @@ pub fn ask(args: &[String]) -> i32 {
         history,
         mcp_exe: persistent.then(|| std::env::current_exe().ok()).flatten(),
         attachments: Vec::new(),
+        lane: None,
+        turn_id: String::new(),
     };
     let mut out = std::io::stdout();
     let mut last_session = None;

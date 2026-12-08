@@ -106,7 +106,7 @@ fn record_finished(ob: &Ob, it: &Item, edit_id: &str, outcome: Value) {
 }
 
 fn changed(ob: &Ob, agent: &str) {
-    ob.event(json!({ "type": "queue-changed", "snapshot": ob.queue(agent) }));
+    ob.queue_changed(agent);
 }
 
 /// MailboxStore.updateQueuedMessage: new text for a queued message.
@@ -339,11 +339,16 @@ fn reorder(ob: &Ob, p: &Value) -> Result<Value, String> {
     }
     let agent = require(&p["agentId"], "agentId", 128)?;
     let ids = id_list(&p["deliveryIds"], "delivery ids", REORDER_LIMIT)?;
-    if p.get("taskId").is_some() {
-        require(&p["taskId"], "taskId", 128)?;
-        // OpenRust has no tasks, so no task queue holds these messages.
-        return Err(STALE.into());
-    }
+    // A task's queue is kept under the task's lane.
+    let agent = match p.get("taskId") {
+        Some(t) => {
+            let task = require(t, "taskId", 128)?;
+            crate::tasks::require(&ob.store, &agent, &task)
+                .map_err(|_| STALE.to_string())?
+                .id
+        }
+        None => agent,
+    };
     let queued: Vec<(i64, bool)> = {
         let db = ob.store.db();
         let mut st = db

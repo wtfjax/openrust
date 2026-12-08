@@ -548,6 +548,44 @@ pub fn of_queue_item(store: &Store, queue_id: i64) -> Vec<Stored> {
         .unwrap_or_default()
 }
 
+/// The files kept under a lane (a chat or a task).
+pub fn of_lane(store: &Store, lane: &str) -> Vec<Stored> {
+    let db = store.db();
+    let Ok(mut st) = db.prepare(&format!(
+        "SELECT {COLUMNS} FROM attachments WHERE agent_id = ?1"
+    )) else {
+        return vec![];
+    };
+    st.query_map([lane], row)
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default()
+}
+
+/// A sent file's bytes go once no message keeps them, when OpenRust manages them.
+pub fn remove_file_if_unused(store: &Store, path: &Path) {
+    let in_use: bool = store
+        .db()
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM attachments WHERE path = ?1)",
+            [path.to_string_lossy()],
+            |r| r.get(0),
+        )
+        .unwrap_or(true);
+    if !in_use && path.starts_with(transfers_root()) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// draftName: the name of a draft, for the title of a task started with files only.
+pub fn draft_name(id: &str) -> Option<String> {
+    DRAFTS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find(|d| d.id == id)
+        .map(|d| d.name.clone())
+}
+
 /// The attachment summaries a message carries, by its `q<id>` message id.
 pub fn summaries_for_message(store: &Store, ext_id: Option<&str>) -> Vec<Value> {
     match ext_id

@@ -210,6 +210,13 @@ impl Ob {
                 }
                 v
             }
+            // A task report: the agent's own task answers in its chat (senderTaskId opens the tab).
+            crate::tasks::REPORT_KIND => {
+                json!({"id": id, "author": "agent", "source": "agent", "text": m.content, "createdAt": created, "status": "completed",
+                    "senderAgentId": agent.id,
+                    "exchange": {"direction": "incoming", "messageId": id, "senderAgentId": agent.id, "recipientAgentIds": [agent.id],
+                        "replyToMessageId": null, "deliveries": [], "expectsReply": false, "senderTaskId": m.author}})
+            }
             "assistant" => {
                 json!({"id": id, "turnId": turn, "author": "assistant", "source": "assistant", "text": m.content, "createdAt": created, "status": "completed"})
             }
@@ -242,12 +249,15 @@ impl Ob {
         Some(v)
     }
 
-    fn messages(&self, agent: &Agent, live: Option<&Live>) -> Vec<Value> {
-        let rows = self.store.messages(&agent.id, PAGE);
+    fn messages(&self, agent: &Agent, lane: &str, live: Option<&Live>) -> Vec<Value> {
+        let rows = self.store.messages(lane, PAGE);
         let mut out = Vec::with_capacity(rows.len() + 1);
         let mut turn = String::new();
         for m in &rows {
-            if m.role == "user" || m.role == "agent" || m.role == crate::routines::ROUTINE_ROLE {
+            if matches!(
+                m.role.as_str(),
+                "user" | "agent" | crate::tasks::REPORT_KIND | crate::routines::ROUTINE_ROLE
+            ) {
                 turn = format!("turn-m{}", m.id);
             }
             if let Some(v) = self.convert(agent, m, &turn) {
@@ -267,26 +277,34 @@ impl Ob {
                 }));
             }
         }
-        crate::message_marks::decorate(&self.store, &agent.id, &mut out);
+        crate::message_marks::decorate(&self.store, lane, &mut out);
         out
     }
 
+    /// The conversation of a chat (by agent id) or a task (by its thread id).
     pub fn snapshot(&self, agent_id: &str) -> Value {
-        let Some(agent) = self.store.agent(agent_id) else {
+        let Some((agent, task)) = crate::tasks::lane_agent(&self.store, agent_id) else {
             return json!({"agentId": agent_id, "threadId": Value::Null, "activeTurnId": Value::Null, "revision": self.next_revision(), "messages": []});
         };
         let live = self.rt.live(agent_id);
+        let lane = agent_id;
+        let (agent_id, thread) = match &task {
+            Some(t) => (t.agent_id.as_str(), t.id.clone()),
+            None => (lane, format!("thread-{lane}")),
+        };
         json!({
             "agentId": agent_id,
-            "threadId": format!("thread-{agent_id}"),
+            "threadId": thread,
             "activeTurnId": live.as_ref().map(|l| l.turn_id.clone()),
             "revision": self.next_revision(),
-            "messages": self.messages(&agent, live.as_ref()),
+            "messages": self.messages(&agent, lane, live.as_ref()),
         })
     }
 
-    pub fn queue(&self, agent_id: &str) -> Value {
-        let live = self.rt.live(agent_id);
+    pub fn queue(&self, lane: &str) -> Value {
+        let live = self.rt.live(lane);
+        let owner = crate::tasks::owner(&self.store, lane);
+        let agent_id = owner.as_str();
         let mut deliveries = Vec::new();
         if let Some(l) = &live {
             deliveries.push(json!({
@@ -297,12 +315,18 @@ impl Ob {
                 "error": Value::Null, "createdAt": iso(now_ms() - l.started.elapsed().as_millis() as i64),
             }));
         }
-        for (i, q) in self.store.queue(agent_id).iter().enumerate() {
+        for (i, q) in self.store.queue(lane).iter().enumerate() {
             let routine_run = (q.kind == crate::routines::ROUTINE_ROLE)
                 .then(|| crate::routines::run_by_id(&self.store, &q.author))
                 .flatten();
             let sender = if let Some(run) = routine_run {
                 json!({"kind": "routine", "routineId": run.routine_id, "runId": run.id, "routineName": run.routine_name, "scheduledFor": run.scheduled_for})
+            } else if matches!(
+                q.kind.as_str(),
+                crate::tasks::BRIEF_KIND | crate::tasks::REPORT_KIND
+            ) {
+                // The agent's own chat and its task write to each other.
+                json!({"kind": "agent", "agentId": agent_id})
             } else if q.kind == "agent" {
                 match self.store.agent_by_name(&q.author) {
                     Some(a) => json!({"kind": "agent", "agentId": a.id}),
@@ -339,11 +363,47 @@ impl Ob {
                 for a in self.store.agents() {
                     self.event(json!({"type": "queue-changed", "snapshot": self.queue(&a.id)}));
                 }
+                let mut with_tasks: Vec<String> = crate::tasks::all_open(&self.store)
+                    .into_iter()
+                    .map(|t| t.agent_id)
+                    .collect();
+                with_tasks.dedup();
+                for agent in with_tasks {
+                    crate::tasks::changed(self, &agent);
+                }
+            }
+            RtEvent::TurnStarted { agent_id }
+                if crate::tasks::task(&self.store, &agent_id).is_some() =>
+            {
+                if let (Some(t), Some(l)) = (
+                    crate::tasks::task(&self.store, &agent_id),
+                    self.rt.live(&agent_id),
+                ) {
+                    crate::tasks::turn_started(self, &t, &l.turn_id);
+                }
+            }
+            RtEvent::Progress { agent_id }
+                if crate::tasks::task(&self.store, &agent_id).is_some() =>
+            {
+                {
+                    let mut last = self.last_progress.lock().unwrap_or_else(|e| e.into_inner());
+                    let now = Instant::now();
+                    if last
+                        .get(&agent_id)
+                        .is_some_and(|t| now.duration_since(*t) < Duration::from_millis(120))
+                    {
+                        return;
+                    }
+                    last.insert(agent_id.clone(), now);
+                }
+                if let Some(t) = crate::tasks::task(&self.store, &agent_id) {
+                    crate::tasks::turn_progress(self, &t);
+                }
             }
             RtEvent::TurnStarted { agent_id } => {
                 if let Some(l) = self.rt.live(&agent_id) {
                     let origin = match l.kind.as_str() {
-                        "agent" => "agent",
+                        "agent" | crate::tasks::BRIEF_KIND | crate::tasks::REPORT_KIND => "agent",
                         crate::routines::ROUTINE_ROLE | crate::workflow_runs::ROLE => "routine",
                         _ => "user",
                     };
@@ -379,7 +439,8 @@ impl Ob {
             RtEvent::Claimed { agent_id, item_id } => {
                 crate::routines::turn_started(self, item_id);
                 crate::workflow_runs::turn_started(self, item_id);
-                crate::memories::discard_pending(&self.store.db(), &agent_id);
+                let owner = crate::tasks::owner(&self.store, &agent_id);
+                crate::memories::discard_pending(&self.store.db(), &owner);
             }
             RtEvent::TurnEnded {
                 agent_id,
@@ -388,12 +449,19 @@ impl Ob {
                 status,
                 error,
                 answer,
+                kind,
             } => {
+                let lane = agent_id;
+                let task = crate::tasks::task(&self.store, &lane);
+                let agent_id = task
+                    .as_ref()
+                    .map(|t| t.agent_id.clone())
+                    .unwrap_or_else(|| lane.clone());
                 crate::attention::clear_for_turn(self, &agent_id, &turn_id, status == "completed");
                 self.last_progress
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .remove(&agent_id);
+                    .remove(&lane);
                 let finished = crate::memories::finish_turn(
                     &self.store.db(),
                     &agent_id,
@@ -412,6 +480,20 @@ impl Ob {
                     answer.as_deref(),
                     error.clone(),
                 );
+                if let Some(t) = &task {
+                    crate::routines::turn_ended(self, item_id, status, error.clone());
+                    crate::tasks::turn_ended(
+                        self,
+                        t,
+                        &turn_id,
+                        status,
+                        error.as_deref(),
+                        &kind,
+                        answer.as_deref(),
+                    );
+                    crate::turn_state::emit(self);
+                    return;
+                }
                 crate::routines::turn_ended(self, item_id, status, error);
                 if status != "interrupted" {
                     self.turn_completed(&agent_id, &turn_id, status);
@@ -480,7 +562,14 @@ impl Ob {
                 Ok(json!({"queues": queues, "omitted": []}))
             }
             "agent:cancel-queued-message" => {
-                let agent = p["agentId"].as_str().unwrap_or("");
+                let owner = p["agentId"].as_str().unwrap_or("");
+                // A task's delivery runs in the task's lane.
+                let lane = p["deliveryId"]
+                    .as_str()
+                    .and_then(|d| crate::tasks::lane_of_delivery(&self.store, d))
+                    .filter(|l| crate::tasks::owner(&self.store, l) == owner)
+                    .unwrap_or_else(|| owner.to_string());
+                let agent = lane.as_str();
                 if let Some(id) = p["deliveryId"]
                     .as_str()
                     .and_then(|d| d.strip_prefix('q'))
@@ -504,11 +593,21 @@ impl Ob {
                         crate::workflow_runs::delivery_cancelled(self, id);
                     }
                 }
-                self.event(json!({"type": "queue-changed", "snapshot": self.queue(agent)}));
+                self.queue_changed(agent);
                 Ok(Value::Null)
             }
             "agent:interrupt" => {
                 let agent = p["agentId"].as_str().unwrap_or("");
+                // The turn may be one of the agent's tasks.
+                match self.rt.lane_of_turn(p["turnId"].as_str().unwrap_or("")) {
+                    Some(lane)
+                        if crate::tasks::owner(&self.store, &lane) == agent && lane != agent =>
+                    {
+                        self.rt.cancel(&lane);
+                        return Some(Ok(Value::Null));
+                    }
+                    _ => {}
+                }
                 self.rt.cancel(agent);
                 self.turn_completed(agent, p["turnId"].as_str().unwrap_or(""), "interrupted");
                 Ok(Value::Null)
@@ -635,6 +734,7 @@ impl Ob {
 
     fn delete(&self, id: &str) -> Result<Value, String> {
         self.rt.cancel(id);
+        crate::tasks::delete_for_agent(self, id);
         self.store.delete_agent(id);
         crate::sidebar_layout::remove_agent(self, id);
         crate::agent_duplicate::forget(id);
@@ -643,11 +743,10 @@ impl Ob {
         Ok(Value::Null)
     }
 
-    pub(crate) fn send(&self, p: &Value) -> Result<Value, String> {
-        let id = p["agentId"].as_str().unwrap_or("");
-        let text = p["text"].as_str().unwrap_or("").trim();
-        if self.store.agent(id).is_none() {
-            return Err("Agente não encontrado.".into());
+    /// parseSendMessage.
+    pub(crate) fn parse_send(&self, p: &Value) -> Result<SendInput, String> {
+        if !p.is_object() {
+            return Err("Invalid send message request.".into());
         }
         let draft_ids: Vec<String> = match p.get("attachmentDraftIds") {
             None | Some(Value::Null) => Vec::new(),
@@ -663,15 +762,59 @@ impl Ob {
             }
             Some(_) => return Err("Invalid attachment drafts.".into()),
         };
-        if text.is_empty() && draft_ids.is_empty() {
+        let text = p["text"].as_str().ok_or("text is required.")?;
+        if crate::js::len(text) > 100_000 {
+            return Err("Message is too long.".into());
+        }
+        if crate::js::trim(text).is_empty() && draft_ids.is_empty() {
             return Err("A message or attachment is required.".into());
         }
+        let optional_id = |key: &str, error: &str| -> Result<Option<String>, String> {
+            match p.get(key) {
+                None => Ok(None),
+                Some(v) => v
+                    .as_str()
+                    .filter(|s| !s.is_empty() && crate::js::len(s) <= 128)
+                    .map(|s| Some(s.to_string()))
+                    .ok_or_else(|| error.to_string()),
+            }
+        };
+        let client_message_id = optional_id("clientMessageId", "Invalid client message id.")?;
+        let task_id = optional_id("taskId", "Invalid task id.")?;
+        let agent_id = p["agentId"]
+            .as_str()
+            .filter(|s| !crate::js::trim(s).is_empty())
+            .ok_or("agentId is required.")?;
+        if crate::js::len(agent_id) > 128 {
+            return Err("agentId is too long.".into());
+        }
+        Ok(SendInput {
+            agent_id: agent_id.to_string(),
+            text: text.to_string(),
+            draft_ids,
+            client_message_id,
+            task_id,
+        })
+    }
+
+    pub(crate) fn send(&self, p: &Value) -> Result<Value, String> {
+        let input = self.parse_send(p)?;
+        let id = input.agent_id.as_str();
+        let text = input.text.trim();
+        if self.store.agent(id).is_none() {
+            return Err("Agente não encontrado.".into());
+        }
+        // A message to a task goes to the task's own lane (requireOpen).
+        let lane = match &input.task_id {
+            Some(task) => crate::tasks::require_open(&self.store, id, task)?.id,
+            None => id.to_string(),
+        };
         let reply = crate::message_marks::reply_target(p)?;
-        let drafts = crate::attachments::take_drafts(&draft_ids)?;
+        let drafts = crate::attachments::take_drafts(&input.draft_ids)?;
         crate::attention::user_message(self, id);
         crate::usage_limits::retry(id);
-        let qid = self.store.enqueue(id, "Você", "user", text);
-        match crate::attachments::commit(&self.store, id, qid, &drafts) {
+        let qid = self.store.enqueue(&lane, "Você", "user", text);
+        match crate::attachments::commit(&self.store, &lane, qid, &drafts) {
             Ok(committed) => {
                 crate::attachments::rewrite_queue_text(&self.store, qid, &drafts, &committed)
             }
@@ -685,17 +828,34 @@ impl Ob {
         }
         let position = self
             .store
-            .queue(id)
+            .queue(&lane)
             .iter()
             .position(|q| q.id == qid)
             .map(|i| i + 1);
-        self.event(json!({"type": "queue-changed", "snapshot": self.queue(id)}));
+        self.queue_changed(&lane);
         self.rt.notify();
         Ok(json!({
             "messageId": format!("q{qid}"),
             "deliveries": [{"id": format!("q{qid}"), "recipientAgentId": id, "status": "queued", "position": position}],
         }))
     }
+
+    /// queue-changed for a chat; the task list for a task (whose queue is part of the task).
+    pub(crate) fn queue_changed(&self, lane: &str) {
+        match crate::tasks::task(&self.store, lane) {
+            Some(t) => crate::tasks::changed(self, &t.agent_id),
+            None => self.event(json!({"type": "queue-changed", "snapshot": self.queue(lane)})),
+        }
+    }
+}
+
+/// SendMessageInput.
+pub(crate) struct SendInput {
+    pub agent_id: String,
+    pub text: String,
+    pub draft_ids: Vec<String>,
+    pub client_message_id: Option<String>,
+    pub task_id: Option<String>,
 }
 
 /// The chat's thread id, as the agent summary gives it (the provider session when there is one).

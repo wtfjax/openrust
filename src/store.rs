@@ -195,6 +195,7 @@ fn migrate(conn: &Connection) {
     crate::turn_state::migrate(conn);
     crate::usage_limits::migrate(conn);
     crate::attachments::migrate(conn);
+    crate::tasks::migrate(conn);
     crate::conversation_reads::migrate(conn);
 }
 

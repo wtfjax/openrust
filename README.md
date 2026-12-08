@@ -54,6 +54,9 @@ não mostra dados de exemplo:
 - **Provedores**: Claude Code, Codex e agentes ACP (Gemini CLI, OpenCode, Cursor, Cline, Kimi, Devin,
   GitHub Copilot, Mistral Vibe, Hermes e ACP personalizado).
 - **Detecção real** dos CLIs instalados e das versões. O seletor de modelos mostra só os provedores instalados.
+- **Tarefas (tópicos)**: conversas paralelas do agente em abas, até 4 rodando ao mesmo tempo ao lado do chat
+  principal. O próprio agente pode abrir tarefas (`start_task`), mandar continuações (`message_task`) e
+  fechá-las (`close_task`); a resposta final de cada tarefa volta ao chat principal como relatório.
 - **Fila FIFO por agente**, à prova de falhas: se o app fechar no meio de um turno, o item volta para a fila.
 - **Perguntas e aprovações** no cartão "precisa de você" do OpenBot: as perguntas e a aprovação de plano do
   Claude, as aprovações de comando e de arquivo do Codex ("Perguntar antes") e as gravações fora da pasta no
@@ -134,55 +137,118 @@ openrust agents
 ## Progresso do port
 
 > [!NOTE]
-> **O port está em andamento e foi publicado para que qualquer pessoa possa continuar.** O app abre, todas as
-> telas do OpenBot aparecem e os recursos listados acima funcionam de verdade. Muitos outros recursos ainda não
-> têm backend em Rust: a tela abre, mas nada acontece.
+> **O port está em andamento e foi publicado para que qualquer pessoa possa acompanhar ou continuar.** O app abre,
+> todas as telas do OpenBot aparecem e os recursos listados em "O que funciona" rodam de verdade, em Rust.
+> Muitos outros recursos ainda não têm backend em Rust: a tela abre, mas a ação não faz nada (ou responde vazio).
 
-### Onde estamos
+### Resumo
 
-O contrato entre a interface e o backend do OpenBot tem **1004 canais IPC**
-(`packages/contracts/src/ipc-endpoints.ts`). Portar o OpenBot é responder a cada um deles em Rust.
+| | |
+|---|---|
+| Canais IPC do OpenBot respondidos em Rust | **293 de 1004 (29%)** |
+| Fase atual | **Fase 2 de 4: portar o backend, canal por canal** |
+| Interface | 100% a original do OpenBot (SolidJS), sem telas inventadas |
+| Backend em Node/Electron restante | nenhum: o que não foi portado cai num backend de pré-visualização vazio, só para a tela abrir |
+| Testes automáticos | 82 testes em Rust (`cargo test`), mais unidades conferidas com o rust-anything ([docs/PORTED.md](docs/PORTED.md)) |
+| Plataforma testada | Windows 11 (WebView2). Linux e macOS compilam pelo Tauri, mas ainda não foram testados |
 
-**280 de 1004 canais (28%) já respondem em Rust.** O andamento canal por canal está em
-[docs/COVERAGE.md](docs/COVERAGE.md), gerado por `bun ui/coverage.ts`.
+### As fases do projeto
 
-| Área | Em Rust | Faltam |
-|---|---:|---:|
-| `agent` (agentes, conversa, fila, rotinas, memórias, pastas, perguntas, anexos…) | 114 | 90 |
-| `app` | 37 | 37 |
-| `servers` | 7 | 48 |
-| `host-admin` | 7 | 47 |
-| `messaging` (Slack, Discord, Telegram, WhatsApp…) | 4 | 60 |
-| `provider-admin` | 1 | 43 |
-| `browser` (navegador embutido) | 4 | 35 |
-| `voice` | 0 | 34 |
-| demais áreas (`auth`, `email`, `vault`, `github-connector`, `agent-import`…) | 106 | 330 |
+1. **Fase 1: a base (concluída).**
+   - Binário Rust com Tauri no lugar do Electron e do backend em Node.
+   - A interface original do OpenBot compilada sem alterações (`ui/build.mjs`) e embutida no `.exe`.
+   - O preload original do OpenBot ligado ao Rust por um shim (`ui/electron-shim.ts` → `invoke("openbot_ipc")`).
+   - Banco SQLite (WAL), fila FIFO por agente, provedores (Claude Code, Codex, ACP, OpenAI) e o servidor MCP.
+   - Telemetria e serviços de nuvem do OpenBot desligados.
+2. **Fase 2: portar o backend, canal por canal (em andamento, 29%).**
+   - Cada área de canais do contrato IPC do OpenBot é lida no código original e reescrita em Rust com as mesmas
+     regras, limites, mensagens de erro, formato de dados e eventos.
+   - Já portadas: agentes, conversa, fila, tarefas, rotinas, memórias, anexos, armazenamento, fluxos de trabalho,
+     perguntas e aprovações, limites de uso, skills, Loja, preferências e outras (lista completa abaixo).
+3. **Fase 3: integrações (não começada).**
+   - Mensageiros (Slack, Discord, Telegram, WhatsApp), e-mail, navegador embutido, Computer Use, voz, cofre de
+     senhas e conectores (GitHub, 1Password, Bitwarden).
+4. **Fase 4: desempenho e acabamento (parcial).**
+   - Meta: abrir em menos de 1 segundo e usar muito menos memória que o OpenBot.
+   - Já feito: backend com cerca de 7,5 MB de RAM, `.exe` de 22 MB, reabrir da bandeja em 0,1 a 0,4 s.
+   - Falta: decidir entre manter a interface original no WebView2 (que é a maior parte da memória e do tempo de
+     abertura) ou reescrevê-la de forma nativa; testar Linux e macOS; instalador e atualização automática.
 
-O que cada parte já em Rust faz, com as lacunas de cada uma, está em [docs/ROADMAP.md](docs/ROADMAP.md).
+### Canais por área
 
-### O que falta
+| Área | Em Rust | Faltam | Situação |
+|---|---:|---:|---|
+| `agent` (agentes, conversa, fila, tarefas, rotinas, memórias, pastas, perguntas, anexos…) | 127 | 77 | quase tudo do chat; faltam canais compartilhados, regras de notificação, perfis de navegador, modelos de agente, voz |
+| `app` | 37 | 37 | informações, links, preferências, status dos provedores; faltam diagnósticos, exportações e ajustes avançados |
+| `workflows` | 27 | 5 | armazenamento, versões, pastas e o motor de execução completos |
+| `skills` | 11 | 5 | instalar, remover, ligar/desligar, catálogo |
+| `events`, `routine-feed`, `routine-results` | 19 | 0 | completos |
+| `storage` | 6 | 7 | uso, disco, apagar, limpar, abrir |
+| `servers` | 7 | 48 | só o servidor "Local"; faltam servidores MCP configuráveis e servidores de equipe |
+| `host-admin` | 7 | 47 | personalidade, fuso, limite de memória; o resto ainda não fica salvo |
+| `provider-admin` | 1 | 43 | contas e pools de provedores não começados |
+| `messaging` (Slack, Discord, Telegram, WhatsApp…) | 4 | 60 | não começado (Fase 3) |
+| `browser`, `browser-dock` (navegador embutido) | 4 | 42 | não começado (Fase 3) |
+| `voice` | 0 | 34 | não começado (Fase 3) |
+| `email` | 2 | 25 | não começado (Fase 3) |
+| `vault`, `password-managers`, conectores | 4 | 58 | não começado (Fase 3) |
+| demais áreas (`auth`, `host`, `update`, `agent-import`, `terminal`, `computer-use`…) | 37 | 223 | parte é nuvem do OpenBot, que não será portada |
+
+A lista canal por canal, com cada canal que falta, está em [docs/COVERAGE.md](docs/COVERAGE.md) (gerada por
+`bun ui/coverage.ts`). O que cada área já em Rust faz, com as lacunas de cada uma, está em
+[docs/ROADMAP.md](docs/ROADMAP.md).
+
+### O que já foi convertido para Rust, em detalhe
+
+| Recurso | O que funciona | Módulos |
+|---|---|---|
+| Agentes | criar, editar, apagar, duplicar (com pasta, memórias e rotinas), foto, pastas da barra lateral, fixar, ocultar, níveis de notificação | `ob.rs`, `agent_duplicate.rs`, `sidebar*.rs` |
+| Conversa | histórico paginado, lidas e não lidas, apagar mensagem, buscar, limpar contexto, reações, mensagens fixadas, responder citando | `ob.rs`, `conversation_reads.rs`, `message_marks.rs` |
+| Fila e turnos | fila FIFO por agente à prova de falhas, editar, reordenar e cancelar mensagens, interromper, repetir turno com falha, estado dos turnos | `runtime.rs`, `queue_controls.rs`, `turn_state.rs` |
+| **Tarefas (tópicos)** | conversas paralelas do agente: abrir, renomear, ramificar a partir de uma resposta, parar, arquivar, reabrir, apagar, lidas; até 4 ao mesmo tempo ao lado do chat principal. O agente também cria tarefas sozinho com `start_task`, `message_task` e `close_task`, e a resposta final volta ao chat principal como relatório da tarefa, com o mesmo texto do OpenBot | `tasks.rs`, `mcp.rs` |
+| Provedores | Claude Code (stream-json e protocolo de controle), Codex (`app-server`), agentes ACP, endpoints OpenAI; detecção real dos CLIs e modelos | `providers/`, `status.rs`, `detect.rs` |
+| Perguntas e aprovações | cartão "precisa de você": perguntas e plano do Claude, aprovações do Codex, gravações fora da pasta no modo restrito | `attention.rs` |
+| Limite de uso | detecção do limite, volta para a fila, modelos reserva, espera até o reinício, anéis de uso de 5 h e semanal | `usage_limits.rs`, `usage.rs` |
+| Memórias | memórias do agente com busca FTS5, limite de 8192 bytes, ferramentas MCP `remember`, `forget_memory` etc. | `memories.rs` |
+| Rotinas | horários idênticos aos do OpenBot (600 casos comparados), execuções, execuções perdidas, feed .ics | `routines.rs`, `schedule.rs`, `routine_feed.rs` |
+| Fluxos de trabalho | editor salvo com versões, pastas e o motor de execução (laços, condições, aprovações, gatilhos agendados) | `workflows.rs`, `workflow_*.rs` |
+| Arquivos e anexos | painel de arquivos do agente com pré-visualização (HTML, PDF, markdown, imagem), anexos no chat, `Shared/Transfers/`, download em ZIP | `workspace_files.rs`, `attachments.rs` |
+| Armazenamento | uso por máquina, agente e conversa, espaço em disco, limpar caches e logs | `storage.rs` |
+| Skills e Loja | catálogo real do OpenBot (29 agentes, 41 skills, 259 apps), instalar agentes e skills | `marketplace.rs`, `skills.rs` |
+| Configurações | preferências do app e de cada agente, padrões, personalidade, fuso, pastas extras e excluídas | `prefs.rs`, `agent_admin.rs`, `agent_folders.rs` |
+| App | bandeja, iniciar ao entrar, uma instância, GPU opcional, sem telemetria | `tray.rs`, `main.rs`, `app_channels.rs` |
+
+### O que ainda falta, em detalhe
 
 Em ordem de prioridade:
 
-1. **Restante dos canais `agent:*`**:
-   - tarefas;
-   - gravações de voz como anexo;
-   - canais compartilhados entre agentes;
-   - regras de notificação;
-   - perfis de navegador e proxies;
-   - modelos de agente;
-   - compactar contexto, gerar perfil e escolher vozes.
+1. **Restante dos canais `agent:*`** (77 canais):
+   - canais compartilhados entre agentes (`agent:channels:*`, memórias, pastas e rotinas de canal);
+   - regras de notificação (`agent:notification-rules:*`);
+   - perfis de navegador e proxies (`agent:admin:*-browser-*`);
+   - modelos de agente (publicar e pré-visualizar);
+   - compactar contexto (do chat e das tarefas), gerar perfil, pergunta lateral, escolher vozes;
+   - esperas (`agent:cancel-wait`), links entre mensagens, aprovações de mídia e de créditos.
 2. **Falhas de provedor**: trocar de modelo também quando o provedor falha por outro motivo (login recusado,
-   saldo gasto) e distribuir agentes entre várias contas do mesmo provedor.
+   saldo gasto) e distribuir agentes entre várias contas do mesmo provedor (`provider-admin:*`).
 3. **Administração**: `host-admin:*` e `provider-admin:*`. Alguns desses ajustes ainda não ficam salvos
    depois de reiniciar o app.
-4. **Integrações**: mensageiros (Slack, Discord, Telegram, WhatsApp), e-mail, navegador embutido, Computer Use,
-   voz, cofre de senhas e conectores (GitHub, 1Password).
-5. **Metas de desempenho**: a meta é abrir em menos de 1 segundo e usar muito menos memória que o OpenBot.
-   - O backend em Rust já usa cerca de 7,5 MB.
-   - A maior parte da memória e do tempo de abertura vem do WebView2, que roda a interface original.
-   - Chegar à meta exige decidir entre manter a interface original no WebView2 ou reescrever a interface de
-     forma nativa. Essa decisão ainda está aberta.
+4. **Servidores MCP configuráveis** (`servers:mcp:*`) e manter o `codex app-server` e o processo ACP abertos
+   entre turnos (hoje cada turno abre um processo novo).
+5. **Integrações (Fase 3)**: mensageiros, e-mail, navegador embutido, Computer Use, voz, cofre de senhas e
+   conectores.
+6. **Notificações nativas**, "Impedir suspensão" e a confirmação ao fechar com agentes trabalhando.
+7. **Desempenho (Fase 4)**: a decisão entre WebView2 e interface nativa, e os testes em Linux e macOS.
+
+Lacunas conhecidas nas partes já portadas:
+
+- Anexos: miniaturas e thumbhash não são calculadas; gravações de voz como rascunho não existem; cancelar uma
+  mensagem na fila deixa os arquivos dela em `Transfers/`; os anexos das tarefas não entram no armazenamento por conversa.
+- Tarefas: a compactação de contexto das tarefas e os pedidos de outros agentes que esperam pelo resultado de
+  uma tarefa ainda não existem.
+- Memórias: faltam as linhas "memória salva" na conversa, a revisão em segundo plano e ocultar segredos.
+- Fluxos: faltam notificações do sistema, etapas de imagem e saídas por mensageiros.
+- Perguntas: faltam perguntas de MCP (elicitations), cofre e assumir o navegador.
 
 Não serão portados, por decisão do projeto: **os serviços de nuvem do OpenBot**. O OpenRust não envia nada para
 os servidores do OpenBot: nada de análise de uso, conta, créditos, recibos da loja, relay de webhooks, relay NEAR

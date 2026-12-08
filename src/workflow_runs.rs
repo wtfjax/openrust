@@ -1730,6 +1730,8 @@ fn generate(
         history: Vec::new(),
         mcp_exe: None,
         attachments: Vec::new(),
+        lane: None,
+        turn_id: String::new(),
     };
     crate::providers::run_turn(&input, &mut |_| {}, cancel).map_err(|e| {
         let e = js_trim(&e).to_string();

@@ -5,7 +5,8 @@ use crate::store::Store;
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 
-pub fn serve(agent_id: &str) -> i32 {
+/// `lane` is the task the turn runs in, `turn` its id (both empty for a plain bridge).
+pub fn serve(agent_id: &str, lane: Option<&str>, turn: &str) -> i32 {
     let store = match Store::open(&crate::paths::database()) {
         Ok(s) => s,
         Err(e) => {
@@ -23,9 +24,11 @@ pub fn serve(agent_id: &str) -> i32 {
         let Some(id) = msg.get("id").cloned() else {
             continue;
         }; // notifications need no reply
-        let reply = match handle(
+        let reply = match handle_turn(
             &store,
             agent_id,
+            lane,
+            turn,
             msg["method"].as_str().unwrap_or(""),
             &msg["params"],
         ) {
@@ -39,7 +42,19 @@ pub fn serve(agent_id: &str) -> i32 {
     0
 }
 
+#[cfg(test)]
 pub fn handle(store: &Store, me: &str, method: &str, params: &Value) -> Result<Value, String> {
+    handle_turn(store, me, None, "", method, params)
+}
+
+pub fn handle_turn(
+    store: &Store,
+    me: &str,
+    lane: Option<&str>,
+    turn: &str,
+    method: &str,
+    params: &Value,
+) -> Result<Value, String> {
     match method {
         "initialize" => Ok(json!({
             "protocolVersion": params["protocolVersion"].as_str().unwrap_or("2025-06-18"),
@@ -134,7 +149,13 @@ pub fn handle(store: &Store, me: &str, method: &str, params: &Value) -> Result<V
                     "required": ["memoryId"]
                 }
             }
-        ]})),
+        ]}))
+        .map(|mut list| {
+            if let Some(tools) = list["tools"].as_array_mut() {
+                tools.extend(crate::tasks::tool_definitions());
+            }
+            list
+        }),
         "tools/call" => {
             let args = &params["arguments"];
             let name = params["name"].as_str().unwrap_or("");
@@ -152,6 +173,9 @@ pub fn handle(store: &Store, me: &str, method: &str, params: &Value) -> Result<V
                         json!({"content": [{"type": "text", "text": text}], "isError": is_error}),
                     );
                 }
+            }
+            if let Some((text, is_error)) = crate::tasks::tool(store, me, lane, turn, name, args) {
+                return Ok(json!({"content": [{"type": "text", "text": text}], "isError": is_error}));
             }
             let (text, is_error) = match name {
                 "list_agents" => (list_agents(store, me), false),

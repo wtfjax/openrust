@@ -42,6 +42,7 @@ mod skills;
 mod status;
 mod storage;
 mod store;
+mod tasks;
 mod timezone;
 mod tray;
 mod turn_state;
@@ -64,13 +65,16 @@ fn main() {
     let rest = args.get(1..).unwrap_or_default();
     match args.first().map(String::as_str) {
         Some("mcp") => {
-            let agent = args
-                .iter()
-                .position(|a| a == "--agent")
-                .and_then(|i| args.get(i + 1))
-                .cloned()
-                .unwrap_or_default();
-            std::process::exit(mcp::serve(&agent));
+            let value = |name: &str| {
+                args.iter()
+                    .position(|a| a == name)
+                    .and_then(|i| args.get(i + 1))
+                    .cloned()
+            };
+            let agent = value("--agent").unwrap_or_default();
+            let lane = value("--lane");
+            let turn = value("--turn").unwrap_or_default();
+            std::process::exit(mcp::serve(&agent, lane.as_deref(), &turn));
         }
         Some("--version" | "-V") => {
             attach_console();
