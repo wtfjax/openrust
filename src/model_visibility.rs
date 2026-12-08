@@ -673,7 +673,7 @@ fn is_provider_ref(v: &Value) -> bool {
 }
 
 /// isAgentModel.
-fn is_model_id(v: &Value) -> bool {
+pub(crate) fn is_model_id(v: &Value) -> bool {
     v.as_str().is_some_and(|s| {
         let mut chars = s.chars();
         !s.is_empty()

@@ -147,7 +147,7 @@ openrust agents
 
 | | |
 |---|---|
-| Canais IPC do OpenBot respondidos em Rust | **378 de 1004 (38%)** |
+| Canais IPC do OpenBot respondidos em Rust | **382 de 1004 (38%)** |
 | Fase atual | **Fase 2 de 4: portar o backend, canal por canal** |
 | Interface | 100% a original do OpenBot (SolidJS), sem telas inventadas |
 | Backend em Node/Electron restante | nenhum: o que não foi portado cai num backend de pré-visualização vazio, só para a tela abrir |
@@ -182,7 +182,7 @@ openrust agents
 | Área | Em Rust | Faltam | Situação |
 |---|---:|---:|---|
 | `agent` (agentes, conversa, fila, tarefas, rotinas, memórias, pastas, perguntas, anexos, notificações, perfis de navegador…) | 162 | 42 | conversa, compactação de contexto e configuração de canais; faltam outros recursos de canais compartilhados, modelos de agente e voz |
-| `app` | 40 | 34 | informações, links, preferências, status dos provedores; faltam diagnósticos, exportações e ajustes avançados |
+| `app` | 44 | 30 | informações, links, preferências, provedor e modelo iniciais, status dos provedores; faltam diagnósticos, exportações e ajustes avançados |
 | `workflows` | 27 | 5 | armazenamento, versões, pastas e o motor de execução completos |
 | `skills` | 11 | 5 | instalar, remover, ligar/desligar, catálogo |
 | `events`, `routine-feed`, `routine-results` | 19 | 0 | completos |

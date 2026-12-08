@@ -133,7 +133,62 @@ pub fn save_in(store: &crate::store::Store, channel: &str, value: &Value) {
     store.set_setting(&key(channel), &value.to_string());
 }
 
+const SETUP_STATE: &str = "app:get-setup-state";
+
+pub fn setup_state(store: &crate::store::Store) -> Value {
+    current_in(store, SETUP_STATE).unwrap_or(Value::Null)
+}
+
+fn parse_setup(input: &Value) -> Result<Value, String> {
+    // The upstream onboarding API accepts only the named providers in AGENT_PROVIDERS.
+    const PROVIDERS: &[&str] = &[
+        "codex",
+        "claude",
+        "grok",
+        "opencode",
+        "antigravity",
+        "cursor",
+        "cline",
+        "pi",
+        "muse",
+        "inception",
+        "deepseek",
+        "openrouter",
+        "hermes",
+        "acp",
+        "kimi",
+        "devin",
+        "copilot",
+        "mistral",
+    ];
+    let input = input.as_object().ok_or("Setup input is required.")?;
+    let provider = input
+        .get("preferredProvider")
+        .and_then(Value::as_str)
+        .filter(|id| PROVIDERS.contains(id))
+        .ok_or("Unknown provider.")?;
+    let model = input
+        .get("preferredModel")
+        .filter(|model| model.is_null() || crate::model_visibility::is_model_id(model))
+        .ok_or("Unknown model.")?;
+    Ok(json!({"completed": true, "preferredProvider": provider, "preferredModel": model}))
+}
+
+fn save_setup(b: &Backend, input: &Value) -> Result<Value, String> {
+    let state = parse_setup(input)?;
+    // The OpenRust runtime is initialized during startup, independently of this preference.
+    crate::store::Store::set_setting_in(&b.store.db(), &key(SETUP_STATE), &state.to_string())
+        .map_err(|error| error.to_string())?;
+    b.ob.emit_channel("app:setup-state", state.clone());
+    Ok(state)
+}
+
 pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, String>> {
+    match channel {
+        "app:save-setup" => return Some(save_setup(b, p)),
+        "app:get-analytics-default" => return Some(Ok(json!({"enabled": false}))),
+        _ => {}
+    }
     if NO_OP.contains(&channel) {
         return Some(Ok(Value::Null));
     }

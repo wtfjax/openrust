@@ -58,20 +58,37 @@ pub fn sync(b: &Backend) {
 
 fn create(app: &AppHandle, pt: bool) -> tauri::Result<()> {
     // OpenBot's own labels (menu.trayOpen / menu.trayQuit / menu.trayTooltip).
-    let (open_label, quit_label) = if pt {
-        ("Abrir o OpenRust", "Sair do OpenRust")
+    let (open_label, settings_label, quit_label) = if pt {
+        ("Abrir o OpenRust", "Configurações", "Sair do OpenRust")
     } else {
-        ("Open OpenRust", "Quit OpenRust")
+        ("Open OpenRust", "Settings", "Quit OpenRust")
     };
     let open = MenuItem::with_id(app, "open", open_label, true, None::<&str>)?;
+    let settings = MenuItem::with_id(app, "settings", settings_label, true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", quit_label, true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &PredefinedMenuItem::separator(app)?, &quit])?;
+    let menu = Menu::with_items(
+        app,
+        &[
+            &open,
+            &settings,
+            &PredefinedMenuItem::separator(app)?,
+            &quit,
+        ],
+    )?;
     let mut tray = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip("OpenRust")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => show_window(app),
+            "settings" => {
+                show_window(app);
+                if let Some(backend) = app.try_state::<std::sync::Arc<Backend>>() {
+                    backend
+                        .ob
+                        .emit_channel("app:open-settings", serde_json::Value::Null);
+                }
+            }
             "quit" => app.exit(0),
             _ => {}
         })

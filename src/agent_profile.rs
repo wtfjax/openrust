@@ -114,7 +114,7 @@ fn choose_model<'a>(models: &'a [Value], provider: &str, model: Option<&str>) ->
 
 fn new_agent(b: &Backend) -> Result<Agent, String> {
     crate::agent_duplicate::require_room(&b.store)?;
-    let setup = crate::prefs::current_in(&b.store, "app:get-setup-state").unwrap_or(Value::Null);
+    let setup = crate::prefs::setup_state(&b.store);
     let provider = setup["preferredProvider"].as_str().unwrap_or("claude");
     let hidden = crate::model_visibility::hidden(&b.store);
     let choices = crate::status::models(&b.detected);
