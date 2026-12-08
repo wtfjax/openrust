@@ -145,6 +145,8 @@ impl Backend {
                         | "auth:update-avatar"
                         | "provider-detection:set-settings"
                 )
+                || (channel == "agent:channels:command"
+                    && arg.get("payload").unwrap_or(&arg)["type"] == "send")
             {
                 let outcome = if result.is_ok() { "" } else { " -> ERR" };
                 self.log(&format!("[ipc] {channel} [redacted]{outcome}"));

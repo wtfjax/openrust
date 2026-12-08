@@ -1,8 +1,11 @@
-//! Local shared channel settings and lifecycle. The channel conversation controller and
+//! Local shared channel settings, conversation history and lifecycle. The conversation controller and
 //! settings dialogs call this through the existing scoped IPC contract.
-// coverage-partial: agent:channels:list — lista persistida, sem mensagens, tarefas ou threads de execução
-// coverage-partial: agent:channels:read — abre as configurações do canal, sem histórico ou tarefas
-// coverage-partial: agent:channels:command — salva, arquiva e restaura; falta a execução de conversas e tarefas
+// coverage-partial: agent:channels:list — inclui prévia e não lidas locais; faltam tarefas e sessões de agentes
+// coverage-partial: agent:channels:read — pagina o histórico local; faltam tarefas e sessões de agentes
+// coverage-partial: agent:channels:command — inclui mensagens de texto e leitura; faltam anexos e execução de tarefas
+// coverage-partial: agent:channels:delete-message — remove do histórico local; faltam cópias em threads de agentes e servidores remotos
+// coverage-partial: agent:channels:delete-history — apaga o histórico local; faltam históricos das threads de agentes e servidores remotos
+// coverage-partial: agent:channels:clear-context — marca o início do novo contexto local; falta encerrar as sessões dos agentes
 // coverage-partial: agent:channel-folders:choose — salva a seleção, sem conceder acesso aos membros
 // coverage-partial: agent:channel-folders:add — salva a pasta, sem conceder acesso aos membros
 // coverage-partial: agent:channel-folders:remove — remove a pasta das configurações; a concessão aos membros ainda falta
@@ -15,6 +18,7 @@ use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 use uuid::Uuid;
 
+mod history;
 mod routines;
 
 pub const SCHEMA: &str = r#"
@@ -60,6 +64,20 @@ CREATE TABLE IF NOT EXISTS channel_routine_runs (
 );
 CREATE INDEX IF NOT EXISTS channel_routine_runs_owner
     ON channel_routine_runs(channel_id, routine_id, created_at DESC, id DESC);
+CREATE TABLE IF NOT EXISTS channel_history (
+    channel_id TEXT PRIMARY KEY REFERENCES channels(id) ON DELETE CASCADE,
+    last_sequence INTEGER NOT NULL DEFAULT 0,
+    read_sequence INTEGER NOT NULL DEFAULT 0,
+    reset_sequence INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS channel_messages (
+    channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+    sequence INTEGER NOT NULL,
+    id TEXT NOT NULL,
+    document TEXT NOT NULL,
+    PRIMARY KEY(channel_id, sequence),
+    UNIQUE(channel_id, id)
+);
 "#;
 
 const NOT_FOUND: &str = "Channel not found.";
@@ -68,6 +86,7 @@ const BAD_CURSOR: &str = "Provide a valid channel and message cursor.";
 const BAD_FOLDER: &str = "Invalid channel folder input.";
 const BAD_IMAGE: &str = "Choose a valid PNG, JPEG, or WebP image up to 512 KB.";
 const EXECUTION_UNAVAILABLE: &str = "Channel task execution is not yet available in OpenRust.";
+const ARCHIVED: &str = "Restore this channel before sending messages or changing tasks.";
 const FOLDER_LIMIT: usize = 8;
 const PATH_LIMIT: usize = 4096;
 
@@ -273,11 +292,16 @@ fn list(store: &Store) -> Result<Value, String> {
         .map_err(db_error)?
     {
         let mut channel = decode_document(&row.map_err(db_error)?)?;
+        let id = channel
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or("Invalid stored channel.")?;
+        let (last_message, unread) = history::summary(&db, id)?;
         channel.extend([
-            ("unreadCount".into(), json!(0)),
+            ("unreadCount".into(), json!(unread)),
             ("activeTasks".into(), json!(0)),
             ("openTasks".into(), json!(0)),
-            ("lastMessage".into(), Value::Null),
+            ("lastMessage".into(), last_message),
             ("threads".into(), json!([])),
         ]);
         result.push(channel);
@@ -287,20 +311,15 @@ fn list(store: &Store) -> Result<Value, String> {
 
 fn page(store: &Store, payload: &Value) -> Result<Value, String> {
     let id = identifier(&payload["channelId"]).ok_or(BAD_CURSOR)?;
-    if payload
-        .get("beforeSequence")
-        .is_some_and(|value| sequence(value).is_none())
-    {
-        return Err(BAD_CURSOR.into());
-    }
-    let channel = require(&store.db(), id)?;
-    Ok(json!({
-        "channel": channel,
-        "messages": [],
-        "tasks": [],
-        "olderCursor": null,
-        "throughSequence": 0,
-    }))
+    let before = match payload.get("beforeSequence") {
+        Some(value) => Some(sequence(value).ok_or(BAD_CURSOR)? as i64),
+        None => None,
+    };
+    let mut db = store.db();
+    let tx = db.transaction().map_err(db_error)?;
+    let result = history::page(&tx, id, require(&tx, id)?, before)?;
+    tx.commit().map_err(db_error)?;
+    Ok(result)
 }
 
 fn changed(b: &Backend, id: &str, revision: u64) {
@@ -383,11 +402,9 @@ fn command(store: &Store, payload: &Value) -> Result<(String, Map<String, Value>
     let kind = payload["type"].as_str().ok_or(BAD_COMMAND)?;
     let draft = match kind {
         "save" => Some(draft(&payload["draft"]).ok_or(BAD_COMMAND)?),
-        "read" if sequence(&payload["throughSequence"]).is_some() => {
-            // There are no conversation messages yet, so there is no cursor to advance.
-            return Ok((id.into(), require(&store.db(), id)?));
-        }
         "restore" | "archive" => None,
+        "read" if sequence(&payload["throughSequence"]).is_some() => None,
+        "send" if valid_execution_command(kind, payload) => None,
         _ if valid_execution_command(kind, payload) => return Err(EXECUTION_UNAVAILABLE.into()),
         _ => return Err(BAD_COMMAND.into()),
     };
@@ -396,26 +413,41 @@ fn command(store: &Store, payload: &Value) -> Result<(String, Map<String, Value>
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(db_error)?;
-    let already_applied = tx
+    let applied_channel = tx
         .query_row(
-            "SELECT 1 FROM channel_commands WHERE operation_id = ?1",
+            "SELECT channel_id FROM channel_commands WHERE operation_id = ?1",
             [operation],
-            |_| Ok(()),
+            |row| row.get::<_, String>(0),
         )
         .optional()
-        .map_err(db_error)?
-        .is_some();
-    if already_applied {
+        .map_err(db_error)?;
+    if let Some(applied_channel) = applied_channel {
+        if applied_channel != id {
+            return Err(BAD_COMMAND.into());
+        }
         return Ok((id.into(), require(&tx, id)?));
     }
     let mut channel = if let Some(draft) = draft {
         update_draft(&tx, id, get(&tx, id)?, draft, payload["update"] == true)?
     } else {
         let mut channel = require(&tx, id)?;
-        channel.insert("archived".into(), json!(kind == "archive"));
+        match kind {
+            "send" => history::send(&tx, id, &channel, payload)?,
+            "read" => history::mark_read(
+                &tx,
+                id,
+                sequence(&payload["throughSequence"]).ok_or(BAD_COMMAND)? as i64,
+            )?,
+            "archive" | "restore" => {
+                channel.insert("archived".into(), json!(kind == "archive"));
+            }
+            _ => return Err(BAD_COMMAND.into()),
+        }
         channel
     };
-    write(&tx, id, &mut channel)?;
+    if kind != "read" {
+        write(&tx, id, &mut channel)?;
+    }
     tx.execute(
         "INSERT INTO channel_commands(operation_id, channel_id) VALUES (?1, ?2)",
         params![operation, id],
@@ -685,6 +717,25 @@ pub fn handle(
             changed(b, &id, revision(&channel));
             Value::Object(channel)
         }),
+        "agent:channels:delete-message" => {
+            history::delete_message(&b.store, payload).map(|(id, revision)| {
+                changed(b, id, revision);
+                Value::Null
+            })
+        }
+        "agent:channels:clear-context" | "agent:channels:delete-history" => {
+            required(payload, "channelId", 128).and_then(|id| {
+                let revision = if name == "agent:channels:clear-context" {
+                    history::clear_context(&b.store, id)?
+                } else {
+                    history::delete_history(&b.store, id)?
+                };
+                if let Some(revision) = revision {
+                    changed(b, id, revision);
+                }
+                Ok(Value::Null)
+            })
+        }
         "agent:channels:delete" => required(payload, "channelId", 128).and_then(|id| {
             changed(b, id, delete(&b.store, id)?);
             Ok(Value::Null)
@@ -754,6 +805,144 @@ mod tests {
             &json!({ "type": "save", "channelId": "channel-1", "operationId": operation, "draft": draft }),
         )
         .map(|(_, channel)| channel)
+    }
+
+    fn text_command(operation: &str, text: &str) -> Value {
+        json!({
+            "type": "send", "channelId": "channel-1", "operationId": operation,
+            "text": text, "recipientAgentId": null, "replyToMessageId": null, "attachmentDraftIds": [],
+        })
+    }
+
+    #[test]
+    fn sends_replies_and_applies_history_actions_to_the_same_local_history() {
+        let store = Store::memory();
+        save(&store, channel_draft(), "create").unwrap();
+        let read = json!({ "channelId": "channel-1" });
+        let first_post = text_command("post-1", "First post");
+        command(&store, &first_post).unwrap();
+        command(&store, &first_post).unwrap();
+        let first = page(&store, &read).unwrap()["messages"][0].clone();
+        let first_id = first["id"].as_str().unwrap();
+        let mut reply = text_command("post-2", "A reply");
+        reply["replyToMessageId"] = json!(first_id);
+        command(&store, &reply).unwrap();
+        let before = page(&store, &read).unwrap();
+        assert_eq!(before["messages"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            before["messages"][1]["message"]["replyToMessageId"],
+            first_id
+        );
+        assert_eq!(list(&store).unwrap()[0]["lastMessage"]["text"], "A reply");
+
+        let revision = history::clear_context(&store, "channel-1")
+            .unwrap()
+            .unwrap();
+        assert_eq!(history::clear_context(&store, "channel-1").unwrap(), None);
+        let reset = page(&store, &read).unwrap();
+        assert_eq!(reset["channel"]["revision"], revision);
+        assert_eq!(reset["messages"][0], first);
+        assert_eq!(
+            reset["messages"][2]["message"]["itemType"],
+            crate::ob::CONTEXT_RESET
+        );
+        assert_eq!(reset["throughSequence"], 3);
+        assert_eq!(list(&store).unwrap()[0]["unreadCount"], 0);
+
+        let target = json!({ "channelId": "channel-1", "messageId": first_id });
+        history::delete_message(&store, &target).unwrap();
+        assert!(history::delete_message(&store, &target).is_err());
+        assert_eq!(
+            page(&store, &read).unwrap()["messages"][0]["id"],
+            before["messages"][1]["id"]
+        );
+        reply["operationId"] = json!("post-3");
+        assert!(command(&store, &reply).is_err());
+
+        history::delete_history(&store, "channel-1")
+            .unwrap()
+            .unwrap();
+        assert_eq!(history::delete_history(&store, "channel-1").unwrap(), None);
+        let empty = page(&store, &read).unwrap();
+        assert_eq!(empty["messages"], json!([]));
+        assert_eq!(empty["throughSequence"], 0);
+        assert_eq!(list(&store).unwrap()[0]["lastMessage"], Value::Null);
+        command(&store, &first_post).unwrap();
+        assert_eq!(page(&store, &read).unwrap()["messages"], json!([]));
+        command(&store, &text_command("post-4", "After deletion")).unwrap();
+        assert_eq!(page(&store, &read).unwrap()["messages"][0]["sequence"], 4);
+    }
+
+    #[test]
+    fn pages_history_and_rejects_cross_channel_and_archived_changes() {
+        let store = Store::memory();
+        save(&store, channel_draft(), "create").unwrap();
+        command(&store, &json!({ "type": "save", "channelId": "other", "operationId": "create-other", "draft": channel_draft() })).unwrap();
+        for sequence in 1..=102 {
+            command(&store, &text_command(&format!("post-{sequence}"), "Text")).unwrap();
+        }
+        let first = page(&store, &json!({ "channelId": "channel-1" })).unwrap();
+        assert_eq!(first["olderCursor"], 3);
+        assert_eq!(first["olderCount"], 2);
+        assert_eq!(first["messages"].as_array().unwrap().len(), 100);
+        let older = page(
+            &store,
+            &json!({ "channelId": "channel-1", "beforeSequence": first["olderCursor"] }),
+        )
+        .unwrap();
+        assert_eq!(older["throughSequence"], 102);
+        assert_eq!(older["olderCursor"], Value::Null);
+        assert_eq!(older["messages"].as_array().unwrap().len(), 2);
+
+        let target = json!({ "channelId": "other", "messageId": older["messages"][0]["id"] });
+        assert!(history::delete_message(&store, &target).is_err());
+        let mut send = text_command("post-other", "Text");
+        send["channelId"] = json!("other");
+        send["replyToMessageId"] = older["messages"][0]["id"].clone();
+        assert!(command(&store, &send).is_err());
+        send["replyToMessageId"] = Value::Null;
+        store
+            .db()
+            .execute(
+                "INSERT INTO agents(id, name, provider, workspace, created_at) VALUES ('worker', 'Worker', 'codex', '.', 0)",
+                [],
+            )
+            .unwrap();
+        send["recipientAgentId"] = json!("worker");
+        assert_eq!(
+            command(&store, &send).unwrap_err(),
+            "A channel member is unavailable."
+        );
+        let mut draft = channel_draft();
+        draft["members"] = json!([{ "agentId": "worker" }]);
+        command(&store, &json!({ "type": "save", "channelId": "other", "operationId": "add-member", "draft": draft })).unwrap();
+        assert_eq!(command(&store, &send).unwrap_err(), EXECUTION_UNAVAILABLE);
+        assert_eq!(
+            page(&store, &json!({ "channelId": "other" })).unwrap()["messages"],
+            json!([])
+        );
+
+        command(
+            &store,
+            &json!({ "type": "archive", "channelId": "channel-1", "operationId": "archive" }),
+        )
+        .unwrap();
+        assert_eq!(
+            history::clear_context(&store, "channel-1").unwrap_err(),
+            ARCHIVED
+        );
+        assert_eq!(
+            history::delete_history(&store, "channel-1").unwrap_err(),
+            ARCHIVED
+        );
+        assert_eq!(
+            command(&store, &text_command("archived-post", "Text")).unwrap_err(),
+            ARCHIVED
+        );
+        assert_eq!(
+            page(&store, &json!({ "channelId": "channel-1" })).unwrap()["throughSequence"],
+            102
+        );
     }
 
     #[test]
