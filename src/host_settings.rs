@@ -87,10 +87,13 @@ fn is_compact_tokens(v: &Value) -> bool {
 
 /// The saved preference, when it is version 1 (PreferenceStore's decode).
 fn saved(store: &Store, key: &str) -> Option<Value> {
-    store
-        .setting(key)
+    saved_in(&store.db(), key).ok().flatten()
+}
+
+fn saved_in(db: &rusqlite::Connection, key: &str) -> rusqlite::Result<Option<Value>> {
+    Ok(Store::setting_in(db, key)?
         .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-        .filter(|v| v.is_object() && v["version"] == 1)
+        .filter(|v| v.is_object() && v["version"] == 1))
 }
 
 fn save(store: &Store, key: &str, mut value: Value) {
@@ -199,6 +202,12 @@ fn saved_agent_limit(store: &Store) -> Option<i64> {
 /// HostAgentLimitPreferenceStore.agentLimit.
 pub fn agent_limit(store: &Store) -> i64 {
     saved_agent_limit(store).unwrap_or(AGENT_LIMIT_DEFAULT)
+}
+
+pub(crate) fn agent_limit_in(db: &rusqlite::Connection) -> rusqlite::Result<i64> {
+    Ok(saved_in(db, AGENT_LIMIT)?
+        .and_then(|v| integer_in(&v["limit"], 1, AGENT_LIMIT_MAX))
+        .unwrap_or(AGENT_LIMIT_DEFAULT))
 }
 
 fn agent_limit_snapshot(store: &Store) -> Value {

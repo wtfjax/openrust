@@ -9,7 +9,7 @@
 use crate::ob::Ob;
 use crate::schedule::{self, iso, parse_instant};
 use crate::store::{Store, now_ms};
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::{Value, json};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -227,16 +227,16 @@ pub fn list(store: &Store, agent_id: &str) -> Vec<Routine> {
 }
 
 pub fn get(store: &Store, agent_id: &str, routine_id: &str) -> Option<Routine> {
-    store
-        .db()
-        .query_row(
-            &format!("SELECT {ROUTINE_COLS} FROM routines WHERE id=?1 AND agent_id=?2"),
-            [routine_id, agent_id],
-            row_routine,
-        )
-        .optional()
-        .ok()
-        .flatten()
+    get_in(&store.db(), agent_id, routine_id).ok().flatten()
+}
+
+fn get_in(db: &Connection, agent_id: &str, routine_id: &str) -> rusqlite::Result<Option<Routine>> {
+    db.query_row(
+        &format!("SELECT {ROUTINE_COLS} FROM routines WHERE id=?1 AND agent_id=?2"),
+        [routine_id, agent_id],
+        row_routine,
+    )
+    .optional()
 }
 
 fn all_active(store: &Store) -> Vec<Routine> {
@@ -940,6 +940,12 @@ pub fn delete_quiet(ob: &Ob, agent_id: &str, routine_id: &str) -> Result<(), Str
 fn insert(ob: &Ob, p: &Value) -> Result<Routine, String> {
     let agent_id = p["agentId"].as_str().ok_or("Invalid routine request.")?;
     require_agent(ob, agent_id)?;
+    insert_in(&ob.store.db(), p, now_ms())
+}
+
+/// Inserts a routine for an agent already checked by the caller.
+pub(crate) fn insert_in(db: &Connection, p: &Value, now: i64) -> Result<Routine, String> {
+    let agent_id = p["agentId"].as_str().ok_or("Invalid routine request.")?;
     let name = p["name"].as_str().unwrap_or("");
     let instruction = p["instruction"].as_str().unwrap_or("");
     let timezone = p["timezone"].as_str().unwrap_or("");
@@ -950,21 +956,18 @@ fn insert(ob: &Ob, p: &Value) -> Result<Routine, String> {
     let limit_policy = policy(&p["limitPolicy"], &["wait", "skip"])?;
     let missed_policy = policy(&p["missedPolicy"], &["skip", "run-once"])?;
     let run_in = policy(&p["runIn"], &["chat", "thread"])?.unwrap_or_else(|| "chat".into());
-    let count: i64 = ob
-        .store
-        .db()
+    let count: i64 = db
         .query_row(
             "SELECT COUNT(*) FROM routines WHERE agent_id=?1",
             [agent_id],
             |r| r.get(0),
         )
-        .unwrap_or(0);
+        .map_err(|e| e.to_string())?;
     if count >= ROUTINE_LIMIT {
         return Err(format!(
             "An agent can have at most {ROUTINE_LIMIT} routines."
         ));
     }
-    let now = now_ms();
     let sched = schedule::normalize(&p["schedule"], now);
     let once = sched["kind"] == "once";
     if active && once {
@@ -980,9 +983,7 @@ fn insert(ob: &Ob, p: &Value) -> Result<Routine, String> {
     };
     let missed_policy =
         missed_policy.unwrap_or_else(|| if once { "run-once" } else { "skip" }.into());
-    ob.store
-        .db()
-        .execute(
+    db.execute(
             &format!("INSERT INTO routines ({ROUTINE_COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,NULL,?11,?11,?12,?13,?14,?11,?11)"),
             params![
                 id,
@@ -1002,7 +1003,9 @@ fn insert(ob: &Ob, p: &Value) -> Result<Routine, String> {
             ],
         )
         .map_err(|e| e.to_string())?;
-    get(&ob.store, agent_id, &id).ok_or_else(|| GONE.to_string())
+    get_in(db, agent_id, &id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| GONE.to_string())
 }
 
 fn update(ob: &Ob, p: &Value) -> Result<Value, String> {

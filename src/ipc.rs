@@ -191,6 +191,9 @@ impl Backend {
         if let Some(result) = self.ob.handle(channel, &payload) {
             return result;
         }
+        if let Some(result) = crate::agent_templates::handle(&self.ob, channel, &arg) {
+            return result;
+        }
         if channel == "marketplace-agents:install" {
             return crate::marketplace::install(&self.ob, &payload);
         }

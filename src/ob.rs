@@ -653,11 +653,30 @@ impl Ob {
     }
 
     pub fn create(&self, p: &Value) -> Result<Value, String> {
+        let agent = Self::new_agent(p, crate::paths::agent_workspace)?;
+        crate::agent_duplicate::require_room(&self.store)?;
+        std::fs::create_dir_all(&agent.workspace).map_err(|e| e.to_string())?;
+        self.store.insert_agent(&agent).map_err(|e| e.to_string())?;
+        crate::providers::write_instruction_files(&agent);
+        let summary = self.summary(&agent);
+        self.event(json!({"type": "agents-changed", "agents": self.agents()}));
+        if let Some(first) = p["initialMessage"]
+            .as_str()
+            .filter(|t| !t.trim().is_empty())
+        {
+            self.rt.send(&agent.id, first.trim());
+        }
+        Ok(summary)
+    }
+
+    pub(crate) fn new_agent(
+        p: &Value,
+        workspace: impl FnOnce(&str) -> std::path::PathBuf,
+    ) -> Result<Agent, String> {
         let name = p["name"].as_str().unwrap_or("").trim();
         if name.is_empty() {
             return Err("Informe o nome do agente.".into());
         }
-        crate::agent_duplicate::require_room(&self.store)?;
         let id = new_id();
         let provider = p["provider"].as_str().unwrap_or("claude").to_string();
         let mut m = Map::new();
@@ -677,31 +696,17 @@ impl Ob {
         }
         m.entry("title").or_insert(json!(""));
         let description = p["description"].as_str().unwrap_or("").trim().to_string();
-        let agent = Agent {
+        Ok(Agent {
             name: name.to_string(),
             provider,
             model: p["model"].as_str().unwrap_or("").to_string(),
             instructions: description,
-            workspace: crate::paths::agent_workspace(&id)
-                .to_string_lossy()
-                .into_owned(),
-            id: id.clone(),
+            workspace: workspace(&id).to_string_lossy().into_owned(),
+            id,
             created_at: now_ms(),
             meta: Value::Object(m).to_string(),
             ..Default::default()
-        };
-        std::fs::create_dir_all(&agent.workspace).map_err(|e| e.to_string())?;
-        self.store.insert_agent(&agent).map_err(|e| e.to_string())?;
-        crate::providers::write_instruction_files(&agent);
-        let summary = self.summary(&agent);
-        self.event(json!({"type": "agents-changed", "agents": self.agents()}));
-        if let Some(first) = p["initialMessage"]
-            .as_str()
-            .filter(|t| !t.trim().is_empty())
-        {
-            self.rt.send(&id, first.trim());
-        }
-        Ok(summary)
+        })
     }
 
     fn update(&self, p: &Value) -> Result<Value, String> {

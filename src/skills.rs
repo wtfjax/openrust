@@ -9,6 +9,7 @@ use base64::Engine;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 const MANAGED_FOLDERS: [&str; 2] = [".agents/skills", ".claude/skills"];
@@ -297,6 +298,141 @@ pub fn list_installed(agent: &Agent) -> Result<Value, String> {
             .cmp(b["name"].as_str().unwrap_or(""))
     });
     Ok(Value::Array(out))
+}
+
+fn template_slug(slug: &str) -> bool {
+    let mut chars = slug.bytes();
+    slug.len() <= 64
+        && chars
+            .next()
+            .is_some_and(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+        && chars.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
+
+fn embedded_template_skill(
+    workspace: &Path,
+    folder: &Path,
+    slug: &str,
+    name: &str,
+) -> Result<Value, String> {
+    let fail = || format!("The template could not read the skill {name}.");
+    let root = workspace.canonicalize().map_err(|_| fail())?;
+    let file = folder.join("SKILL.md").canonicalize().map_err(|_| fail())?;
+    if !file.starts_with(root)
+        || !file.is_file()
+        || !template_slug(slug)
+        || name.trim().is_empty()
+        || crate::js::len(name) > 80
+    {
+        return Err(fail());
+    }
+    let mut markdown = String::new();
+    std::fs::File::open(file)
+        .map_err(|_| fail())?
+        .take(MAX_SKILL_FILE_BYTES + 1)
+        .read_to_string(&mut markdown)
+        .map_err(|_| fail())?;
+    if crate::js::len(&markdown) > 65_536 || frontmatter_description(&markdown).is_none() {
+        return Err(fail());
+    }
+    Ok(json!({ "kind": "embedded", "slug": slug, "name": name, "markdown": markdown }))
+}
+
+/// Enabled skill references and standalone SKILL.md files for the template preview.
+pub(crate) fn template_skills(agent: &Agent) -> Result<Vec<Value>, String> {
+    let workspace = Path::new(&agent.workspace);
+    let lock = read_lock(workspace)?;
+    let entries = lock["skills"].as_object().ok_or("Invalid agent skills.")?;
+    let locked: Vec<String> = entries.values().flat_map(entry_folders).collect();
+    let mut result = Vec::new();
+    for entry in entries.values().filter(|entry| entry["enabled"] != false) {
+        let slug = entry["slug"]
+            .as_str()
+            .filter(|slug| template_slug(slug))
+            .ok_or("Invalid agent skill slug.")?;
+        let name = entry["name"]
+            .as_str()
+            .filter(|name| !name.trim().is_empty())
+            .ok_or("Invalid agent skill name.")?;
+        let id = entry["skillId"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or("Invalid agent skill ID.")?;
+        if id.starts_with("local-skill-") || id.starts_with("github:") {
+            let [folder, _] = target_dirs(workspace, slug);
+            result.push(embedded_template_skill(workspace, &folder, slug, name)?);
+            continue;
+        }
+        let unsafe_path = entry["files"].as_object().is_some_and(|files| {
+            files.keys().any(|file| {
+                file.contains(['\\', ':'])
+                    || file.split('/').any(|part| matches!(part, "" | "." | ".."))
+            })
+        });
+        if unsafe_path
+            || entry_folders(entry)
+                .iter()
+                .any(|folder| !template_slug(folder))
+            || entry_state(workspace, entry) != "installed"
+        {
+            return Err(format!(
+                "The skill {name} needs repair before it can be shared."
+            ));
+        }
+        let version = entry["version"]
+            .as_u64()
+            .filter(|version| *version > 0)
+            .ok_or("Invalid agent skill version.")?;
+        let version_id = entry["versionId"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .or_else(|| {
+                let current = crate::marketplace::skill(id)?;
+                if current["version"].as_u64() != Some(version) {
+                    return None;
+                }
+                current["versionId"].as_str()
+            })
+            .ok_or_else(|| format!("The installed version of {name} is unavailable."))?;
+        result.push(json!({
+            "kind": "marketplace", "skillId": id, "versionId": version_id,
+            "slug": slug, "name": name, "version": version,
+        }));
+    }
+    for skill in folder_skills(agent, &locked) {
+        if !skill["problem"].is_null() {
+            continue;
+        }
+        let Some((slug, name, location)) = skill["slug"]
+            .as_str()
+            .zip(skill["name"].as_str())
+            .zip(skill["location"].as_str())
+            .map(|((slug, name), location)| (slug, name, location))
+        else {
+            continue;
+        };
+        if matches!(
+            slug,
+            "openbot-site-hosting" | "openbot-skill-creator" | "openbot-data"
+        ) {
+            continue;
+        }
+        result.push(embedded_template_skill(
+            workspace,
+            &workspace.join(location),
+            slug,
+            name,
+        )?);
+    }
+    let mut slugs = std::collections::HashSet::new();
+    if result
+        .iter()
+        .any(|skill| !slugs.insert(skill["slug"].as_str().unwrap_or_default()))
+    {
+        return Err("The agent has duplicate skill slugs.".into());
+    }
+    result.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+    Ok(result)
 }
 
 /// Skills the user put in a skill folder by hand (OpenBot's listFolderSkills).
