@@ -266,11 +266,9 @@ impl Server {
             agent.instructions.trim()
         );
         let mut config = serde_json::Map::new();
-        if let Some(exe) = &input.mcp_exe {
-            config.insert(
-                "mcp_servers".into(),
-                json!({ "openrust": { "command": exe.to_string_lossy(), "args": input.mcp_args() } }),
-            );
+        let servers = crate::mcp_servers::for_codex(input);
+        if !servers.is_empty() {
+            config.insert("mcp_servers".into(), Value::Object(servers));
         }
         let model = (!agent.model.trim().is_empty()).then(|| agent.model.trim().to_string());
         let thread_params = |thread: Option<&str>| {

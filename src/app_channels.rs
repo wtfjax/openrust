@@ -71,7 +71,6 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
         }
         "remote-desktop:list"
         | "custom-agents:list"
-        | "servers:mcp:list"
         | "agent:list-installed-skills" => Ok(json!([])),
         "servers:take-pending-invite" => Ok(Value::Null),
         "host:get-status" => Ok(json!({

@@ -26,6 +26,8 @@ mod ipc;
 mod js;
 mod marketplace;
 mod mcp;
+mod mcp_probe;
+mod mcp_servers;
 mod memories;
 mod memory;
 mod message_marks;
@@ -74,6 +76,9 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let rest = args.get(1..).unwrap_or_default();
     match args.first().map(String::as_str) {
+        Some("mcp-configured-stdio") => {
+            std::process::exit(mcp_servers::relay_stdio(rest));
+        }
         Some("mcp") => {
             let value = |name: &str| {
                 args.iter()

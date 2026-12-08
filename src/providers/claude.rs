@@ -116,10 +116,7 @@ fn attempt(
             .env("ANTHROPIC_API_KEY", key)
             .env("CLAUDE_CODE_ENTRYPOINT", "sdk-ts");
     }
-    if let Some(exe) = &input.mcp_exe {
-        let cfg = json!({"mcpServers": {"openrust": {"command": exe, "args": input.mcp_args()}}});
-        cmd.arg("--mcp-config").arg(cfg.to_string());
-    }
+    let _mcp = crate::mcp_servers::for_claude(input, &mut cmd)?;
     let mut child = proc::piped(cmd)
         .spawn()
         .map_err(|e| format!("Falha ao iniciar o Claude Code: {e}"))?;

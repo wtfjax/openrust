@@ -268,12 +268,7 @@ fn session(
         .as_bool()
         .unwrap_or(false);
 
-    let mcp = match &input.mcp_exe {
-        Some(exe) => {
-            json!([{"name": "openrust", "command": exe, "args": input.mcp_args(), "env": []}])
-        }
-        None => json!([]),
-    };
+    let mcp = crate::mcp_servers::for_acp(input, &init["agentCapabilities"]["mcpCapabilities"]);
     let mut session_id: Option<String> = None;
     if let (true, Some(sid)) = (can_load, agent.session_id.as_deref()) {
         let id = conn.request(
