@@ -3,7 +3,7 @@
 Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 (`packages/contracts/src/ipc-endpoints.ts`) que o backend em Rust responde. A contagem é estática e exclui os canais marcados como parciais no código.
 
-**427 de 1004 canais (43%).**
+**429 de 1004 canais (43%).**
 
 | Área | Em Rust | Faltam |
 |---|---:|---:|
@@ -41,21 +41,21 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 | `hosted-sites` | 0 | 5 |
 | `license` | 0 | 5 |
 | `agent-templates` | 2 | 5 |
-| `custom-agents` | 1 | 4 |
 | `routine-results` | 1 | 4 |
 | `custom-providers` | 1 | 3 |
+| `custom-agents` | 2 | 3 |
 | `credits` | 3 | 3 |
 | `local-servers` | 0 | 3 |
 | `notifications` | 3 | 3 |
 | `workflows` | 29 | 3 |
 | `background-processes` | 0 | 2 |
-| `provider-detection` | 3 | 2 |
 | `marketplace-agents` | 5 | 2 |
 | `shared` | 0 | 2 |
 | `storage` | 11 | 2 |
 | `maintenance` | 1 | 1 |
 | `browser-dock` | 6 | 1 |
 | `mac-automation` | 0 | 1 |
+| `provider-detection` | 4 | 1 |
 | `referral` | 0 | 1 |
 | `plugins` | 1 | 1 |
 | `marketplace` | 1 | 1 |
@@ -705,13 +705,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `agent-templates:install` · parcial: instalação pelo catálogo empacotado, sem modelos públicos externos.
 - `agent-templates:open-link`
 
-### custom-agents
-
-- `custom-agents:save`
-- `custom-agents:delete`
-- `custom-agents:check`
-- `custom-agents:usage`
-
 ### routine-results
 
 - `routine-results:options` · parcial: catálogo de canais de texto do Discord local.
@@ -724,6 +717,12 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `custom-providers:save` · parcial: endpoint HTTP local; configuração gerenciada dos CLIs OpenCode e Pi ainda falta.
 - `custom-providers:delete` · parcial: remoção local de endpoint sem modelos em uso; migração automática de agentes ainda falta.
 - `custom-providers:update` · parcial: endpoint HTTP local; migração automática de agentes e reinício de CLI ainda faltam.
+
+### custom-agents
+
+- `custom-agents:list` · parcial: lista persistente local. Pendente consulta a servidores remotos.
+- `custom-agents:save` · parcial: perfis ACP locais em SQLite. Pendente administração remota.
+- `custom-agents:delete` · parcial: perfis locais sem referências. Pendem administração remota e migração automática de modelos.
 
 ### credits
 
@@ -754,11 +753,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `background-processes:list`
 - `background-processes:stop`
 
-### provider-detection
-
-- `provider-detection:scan-model-servers`
-- `provider-detection:discover-models`
-
 ### marketplace-agents
 
 - `marketplace-agents:preview`
@@ -785,6 +779,10 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 ### mac-automation
 
 - `mac-automation:request`
+
+### provider-detection
+
+- `provider-detection:discover-models` · parcial: o catálogo depende do cache local do OpenCode. Credenciais por HTTP ficam restritas a loopback.
 
 ### referral
 

@@ -347,6 +347,7 @@ pub(crate) fn run(
         lane: Some(item.agent_id.clone()),
         turn_id: format!("turn-{}", item.id),
         compact: false,
+        text_only: false,
     };
     let (answer, partial) = std::thread::scope(|scope| -> Result<_, String> {
         let (send, receive) = mpsc::sync_channel(64);

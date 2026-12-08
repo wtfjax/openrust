@@ -152,7 +152,7 @@ fn collect_diagnostics(backend: &Backend, root: &Path) -> Result<Value, String> 
     .unwrap_or(Value::Null);
     #[cfg(windows)]
     let tab_count =
-        crate::browser_runtime::handle(backend, "browser:list-tabs", &Value::Null, None)
+        crate::browser_runtime::handle(backend, "browser:list-tabs", &Value::Null, None, "main")
             .and_then(Result::ok)
             .and_then(|tabs| tabs.as_array().map(Vec::len));
     #[cfg(not(windows))]
