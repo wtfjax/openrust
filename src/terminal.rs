@@ -11,7 +11,11 @@ pub fn is_request(channel: &str) -> bool {
 }
 
 #[cfg(not(windows))]
-pub fn handle(_: &crate::ipc::Backend, _: &str, _: &Value) -> Result<Value, String> {
+pub fn handle(
+    _: &crate::ipc::Backend,
+    _: &str,
+    _: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
     Err("The local terminal is available on Windows.".into())
 }
 
