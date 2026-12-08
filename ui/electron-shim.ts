@@ -7,23 +7,30 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 
 type Handler = (event: unknown, value: unknown) => void;
+type BackendEvent = { channel: string; value: unknown };
 
 const listeners = new Map<string, Set<Handler>>();
 const fakeEvent = { sender: null };
 
-const eventBridge = getCurrentWebview().listen<{ channel: string; value: unknown }>("openbot-ipc", (e) => {
-  const set = listeners.get(e.payload.channel);
+function deliver({ payload }: { payload: BackendEvent }) {
+  const set = listeners.get(payload.channel);
   if (!set) return;
-  const value = decodeBytes(e.payload.value);
+  const value = decodeBytes(payload.value);
   for (const handler of [...set]) {
     try {
       handler(fakeEvent, value);
     } catch (error) {
       const kind = (value as { event?: { type?: unknown } } | null)?.event?.type ?? "";
-      console.error(`[openrust] listener for ${e.payload.channel} ${String(kind)} failed`, error);
+      console.error(`[openrust] listener for ${payload.channel} ${String(kind)} failed`, error);
     }
   }
-});
+}
+
+const webview = getCurrentWebview();
+const eventBridge = webview.listen<BackendEvent>("openbot-ipc", deliver);
+const terminalEvents = webview.label === "main"
+  ? webview.listen<BackendEvent>("openrust-terminal", deliver)
+  : Promise.resolve();
 
 // Set __OPENRUST_IPC_DEBUG__ = true in the console to log failed channels
 // (unported channels fail by design and fall back, so it is off by default).
@@ -68,9 +75,25 @@ function decodeBytes(value: unknown): unknown {
   return value;
 }
 
+// The asynchronous Tauri dispatcher can finish adjacent keystrokes and resizes in either order.
+const terminalCalls = new Map<string, Promise<void>>();
+function invokeBackend(channel: string, args: unknown[]): Promise<unknown> {
+  const send = () => invoke("openbot_ipc", { channel, args: args.map(encodeBytes) });
+  const agentId = (args[0] as { agentId?: unknown } | null | undefined)?.agentId;
+  if (!channel.startsWith("terminal:") || typeof agentId !== "string") return send();
+
+  const request = (terminalCalls.get(agentId) ?? terminalEvents).then(send);
+  const tail = request.then(() => {}, () => {});
+  terminalCalls.set(agentId, tail);
+  void tail.then(() => {
+    if (terminalCalls.get(agentId) === tail) terminalCalls.delete(agentId);
+  });
+  return request;
+}
+
 export const ipcRenderer = {
   invoke(channel: string, ...args: unknown[]): Promise<unknown> {
-    const call = () => invoke("openbot_ipc", { channel, args: args.map(encodeBytes) });
+    const call = () => invokeBackend(channel, args);
     const request = channel === "app:get-chat-windows" ? eventBridge.then(call) : call();
     return request.then(decodeBytes, (error: unknown) => {
       if (debug()) console.warn(`[openrust] ${channel} failed:`, error);

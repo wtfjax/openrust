@@ -342,13 +342,51 @@ pub fn bench_line(line: &str) {
 #[tauri::command]
 pub async fn openbot_ipc(
     state: tauri::State<'_, Arc<Backend>>,
+    webview: tauri::Webview,
     channel: String,
     args: Vec<Value>,
 ) -> Result<Value, String> {
     let backend = state.inner().clone();
+    if crate::terminal::is_request(&channel) {
+        if !terminal_webview_allowed(&webview) {
+            return Err("Rejected terminal IPC request outside the main window.".into());
+        }
+        // Terminal input can include secrets. Keep the generic IPC payload logger out of this path.
+        return tauri::async_runtime::spawn_blocking(move || {
+            let input = args.into_iter().next().unwrap_or(Value::Null);
+            crate::terminal::handle(&backend, &channel, &input)
+        })
+        .await
+        .map_err(|error| error.to_string())?;
+    }
     tauri::async_runtime::spawn_blocking(move || backend.handle(&channel, args))
         .await
         .map_err(|e| e.to_string())?
+}
+
+fn terminal_webview_allowed(webview: &tauri::Webview) -> bool {
+    use tauri::Manager;
+
+    if webview.label() != "main" || webview.window().label() != "main" {
+        return false;
+    }
+    let Ok(url) = webview.url() else {
+        return false;
+    };
+    let bundled = url.port().is_none()
+        && matches!(
+            (url.scheme(), url.host_str()),
+            ("http" | "https", Some("tauri.localhost")) | ("tauri", Some("localhost"))
+        );
+    bundled
+        || (tauri::is_dev()
+            && webview
+                .app_handle()
+                .config()
+                .build
+                .dev_url
+                .as_ref()
+                .is_some_and(|dev| url.origin() == dev.origin()))
 }
 
 #[tauri::command]

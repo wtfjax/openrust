@@ -72,6 +72,7 @@ mod status;
 mod storage;
 mod store;
 mod tasks;
+mod terminal;
 mod timezone;
 mod tray;
 mod turn_state;
@@ -251,10 +252,16 @@ fn main() {
             let backend = ipc::Backend::start(
                 store.clone(),
                 Arc::new(move |channel: &str, value: serde_json::Value| {
-                    let _ = emitter.emit(
-                        "openbot-ipc",
-                        serde_json::json!({ "channel": channel, "value": value }),
-                    );
+                    let payload = serde_json::json!({ "channel": channel, "value": value });
+                    if channel.starts_with("terminal:") {
+                        let _ = emitter.emit_to(
+                            tauri::EventTarget::webview("main"),
+                            "openrust-terminal",
+                            payload,
+                        );
+                    } else {
+                        let _ = emitter.emit("openbot-ipc", payload);
+                    }
                 }),
                 bench.then_some(start),
             );
@@ -281,6 +288,9 @@ fn main() {
                 #[cfg(windows)]
                 if window.label() == "main" {
                     browser_runtime::close_all();
+                    if let Some(backend) = app.try_state::<Arc<ipc::Backend>>() {
+                        backend.ob.terminals.shutdown();
+                    }
                 }
             }
             if window.label() == "main"
@@ -302,10 +312,12 @@ fn main() {
         .build(tauri::generate_context!())
         .map(|app| {
             app.run(|handle, event| {
-                if matches!(event, tauri::RunEvent::Exit) {
-                    if let Some(backend) = handle.try_state::<Arc<ipc::Backend>>() {
-                        backend.side_runs.shutdown();
-                    }
+                if matches!(event, tauri::RunEvent::Exit)
+                    && let Some(backend) = handle.try_state::<Arc<ipc::Backend>>()
+                {
+                    backend.side_runs.shutdown();
+                    #[cfg(windows)]
+                    backend.ob.terminals.shutdown();
                 }
             });
         });

@@ -15,6 +15,8 @@ const PAGE: usize = 200;
 pub const CONTEXT_RESET: &str = "context-reset";
 
 pub struct Ob {
+    #[cfg(windows)]
+    pub terminals: crate::terminal::Terminals,
     pub store: Arc<Store>,
     pub rt: Arc<Runtime>,
     emit: crate::ipc::Emit,
@@ -88,6 +90,8 @@ impl Ob {
         let dashboard_revision =
             crate::dashboard::snapshot(&store).map_or(0, |snapshot| snapshot.revision);
         Arc::new(Ob {
+            #[cfg(windows)]
+            terminals: crate::terminal::Terminals::new(emit.clone()),
             store,
             rt,
             emit,
@@ -751,6 +755,8 @@ impl Ob {
         crate::tasks::delete_for_agent(self, id);
         self.store.delete_agent(id);
         crate::dashboard::refresh_event(self);
+        #[cfg(windows)]
+        self.terminals.forget(id);
         self.wait_snapshots
             .lock()
             .unwrap_or_else(|error| error.into_inner())

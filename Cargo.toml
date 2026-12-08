@@ -46,7 +46,14 @@ opt-level = 2
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 webview2-com = "0.39"
 windows-core = "0.62"
-windows-sys = { version = "0.61", features = ["Win32_System_SystemInformation", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Security",
+    "Win32_System_Console",
+    "Win32_System_JobObjects",
+    "Win32_System_Pipes",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }
 wry = { version = "0.58", default-features = false, features = ["os-webview"] }
 
 [build-dependencies]
