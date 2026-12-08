@@ -145,11 +145,11 @@ openrust agents
 
 | | |
 |---|---|
-| Canais IPC do OpenBot respondidos em Rust | **342 de 1004 (34%)** |
+| Canais IPC do OpenBot respondidos em Rust | **344 de 1004 (34%)** |
 | Fase atual | **Fase 2 de 4: portar o backend, canal por canal** |
 | Interface | 100% a original do OpenBot (SolidJS), sem telas inventadas |
 | Backend em Node/Electron restante | nenhum: o que não foi portado cai num backend de pré-visualização vazio, só para a tela abrir |
-| Testes automáticos | 94 testes em Rust (`cargo test`), mais unidades conferidas com o rust-anything ([docs/PORTED.md](docs/PORTED.md)) |
+| Testes automáticos | 96 testes em Rust (`cargo test`), mais unidades conferidas com o rust-anything ([docs/PORTED.md](docs/PORTED.md)) |
 | Plataforma testada | Windows 11 (WebView2). Linux e macOS compilam pelo Tauri, mas ainda não foram testados |
 
 ### As fases do projeto

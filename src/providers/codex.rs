@@ -275,6 +275,7 @@ impl Server {
             ) {
                 Ok(v) => Some(v),
                 Err(_) if cancel.is_cancelled() => return Err("Cancelado.".into()),
+                Err(e) if input.compact => return Err(e),
                 Err(_) => {
                     sink(Ev::Note(
                         "Sessão anterior não encontrada; iniciando uma nova.".into(),
@@ -282,6 +283,9 @@ impl Server {
                     None
                 }
             },
+            None if input.compact => {
+                return Err("This agent cannot compact its context now.".into());
+            }
             None => None,
         };
         let thread = match resumed {
@@ -301,18 +305,28 @@ impl Server {
                 turn.borrow_mut().note(n, &mut on_event)
             });
         };
-        let mut params = json!({
-            "threadId": thread_id,
-            "input": turn_input(input),
-            "cwd": agent.workspace,
-            "approvalPolicy": policy,
-            "approvalsReviewer": "user",
-            "sandboxPolicy": sandbox_policy(agent),
-        });
-        if let Some(m) = &model {
-            params["model"] = json!(m);
+        if input.compact {
+            // ContextCompaction.request: the compaction runs as a turn of the thread.
+            self.request(
+                "thread/compact/start",
+                json!({ "threadId": thread_id }),
+                cancel,
+                &mut collect,
+            )?;
+        } else {
+            let mut params = json!({
+                    "threadId": thread_id,
+                    "input": turn_input(input),
+                "cwd": agent.workspace,
+                "approvalPolicy": policy,
+                "approvalsReviewer": "user",
+                "sandboxPolicy": sandbox_policy(agent),
+            });
+            if let Some(m) = &model {
+                params["model"] = json!(m);
+            }
+            self.request("turn/start", params, cancel, &mut collect)?;
         }
-        self.request("turn/start", params, cancel, &mut collect)?;
         while turn.borrow().status.is_none() {
             if cancel.is_cancelled() {
                 return Err("Cancelado.".into());
@@ -426,6 +440,18 @@ impl Turn {
                     p["delta"].as_str().unwrap_or_default().to_string(),
                 ));
             }
+            "item/started" if p["item"]["type"] == "contextCompaction" => {
+                sink(Ev::Compaction {
+                    status: "running",
+                    compare: true,
+                });
+            }
+            "item/completed" if p["item"]["type"] == "contextCompaction" => {
+                sink(Ev::Compaction {
+                    status: "completed",
+                    compare: true,
+                });
+            }
             "item/started" => {
                 if let Some(line) = tool_line(&p["item"]) {
                     sink(Ev::Tool(line));
@@ -449,7 +475,19 @@ impl Turn {
                     }
                 }
             }
-            "thread/tokenUsage/updated" => {}
+            "thread/tokenUsage/updated" => {
+                let usage = &p["tokenUsage"];
+                if let (Some(used), Some(window)) = (
+                    usage["last"]["totalTokens"].as_f64(),
+                    usage["modelContextWindow"].as_f64(),
+                ) {
+                    sink(Ev::Context {
+                        used,
+                        window,
+                        estimated: usage["estimated"] == true,
+                    });
+                }
+            }
             "error" if p["willRetry"] != true => {
                 let message = p["error"]["message"].as_str().unwrap_or_default();
                 // A plan limit (usageLimitExceeded that is not a spent balance) holds the turn.

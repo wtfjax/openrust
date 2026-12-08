@@ -170,7 +170,8 @@ impl Runtime {
                     crate::usage_limits::announce_held(&agent);
                     continue;
                 }
-                if !busy.contains(&agent.id) {
+                // A lane that compacts its context waits (ContextCompaction `heldThreads`).
+                if !busy.contains(&agent.id) && !crate::context::is_compacting(&agent.id) {
                     if let Some(item) = self.store.peek_next(&agent.id) {
                         waiting.push((agent.clone(), item));
                     }
@@ -183,7 +184,7 @@ impl Runtime {
                     if running >= limit {
                         break;
                     }
-                    if self.is_running(&t.id) {
+                    if self.is_running(&t.id) || crate::context::is_compacting(&t.id) {
                         continue;
                     }
                     if let Some(item) = self.store.peek_next(&t.id) {
@@ -351,6 +352,7 @@ impl Runtime {
             attachments: attached,
             lane: task.as_ref().map(|t| t.id.clone()),
             turn_id: self.live(&id).map(|l| l.turn_id).unwrap_or_default(),
+            compact: false,
         };
         let store = self.store.clone();
         let mut sink = |ev: Ev| match ev {
@@ -358,11 +360,24 @@ impl Runtime {
             Ev::Thought(t) => self.with_live(&id, |l| l.thought.push_str(&t)),
             Ev::Tool(t) => self.with_live(&id, |l| l.tools.push(t)),
             Ev::Note(t) => self.with_live(&id, |l| l.notes.push(t)),
-            Ev::Session(s) => match &task {
-                Some(t) => crate::tasks::set_session(&store, &t.id, Some(&s)),
-                None => store.set_session(&id, Some(&s)),
-            },
+            Ev::Session(s) => {
+                crate::context::bind(&id, &s);
+                match &task {
+                    Some(t) => crate::tasks::set_session(&store, &t.id, Some(&s)),
+                    None => store.set_session(&id, Some(&s)),
+                }
+            }
             Ev::UsageLimit(r) => self.with_live(&id, |l| l.limit = Some(r)),
+            Ev::Context {
+                used,
+                window,
+                estimated,
+            } => {
+                crate::context::observe_usage(&store, &id, &agent.provider, used, window, estimated)
+            }
+            Ev::Compaction { status, compare } => {
+                crate::context::observe_compaction(&id, status, compare)
+            }
         };
         let result = providers::run_turn(&input, &mut sink, &cancel);
         let status: &'static str = if cancel.is_cancelled() {

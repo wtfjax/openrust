@@ -196,6 +196,16 @@ pub enum Ev {
     /// The turn stopped at the account's usage limit (USAGE_LIMIT_METHOD); the reset in
     /// seconds when the provider named it.
     UsageLimit(Option<f64>),
+    /// How full the context is (`thread/tokenUsage/updated`): tokens used, the model's window, and
+    /// whether the count is an estimate.
+    Context {
+        used: f64,
+        window: f64,
+        estimated: bool,
+    },
+    /// The provider compacted the context (`openbot/context-compaction`, contextCompaction items):
+    /// its status, and whether the token counts before and after compare.
+    Compaction { status: &'static str, compare: bool },
 }
 
 pub struct TurnInput<'a> {
@@ -211,6 +221,8 @@ pub struct TurnInput<'a> {
     pub lane: Option<String>,
     /// The turn's id, which keys the bridge's retried tool calls.
     pub turn_id: String,
+    /// Compacts the session's context (`thread/compact/start`) instead of sending a prompt.
+    pub compact: bool,
 }
 
 impl TurnInput<'_> {
@@ -227,6 +239,29 @@ impl TurnInput<'_> {
 }
 
 pub type TurnResult = Result<String, String>;
+
+/// Compacts the agent's provider session (`thread/compact/start`); only providers that compact on
+/// request take it.
+pub fn compact(
+    agent: &Agent,
+    lane: Option<String>,
+    sink: &mut dyn FnMut(Ev),
+) -> Result<(), String> {
+    let input = TurnInput {
+        agent,
+        prompt: String::new(),
+        history: Vec::new(),
+        mcp_exe: None,
+        attachments: Vec::new(),
+        lane,
+        turn_id: String::new(),
+        compact: true,
+    };
+    match def(&agent.provider).kind {
+        Kind::Codex => codex::run(&input, sink, &Cancel::default()).map(|_| ()),
+        _ => Err("This agent cannot compact its context now.".into()),
+    }
+}
 
 pub fn run_turn(input: &TurnInput, sink: &mut dyn FnMut(Ev), cancel: &Cancel) -> TurnResult {
     let d = def(&input.agent.provider);

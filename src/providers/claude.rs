@@ -123,7 +123,20 @@ fn attempt(
     let mut result: Option<Value> = None;
     // turn.usageLimit: the reset (seconds) and the limit text Claude gave.
     let mut usage_limit: Option<(Option<f64>, Option<String>)> = None;
+    // The context the last top-level model call filled (#emitContextUsage estimates it).
+    let mut context: Option<(f64, Option<f64>)> = None;
     for_each_json_line(stdout, |v| {
+        if v["parent_tool_use_id"].is_null() {
+            if let Some(c) = v["context_usage"].as_object() {
+                if let Some(used) = c.get("total_tokens").and_then(Value::as_f64) {
+                    context = Some((used, c.get("raw_max_tokens").and_then(Value::as_f64)));
+                }
+            } else if v["type"] == "assistant" {
+                if let Some(used) = context_tokens(&v["message"]["usage"]) {
+                    context = Some((used, None));
+                }
+            }
+        }
         match v["type"].as_str().unwrap_or("") {
             "control_request" => {
                 let reply = control_reply(&gate, &v, cancel);
@@ -133,6 +146,12 @@ fn attempt(
                     }
                     let _ = pipe.flush();
                 }
+            }
+            "system" if v["subtype"] == "compact_boundary" => {
+                sink(Ev::Compaction {
+                    status: "completed",
+                    compare: false,
+                });
             }
             "system" => {
                 if let Some(sid) = v["session_id"].as_str() {
@@ -236,6 +255,15 @@ fn attempt(
     if let Some(sid) = res["session_id"].as_str() {
         sink(Ev::Session(sid.to_string()));
     }
+    if let Some((used, window)) = context {
+        if let Some(window) = window.or_else(|| context_window(&res["modelUsage"])) {
+            sink(Ev::Context {
+                used,
+                window,
+                estimated: true,
+            });
+        }
+    }
     if let Some(cost) = res["total_cost_usd"].as_f64() {
         let turns = res["num_turns"].as_u64().unwrap_or(0);
         sink(Ev::Note(format!("passos: {turns} · US$ {cost:.4}")));
@@ -300,6 +328,27 @@ fn attempt(
 fn claude_reset_seconds(value: &Value) -> Option<f64> {
     let v = value.as_f64().filter(|v| v.is_finite() && *v > 0.0)?;
     Some(if v > 100_000_000_000.0 { v / 1000.0 } else { v })
+}
+
+/// The tokens one model call held: its input, cached input and output.
+fn context_tokens(usage: &Value) -> Option<f64> {
+    let input = usage["input_tokens"].as_f64()?;
+    Some(
+        input
+            + usage["cache_creation_input_tokens"].as_f64().unwrap_or(0.0)
+            + usage["cache_read_input_tokens"].as_f64().unwrap_or(0.0)
+            + usage["output_tokens"].as_f64().unwrap_or(0.0),
+    )
+}
+
+/// The largest context window among the models the turn used (`modelUsage[*].contextWindow`).
+fn context_window(models: &Value) -> Option<f64> {
+    models
+        .as_object()?
+        .values()
+        .filter_map(|m| m["contextWindow"].as_f64())
+        .filter(|w| *w > 0.0)
+        .reduce(f64::max)
 }
 
 /// claudeUsageLimitRefusal: `Some(reset)` when the API refused the turn for the usage limit.

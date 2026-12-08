@@ -5,7 +5,7 @@
 //!
 //! A failed turn keeps its queued message, marked failed, so the turn can be retried: retrying puts
 //! the same message back in the queue and the agent answers it again. OpenRust has no approvals,
-//! prompts, browser takeovers, subagents, usage-limit waits or context meters yet, so those parts
+//! prompts, browser takeovers, subagents or usage-limit waits yet, so those parts
 //! of the snapshot are empty. OpenBot lists a failed turn only after a restart cut an answer short;
 //! OpenRust does not keep a streaming answer across a restart and runs the message again instead,
 //! so its failed-turn list stays empty until such a recovery exists.
@@ -163,6 +163,8 @@ pub fn snapshot(ob: &Ob) -> Value {
         "subagentTurns": [],
         "backgroundWork": [],
         "planSteps": [],
+        "contextStates": crate::context::snapshot(&ob.store),
+        "threadContextStates": crate::context::thread_snapshot(&ob.store),
     })
 }
 

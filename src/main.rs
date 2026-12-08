@@ -15,6 +15,7 @@ mod attachments;
 mod attention;
 mod browser_profiles;
 mod cli;
+mod context;
 mod conversation_reads;
 mod detect;
 mod host_settings;
