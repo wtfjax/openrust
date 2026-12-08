@@ -413,7 +413,7 @@ pub async fn openbot_ipc(
 ) -> Result<Value, String> {
     let backend = state.inner().clone();
     if crate::terminal::is_request(&channel) {
-        if !terminal_webview_allowed(&webview) {
+        if !main_webview_allowed(&webview) {
             return Err("Rejected terminal IPC request outside the main window.".into());
         }
         // Terminal input can include secrets. Keep the generic IPC payload logger out of this path.
@@ -424,13 +424,22 @@ pub async fn openbot_ipc(
         .await
         .map_err(|error| error.to_string())?;
     }
+    if matches!(
+        channel.as_str(),
+        "provider-detection:set-settings"
+            | "provider-detection:scan-model-servers"
+            | "provider-detection:discover-models"
+    ) && !main_webview_allowed(&webview)
+    {
+        return Err("Rejected model detection IPC request outside the main window.".into());
+    }
     let renderer = webview.label().to_owned();
     tauri::async_runtime::spawn_blocking(move || backend.handle(&channel, args, &renderer))
         .await
         .map_err(|e| e.to_string())?
 }
 
-fn terminal_webview_allowed(webview: &tauri::Webview) -> bool {
+fn main_webview_allowed(webview: &tauri::Webview) -> bool {
     use tauri::Manager;
 
     if webview.label() != "main" || webview.window().label() != "main" {

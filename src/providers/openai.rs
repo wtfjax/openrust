@@ -4,6 +4,22 @@ use super::{Ev, ProviderDef, TurnInput, TurnResult};
 use crate::proc::Cancel;
 use serde_json::{Value, json};
 use std::io::BufRead;
+use std::time::Duration;
+use ureq::http::{HeaderMap, header::ACCEPT};
+use url::Url;
+
+const MODEL_LIST_BODY_LIMIT: u64 = 1024 * 1024;
+
+fn endpoint_client() -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
+    ureq::Agent::config_builder()
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .provider(ureq::tls::TlsProvider::NativeTls)
+                .build(),
+        )
+}
 
 pub fn endpoint(input_endpoint: &str, d: &ProviderDef) -> String {
     let e = input_endpoint.trim();
@@ -101,16 +117,9 @@ pub(crate) fn run_custom(
     if let Some(effort) = &selection.reasoning_effort {
         body["reasoning_effort"] = json!(effort);
     }
-    let client: ureq::Agent = ureq::Agent::config_builder()
-        .max_redirects(0)
-        .http_status_as_error(false)
-        .timeout_connect(Some(std::time::Duration::from_secs(15)))
-        .timeout_recv_body(Some(std::time::Duration::from_secs(180)))
-        .tls_config(
-            ureq::tls::TlsConfig::builder()
-                .provider(ureq::tls::TlsProvider::NativeTls)
-                .build(),
-        )
+    let client: ureq::Agent = endpoint_client()
+        .timeout_connect(Some(Duration::from_secs(15)))
+        .timeout_recv_body(Some(Duration::from_secs(180)))
         .build()
         .into();
     let mut request = client.post(endpoint.as_str());
@@ -275,21 +284,109 @@ fn read_stream(
     })
 }
 
-/// Lists model ids from `GET {base}/models` (fast probe for local servers).
-pub fn list_models(base: &str, timeout_ms: u64) -> Option<Vec<String>> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(std::time::Duration::from_millis(timeout_ms)))
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ProbeError {
+    Unreachable,
+    Timeout,
+    Redirect,
+    Refused,
+    Http(u16),
+    Invalid,
+    TooLarge,
+}
+
+impl ProbeError {
+    pub(crate) fn describe(&self, url: &Url) -> String {
+        let name = url.host_str().unwrap_or("The server");
+        let host = url
+            .port()
+            .map_or_else(|| name.to_owned(), |port| format!("{name}:{port}"));
+        match self {
+            Self::Unreachable => format!("OpenRust could not connect to {host}."),
+            Self::Timeout => format!("{host} did not answer in time."),
+            Self::Redirect => {
+                format!("{host} sent a redirect. Enter the final address of the server.")
+            }
+            Self::Refused => {
+                format!("{host} refused the request. Check the API key and the headers.")
+            }
+            Self::Http(status) => format!("{host} answered with HTTP {status}."),
+            Self::Invalid => format!("{host} did not send an OpenAI-compatible model list."),
+            Self::TooLarge => format!("The model list from {host} is too large."),
+        }
+    }
+}
+
+pub(crate) fn model_base_url(text: &str) -> Option<Url> {
+    let url = Url::parse(text).ok()?;
+    (matches!(url.scheme(), "http" | "https")
+        && url.has_host()
+        && url.username().is_empty()
+        && url.password().is_none())
+    .then_some(url)
+}
+
+fn model_transport_error(error: ureq::Error) -> ProbeError {
+    match error {
+        ureq::Error::Timeout(_) => ProbeError::Timeout,
+        ureq::Error::BodyExceedsLimit(_) => ProbeError::TooLarge,
+        _ => ProbeError::Unreachable,
+    }
+}
+
+/// Fetches metadata from an OpenAI-compatible model list without following redirects.
+pub(crate) fn get_models(
+    base: &Url,
+    headers: &HeaderMap,
+    timeout: Duration,
+) -> Result<Vec<Value>, ProbeError> {
+    let mut url = base.clone();
+    url.set_path(&format!("{}/models", base.path().trim_end_matches('/')));
+    url.set_fragment(None);
+    let agent: ureq::Agent = endpoint_client()
+        .timeout_global(Some(timeout))
+        .proxy(None)
         .build()
         .into();
-    let resp = agent
-        .get(&format!("{}/models", base.trim_end_matches('/')))
-        .call()
-        .ok()?;
-    let body = resp.into_body().read_to_string().ok()?;
-    let v: Value = serde_json::from_str(&body).ok()?;
+    let mut request = agent.get(url.as_str());
+    if !headers.contains_key(ACCEPT) {
+        request = request.header(ACCEPT, "application/json");
+    }
+    for (name, value) in headers {
+        request = request.header(name.clone(), value.clone());
+    }
+    let mut response = request.call().map_err(model_transport_error)?;
+    match response.status().as_u16() {
+        200..=299 => {}
+        300..=399 => return Err(ProbeError::Redirect),
+        401 | 403 => return Err(ProbeError::Refused),
+        status => return Err(ProbeError::Http(status)),
+    }
+    let body = response.body_mut();
+    if body
+        .content_length()
+        .is_some_and(|length| length > MODEL_LIST_BODY_LIMIT)
+    {
+        return Err(ProbeError::TooLarge);
+    }
+    let bytes = body
+        .with_config()
+        .limit(MODEL_LIST_BODY_LIMIT)
+        .read_to_vec()
+        .map_err(model_transport_error)?;
+    let mut envelope: Value = serde_json::from_slice(&bytes).map_err(|_| ProbeError::Invalid)?;
+    match envelope.get_mut("data").map(Value::take) {
+        Some(Value::Array(data)) => Ok(data),
+        _ => Err(ProbeError::Invalid),
+    }
+}
+
+/// Lists model ids from `GET {base}/models` (fast probe for local servers).
+pub fn list_models(base: &str, timeout_ms: u64) -> Option<Vec<String>> {
+    let base = model_base_url(base)?;
+    let models = get_models(&base, &HeaderMap::new(), Duration::from_millis(timeout_ms)).ok()?;
     Some(
-        v["data"]
-            .as_array()?
+        models
             .iter()
             .filter_map(|m| m["id"].as_str().map(String::from))
             .collect(),

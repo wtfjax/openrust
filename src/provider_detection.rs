@@ -1,5 +1,7 @@
 //! Local ACP installation suggestions and the provider detection preference.
 
+mod model_servers;
+
 use crate::store::Store;
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -100,11 +102,7 @@ fn parse_settings(input: &Value) -> Result<Settings, String> {
             .as_bool()
             .ok_or("Invalid detection settings.")?,
         addresses: parse_list(&input["addresses"], ENTRIES, |entry| {
-            url::Url::parse(entry).is_ok_and(|url| {
-                matches!(url.scheme(), "http" | "https")
-                    && url.username().is_empty()
-                    && url.password().is_none()
-            })
+            crate::providers::openai::model_base_url(entry).is_some()
         })?,
         folders: parse_list(&input["folders"], ENTRIES, is_detection_folder)?,
         hidden_ids: parse_list(&input["hiddenIds"], HIDDEN, |entry| {
@@ -366,13 +364,26 @@ pub fn handle(store: &Store, channel: &str, request: &Value) -> Option<Result<Va
         "provider-detection:get-settings"
             | "provider-detection:set-settings"
             | "provider-detection:scan-agents"
+            | "provider-detection:scan-model-servers"
+            | "provider-detection:discover-models"
     ) {
         return None;
     }
-    Some(require_local(request).and_then(|()| match channel {
-        "provider-detection:set-settings" => set_settings(store, &request["payload"]),
-        "provider-detection:get-settings" => get_settings(store).map(|settings| json!(settings)),
-        _ => get_settings(store).map(|settings| json!(scan(&settings))),
+    Some(require_local(request).and_then(|()| {
+        match channel {
+            "provider-detection:set-settings" => set_settings(store, &request["payload"]),
+            "provider-detection:get-settings" => {
+                get_settings(store).map(|settings| json!(settings))
+            }
+            "provider-detection:scan-model-servers" => get_settings(store)
+                .map(|settings| json!(model_servers::scan(settings.enabled, &settings.addresses))),
+            "provider-detection:discover-models" => model_servers::discover(
+                &request["payload"],
+                |id, base| crate::custom_providers::discovery_credentials(store, id, base),
+                crate::model_visibility::discovery_limits,
+            ),
+            _ => get_settings(store).map(|settings| json!(scan(&settings))),
+        }
     }))
 }
 
@@ -418,6 +429,12 @@ mod tests {
         );
         assert_eq!(
             handle(&store, "provider-detection:scan-agents", &scope)
+                .unwrap()
+                .unwrap(),
+            json!([])
+        );
+        assert_eq!(
+            handle(&store, "provider-detection:scan-model-servers", &scope)
                 .unwrap()
                 .unwrap(),
             json!([])

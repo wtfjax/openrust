@@ -81,6 +81,7 @@ fn action(channel: &str) -> Option<Action> {
 
 pub fn contains_secret(channel: &str) -> bool {
     matches!(action(channel), Some(Action::Save | Action::Update))
+        || channel == "provider-detection:discover-models"
 }
 
 fn bounded(value: &Value, maximum: usize, label: &str) -> Result<String, String> {
@@ -95,7 +96,7 @@ fn bounded(value: &Value, maximum: usize, label: &str) -> Result<String, String>
     Ok(text.to_owned())
 }
 
-fn provider_id(value: &Value, creating: bool) -> Result<&str, String> {
+pub(crate) fn provider_id(value: &Value, creating: bool) -> Result<&str, String> {
     let known = [
         "codex",
         "claude",
@@ -140,6 +141,10 @@ fn parse_url(input: &str) -> Result<Url, String> {
         );
     }
     Ok(url)
+}
+
+fn same_origin(saved: &str, requested: &Url) -> bool {
+    parse_url(saved).is_ok_and(|saved| saved.origin() == requested.origin())
 }
 
 fn qualified(id: &str, harness: &str, model: &str) -> String {
@@ -362,9 +367,7 @@ fn updated_credentials(
     input_headers: Option<Vec<HeaderInput>>,
 ) -> Result<Option<String>, String> {
     let original = current.and_then(|current| current.credentials.as_deref());
-    let same_origin = current.is_none_or(|current| {
-        parse_url(&current.base_url).is_ok_and(|url| url.origin() == base_url.origin())
-    });
+    let same_origin = current.is_none_or(|current| same_origin(&current.base_url, base_url));
     if key.is_none() && input_headers.is_none() {
         if !same_origin && original.is_some() {
             return Err(NEW_ORIGIN.into());
@@ -423,6 +426,19 @@ fn query(db: &Connection, id: &str) -> Result<Option<Endpoint>, String> {
             serde_json::from_str(&value).map_err(|_| "The saved endpoint could not be read.".into())
         })
         .transpose()
+}
+
+pub(crate) fn discovery_credentials(
+    store: &Store,
+    id: &str,
+    requested: &Url,
+) -> Result<Credentials, String> {
+    let endpoint = query(&store.db(), id)?;
+    let Some(endpoint) = endpoint.filter(|endpoint| same_origin(&endpoint.base_url, requested))
+    else {
+        return Ok(Credentials::default());
+    };
+    open_credentials(endpoint.credentials.as_deref())
 }
 
 fn list(db: &Connection) -> Result<Vec<Endpoint>, String> {
@@ -641,8 +657,40 @@ pub(crate) fn model_choices(store: &Store) -> Vec<Value> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    pub(crate) fn save(store: &Store, input: &Value) -> Result<Value, String> {
+        change(store, Action::Save, input)
+    }
+
+    #[test]
+    fn discovery_checks_the_origin_before_opening_saved_credentials() {
+        let store = Store::memory();
+        let db = store.db();
+        Store::set_setting_in(
+            &db,
+            "custom-provider:fixture",
+            &json!({
+                "id": "fixture", "name": "Fixture", "base_url": "http://localhost:18100/v1",
+                "models": [], "harness": "opencode", "credentials": "invalid-fixture-ciphertext"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        drop(db);
+        for address in [
+            "http://localhost:18101/v1",
+            "https://localhost:18100/v1",
+            "http://127.0.0.1:18100/v1",
+        ] {
+            let credentials =
+                discovery_credentials(&store, "fixture", &Url::parse(address).unwrap()).unwrap();
+            assert!(credentials.api_key.is_none() && credentials.headers.is_empty());
+        }
+        let same = Url::parse("http://localhost:18100/other").unwrap();
+        assert!(discovery_credentials(&store, "fixture", &same).is_err());
+    }
 
     pub(super) fn input(url: &str) -> Value {
         json!({"id":"fixture", "name":"Fixture", "baseUrl":url,

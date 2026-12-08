@@ -44,7 +44,11 @@ struct Releases {
     names: HashMap<String, Release>,
     services: HashSet<String>,
     inputs: HashMap<String, Vec<String>>,
+    limits: HashMap<String, ModelLimits>,
+    name_limits: HashMap<String, Vec<ModelLimits>>,
 }
+
+pub(crate) type ModelLimits = (u64, Option<u64>);
 
 /// modelName: the last part of the id, lower case, dots as dashes.
 fn model_name(id: &str) -> String {
@@ -85,6 +89,21 @@ fn parse_releases(value: &Value) -> Releases {
                     .inputs
                     .insert(format!("{service}/{model}").to_lowercase(), inputs);
             }
+            if let Some(context) =
+                integer_limit(&details["limit"]["context"], 1024.0, 100_000_000.0)
+            {
+                let output = integer_limit(&details["limit"]["output"], 256.0, 1_000_000.0)
+                    .filter(|&output| output < context);
+                let limits = (context, output);
+                releases
+                    .limits
+                    .insert(format!("{service}/{model}").to_lowercase(), limits);
+                releases
+                    .name_limits
+                    .entry(model_name(model))
+                    .or_default()
+                    .push(limits);
+            }
             let Some(date) = details["release_date"].as_str() else {
                 continue;
             };
@@ -119,6 +138,47 @@ fn parse_releases(value: &Value) -> Releases {
         }
     }
     releases
+}
+
+fn integer_limit(value: &Value, min: f64, max: f64) -> Option<u64> {
+    let number = value.as_f64()?;
+    ((min..=max).contains(&number) && number.fract() == 0.0).then_some(number as u64)
+}
+
+fn most_common(values: impl Iterator<Item = u64>) -> Option<u64> {
+    let mut counts = HashMap::new();
+    for value in values {
+        *counts.entry(value).or_insert(0) += 1;
+    }
+    counts
+        .into_iter()
+        .min_by_key(|&(value, count)| (std::cmp::Reverse(count), value))
+        .map(|(value, _)| value)
+}
+
+fn catalog_limits(releases: &Releases, model_id: &str) -> Option<ModelLimits> {
+    let key = model_id.to_lowercase();
+    let key = key
+        .rmatch_indices('/')
+        .nth(1)
+        .map_or(key.as_str(), |(index, _)| &key[index + 1..]);
+    if let Some(&limits) = releases.limits.get(key) {
+        return Some(limits);
+    }
+    let listed = releases.name_limits.get(&model_name(model_id))?;
+    let context = most_common(listed.iter().map(|&(context, _)| context))?;
+    let output = most_common(
+        listed
+            .iter()
+            .filter(|&&(size, _)| size == context)
+            .filter_map(|&(_, output)| output),
+    );
+    Some((context, output))
+}
+
+pub(crate) fn discovery_limits() -> impl Fn(&str) -> Option<ModelLimits> {
+    let releases = lookup();
+    move |id| catalog_limits(&releases, id)
 }
 
 /// ModelReleaseCatalog: OpenCode's catalog, read again only when the file changes.
@@ -752,6 +812,29 @@ pub fn handle(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discovery_catalog_matches_exact_ids_then_the_most_common_limits() {
+        let releases = parse_releases(&json!({
+            "first": {"models": {"fixture-1.2": {"limit": {"context": 32768, "output": 4096}}}},
+            "second": {"models": {"fixture-1.2": {"limit": {"context": 65536, "output": 2048}}}},
+            "third": {"models": {"fixture-1.2": {"limit": {"context": 32768, "output": 8192}}}},
+            "fourth": {"models": {"invalid-output": {"limit": {"context": 1024, "output": 1024}}}}
+        }));
+        assert_eq!(
+            catalog_limits(&releases, "proxy/SECOND/fixture-1.2"),
+            Some((65536, Some(2048)))
+        );
+        assert_eq!(
+            catalog_limits(&releases, "fixture-1-2"),
+            Some((32768, Some(4096)))
+        );
+        assert_eq!(
+            catalog_limits(&releases, "invalid-output"),
+            Some((1024, None))
+        );
+        assert_eq!(catalog_limits(&releases, "unlisted"), None);
+    }
 
     fn catalog() -> Releases {
         parse_releases(&json!({
