@@ -8,17 +8,24 @@
 //! no meter, as OpenBot keys it by the external session. Claude compacts its context itself
 //! (CLAUDE_CONTEXT_COMPACTION "native"): its meter is an estimate and it cannot be compacted on
 //! request. Codex compacts when asked (`thread/compact/start`, contextCompaction "events").
-//! OpenBot's automatic compaction before a full context, its loop and timeout guards and the
-//! compaction before the prompt cache expires are not ported yet.
+//! The queue uses the latest measured usage and the saved size to compact before a turn.
 
 use crate::ob::Ob;
+use crate::runtime::Runtime;
 use crate::store::{Agent, Store};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 /// CONTEXT_COMPACTION_THRESHOLD.
 pub const THRESHOLD: f64 = 0.8;
+const INEFFECTIVE_SHARE: f64 = THRESHOLD - 0.1;
+const ATTEMPT_LIMIT: u8 = 2;
+const CHARACTERS_PER_TOKEN: usize = 4;
+const CACHE_COMPACT_AFTER: Duration = Duration::from_secs(54 * 60);
+const CACHE_COMPACT_GRACE: Duration = Duration::from_secs(60);
+const CACHE_MIN_TOKENS: f64 = 100_000.0;
 
 const WAIT_BEFORE_COMPACT: &str =
     "Wait for the active turn and queue to finish before compacting the context.";
@@ -33,7 +40,64 @@ struct Display {
     /// The compaction finished and waits for the next usage as its result.
     awaiting_after: bool,
     /// Usage that came while compacting (`#usageWhileCompacting`), replayed when it completes.
-    while_compacting: Option<f64>,
+    while_compacting: Option<Value>,
+    last_attempt_tokens: Option<f64>,
+    failed_compactions: u8,
+    ineffective_compactions: u8,
+    cache_due: Option<Instant>,
+}
+
+/// Use the cache lifetime reported by Claude. An aggregate token count does not identify it.
+pub(crate) fn arm_cache_compaction(lane: &str, now: Instant) {
+    if let Some(d) = state().display.get_mut(lane) {
+        d.cache_due = Some(now + CACHE_COMPACT_AFTER);
+    }
+}
+
+pub(crate) fn cancel_cache_compaction(lane: &str) {
+    if let Some(d) = state().display.get_mut(lane) {
+        d.cache_due = None;
+    }
+}
+
+impl Display {
+    fn account_for_usage(&mut self, size: Option<i64>, used: f64, window: f64, after: bool) {
+        let limit = auto_compact_tokens(size, window);
+        if used < limit {
+            self.failed_compactions = 0;
+        }
+        if after {
+            self.last_attempt_tokens = Some(if used < limit {
+                used
+            } else {
+                self.last_attempt_tokens.unwrap_or(used).max(used)
+            });
+        }
+        if used < limit * INEFFECTIVE_SHARE / THRESHOLD {
+            self.ineffective_compactions = 0;
+        } else if after {
+            self.ineffective_compactions = self.ineffective_compactions.saturating_add(1);
+        }
+    }
+
+    fn should_compact(&self, size: Option<i64>, characters: usize) -> bool {
+        let Some((used, window)) = self.usage.as_ref().and_then(token_counts) else {
+            return false;
+        };
+        if self.awaiting_after {
+            return false;
+        }
+        let limit = auto_compact_tokens(size, window);
+        let compaction_window = limit / THRESHOLD;
+        let growth = (compaction_window * 0.05).floor().max(1024.0);
+        (self.failed_compactions < ATTEMPT_LIMIT || used < limit)
+            && (self.ineffective_compactions < ATTEMPT_LIMIT
+                || used < limit * INEFFECTIVE_SHARE / THRESHOLD)
+            && self
+                .last_attempt_tokens
+                .is_none_or(|last| used >= last + growth)
+            && used + characters.div_ceil(CHARACTERS_PER_TOKEN) as f64 >= limit
+    }
 }
 
 #[derive(Default)]
@@ -74,23 +138,29 @@ fn compacts_on_request(provider: &str) -> bool {
     matches!(mode(provider), "events" | "request" | "handoff")
 }
 
-/// `autoCompactAt`: the share of the window where compaction starts.
-fn auto_compact_at(store: &Store, provider: &str, window: f64) -> f64 {
-    match crate::host_settings::compaction_size(store, provider) {
-        Some(size) if window > 0.0 => THRESHOLD.min(size as f64 / window),
-        _ => THRESHOLD,
-    }
+fn auto_compact_tokens(size: Option<i64>, window: f64) -> f64 {
+    (window * THRESHOLD).min(size.map_or(f64::INFINITY, |n| n as f64))
+}
+
+fn token_counts(usage: &Value) -> Option<(f64, f64)> {
+    Some((
+        usage["usedTokens"].as_f64()?,
+        usage["windowTokens"].as_f64()?,
+    ))
 }
 
 /// A turn went on in a provider session: a new session drops the meter of the old one.
 pub fn bind(lane: &str, session: &str) {
     let mut s = state();
-    let d = s.display.entry(lane.to_string()).or_default();
-    if d.session.as_deref() != Some(session) {
-        *d = Display {
-            session: Some(session.to_string()),
-            ..Default::default()
-        };
+    if s.display.get(lane).and_then(|d| d.session.as_deref()) != Some(session) {
+        s.display.insert(
+            lane.to_string(),
+            Display {
+                session: Some(session.to_string()),
+                ..Default::default()
+            },
+        );
+        s.durations.remove(lane);
     }
 }
 
@@ -107,7 +177,8 @@ pub fn observe_usage(
         return;
     }
     let native = mode(provider) == "native";
-    let auto = compacts_on_request(provider).then(|| auto_compact_at(store, provider, window));
+    let size = crate::host_settings::compaction_size(store, provider);
+    let auto = compacts_on_request(provider).then(|| auto_compact_tokens(size, window) / window);
     let mut usage = json!({
         "usedTokens": used,
         "windowTokens": window,
@@ -119,13 +190,15 @@ pub fn observe_usage(
     }
     let mut s = state();
     let d = s.display.entry(lane.to_string()).or_default();
-    d.usage = Some(usage);
     if d.compaction
         .as_ref()
         .is_some_and(|c| c["status"] == "running")
     {
-        d.while_compacting = Some(used);
+        d.while_compacting = Some(usage);
+        return;
     }
+    d.usage = Some(usage);
+    d.account_for_usage(size, used, window, d.awaiting_after);
     if d.awaiting_after {
         d.awaiting_after = false;
         if let Some(c) = d.compaction.as_mut() {
@@ -135,7 +208,33 @@ pub fn observe_usage(
 }
 
 /// `observeCompaction`: `compare` keeps the tokens before and after it.
-pub fn observe_compaction(lane: &str, status: &str, compare: bool) {
+pub fn observe_compaction(store: &Store, lane: &str, provider: &str, status: &str, compare: bool) {
+    update_compaction(
+        lane,
+        status,
+        compare,
+        crate::host_settings::compaction_size(store, provider),
+    );
+}
+
+pub(crate) fn finish_provider_turn(store: &Store, lane: &str, provider: &str) {
+    let unfinished = state()
+        .display
+        .get(lane)
+        .and_then(|d| d.compaction.as_ref())
+        .is_some_and(|c| c["status"] == "running");
+    if unfinished {
+        observe_compaction(
+            store,
+            lane,
+            provider,
+            "failed",
+            compacts_on_request(provider),
+        );
+    }
+}
+
+fn update_compaction(lane: &str, status: &str, compare: bool, size: Option<i64>) {
     let mut s = state();
     let expected = s.durations.get(lane).copied();
     let d = s.display.entry(lane.to_string()).or_default();
@@ -168,6 +267,11 @@ pub fn observe_compaction(lane: &str, status: &str, compare: bool) {
         Some(p) => p.get("beforeTokens").cloned(),
         None => d.usage.as_ref().map(|u| u["usedTokens"].clone()),
     };
+    if compare && status == "running" {
+        d.last_attempt_tokens = before.as_ref().and_then(Value::as_f64);
+    } else if compare && running.is_some() && status == "failed" {
+        d.failed_compactions = d.failed_compactions.saturating_add(1);
+    }
     let o = c.as_object_mut().expect("compaction is an object");
     if !compare {
         o.remove("beforeTokens");
@@ -176,8 +280,14 @@ pub fn observe_compaction(lane: &str, status: &str, compare: bool) {
         o.insert("beforeTokens".into(), b);
     }
     let replay = d.while_compacting.take().filter(|_| status == "completed");
-    if let (true, Some(used)) = (compare, replay) {
-        o.insert("afterTokens".into(), json!(used));
+    if let Some(usage) = replay {
+        if compare {
+            if let Some((used, window)) = token_counts(&usage) {
+                o.insert("afterTokens".into(), json!(used));
+                d.account_for_usage(size, used, window, true);
+            }
+        }
+        d.usage = Some(usage);
     }
     d.awaiting_after = compare && status == "completed" && !o.contains_key("afterTokens");
     d.compaction = Some(c);
@@ -215,13 +325,19 @@ pub fn is_compacting(lane: &str) -> bool {
 }
 
 /// The meter of one lane in the provider session it runs now, as `AgentContextState` fields.
-fn display_for(lane: &str, session: Option<&str>, offers: bool) -> Option<Value> {
+fn display_for(store: &Store, lane: &str, session: Option<&str>, provider: &str) -> Option<Value> {
     let session = session?;
-    let s = state();
-    match s.display.get(lane) {
-        Some(d) if d.session.as_deref() == Some(session) => Some(json!({
-            "usage": d.usage, "compaction": d.compaction,
-        })),
+    let offers = compacts_on_request(provider);
+    let display = state().display.get(lane).cloned();
+    match display {
+        Some(d) if d.session.as_deref() == Some(session) => {
+            let mut usage = d.usage.unwrap_or(Value::Null);
+            if let (true, Some((_, window))) = (offers, token_counts(&usage)) {
+                let size = crate::host_settings::compaction_size(store, provider);
+                usage["autoCompactAt"] = json!(auto_compact_tokens(size, window) / window);
+            }
+            Some(json!({ "usage": usage, "compaction": d.compaction }))
+        }
         _ => offers.then(|| json!({ "usage": null, "compaction": null })),
     }
 }
@@ -232,11 +348,7 @@ pub fn snapshot(store: &Store) -> Vec<Value> {
         .agents()
         .iter()
         .filter_map(|a| {
-            let mut d = display_for(
-                &a.id,
-                a.session_id.as_deref(),
-                compacts_on_request(&a.provider),
-            )?;
+            let mut d = display_for(store, &a.id, a.session_id.as_deref(), &a.provider)?;
             d["agentId"] = json!(a.id);
             d["threadId"] = json!(crate::ob::public_thread(a));
             Some(d)
@@ -248,9 +360,8 @@ pub fn snapshot(store: &Store) -> Vec<Value> {
 pub fn thread_snapshot(store: &Store) -> Vec<Value> {
     let mut out = Vec::new();
     for a in store.agents() {
-        let offers = compacts_on_request(&a.provider);
         for t in crate::tasks::open(store, &a.id) {
-            if let Some(mut d) = display_for(&t.id, t.session_id.as_deref(), offers) {
+            if let Some(mut d) = display_for(store, &t.id, t.session_id.as_deref(), &a.provider) {
                 d["agentId"] = json!(a.id);
                 d["threadId"] = json!(t.id);
                 out.push(d);
@@ -262,6 +373,7 @@ pub fn thread_snapshot(store: &Store) -> Vec<Value> {
 
 /// `compactAgentContext`.
 fn compact_agent(ob: &Arc<Ob>, agent_id: &str) -> Result<(), String> {
+    let dispatch = ob.rt.dispatch();
     let agent = ob
         .store
         .agent(agent_id)
@@ -272,11 +384,15 @@ fn compact_agent(ob: &Arc<Ob>, agent_id: &str) -> Result<(), String> {
     {
         return Err(WAIT_BEFORE_COMPACT.into());
     }
-    start(ob, agent_id, agent, None)
+    let work = Compaction::reserve(&ob.store, agent_id, agent, None, Trigger::Manual)?;
+    drop(dispatch);
+    work.start(&ob.rt);
+    Ok(())
 }
 
 /// `compactTaskContext`.
 fn compact_task(ob: &Arc<Ob>, agent_id: &str, task_id: &str) -> Result<(), String> {
+    let dispatch = ob.rt.dispatch();
     let agent = ob
         .store
         .agent(agent_id)
@@ -290,54 +406,146 @@ fn compact_task(ob: &Arc<Ob>, agent_id: &str, task_id: &str) -> Result<(), Strin
     }
     let mut agent = agent;
     agent.session_id = task.session_id.clone();
-    start(ob, &task.id, agent, Some(task.id.clone()))
+    let work = Compaction::reserve(
+        &ob.store,
+        &task.id,
+        agent,
+        Some(task.id.clone()),
+        Trigger::Manual,
+    )?;
+    drop(dispatch);
+    work.start(&ob.rt);
+    Ok(())
 }
 
-/// `reserve` and `request`: holds the lane, then compacts in the background.
-fn start(ob: &Arc<Ob>, lane: &str, agent: Agent, task: Option<String>) -> Result<(), String> {
-    let Some(session) = agent.session_id.clone() else {
-        return Err(COMPACT_UNAVAILABLE.into());
-    };
-    if !compacts_on_request(&agent.provider) {
-        return Err(COMPACT_UNAVAILABLE.into());
+pub(crate) struct Compaction {
+    lane: String,
+    agent: Agent,
+    task: Option<String>,
+}
+
+pub(crate) enum Trigger {
+    Manual,
+    Size { input_characters: usize },
+    CacheExpiry,
+}
+
+impl Compaction {
+    /// Reserves the lane under the same dispatch lock used to claim queue items.
+    pub(crate) fn reserve(
+        store: &Store,
+        lane: &str,
+        mut agent: Agent,
+        task: Option<String>,
+        trigger: Trigger,
+    ) -> Result<Self, &'static str> {
+        let session = agent.session_id.as_deref().ok_or(COMPACT_UNAVAILABLE)?;
+        let cache_expiry = matches!(trigger, Trigger::CacheExpiry);
+        if !(compacts_on_request(&agent.provider)
+            || cache_expiry && mode(&agent.provider) == "native")
+        {
+            return Err(COMPACT_UNAVAILABLE);
+        }
+        let size = crate::host_settings::compaction_size(store, &agent.provider);
+        let mut s = state();
+        if let Trigger::Size { input_characters } = trigger {
+            if !s.display.get(lane).is_some_and(|d| {
+                d.session.as_deref() == Some(session) && d.should_compact(size, input_characters)
+            }) {
+                return Err(COMPACT_UNAVAILABLE);
+            }
+        }
+        if !s.compacting.insert(lane.to_owned()) {
+            return Err(COMPACT_UNAVAILABLE);
+        }
+        drop(s);
+        bind(lane, session);
+        update_compaction(lane, "running", !cache_expiry, size);
+        if agent.model == "default" {
+            agent.model.clear();
+        }
+        Ok(Self {
+            lane: lane.to_owned(),
+            agent,
+            task,
+        })
     }
-    if !state().compacting.insert(lane.to_string()) {
-        return Err(COMPACT_UNAVAILABLE.into());
+
+    pub(crate) fn cache_due(
+        store: &Store,
+        lane: &str,
+        session: Option<&str>,
+        now: Instant,
+    ) -> bool {
+        let mut s = state();
+        let Some(d) = s
+            .display
+            .get_mut(lane)
+            .filter(|d| d.session.as_deref() == session)
+        else {
+            return false;
+        };
+        let Some(due) = d.cache_due.filter(|due| *due <= now) else {
+            return false;
+        };
+        d.cache_due = None;
+        let eligible = now.duration_since(due) <= CACHE_COMPACT_GRACE
+            && d.usage
+                .as_ref()
+                .and_then(token_counts)
+                .is_some_and(|(used, _)| used >= CACHE_MIN_TOKENS);
+        drop(s);
+        eligible && crate::host_settings::cache_expiry_compaction(store)
     }
-    bind(lane, &session);
-    observe_compaction(lane, "running", true);
-    crate::turn_state::emit(ob);
-    let ob = ob.clone();
-    let lane = lane.to_string();
-    std::thread::spawn(move || {
-        let store: Arc<Store> = ob.store.clone();
+
+    pub(crate) fn start(self, rt: &Arc<Runtime>) {
+        rt.context_changed();
+        let rt = rt.clone();
+        std::thread::spawn(move || {
+            self.run(&rt.store, crate::providers::compact);
+            rt.context_changed();
+            rt.changed();
+            rt.notify();
+        });
+    }
+
+    fn run(
+        self,
+        store: &Store,
+        compact: impl FnOnce(
+            &Store,
+            &Agent,
+            Option<String>,
+            &mut dyn FnMut(crate::providers::Ev),
+        ) -> Result<(), String>,
+    ) {
+        let Self { lane, agent, task } = self;
         let mut sink = |ev: crate::providers::Ev| match ev {
             crate::providers::Ev::Context {
                 used,
                 window,
                 estimated,
-            } => observe_usage(&store, &lane, &agent.provider, used, window, estimated),
-            crate::providers::Ev::Session(s) => {
-                bind(&lane, &s);
-                match &task {
-                    Some(t) => crate::tasks::set_session(&store, t, Some(&s)),
-                    None => store.set_session(&agent.id, Some(&s)),
-                }
-            }
+            } => observe_usage(store, &lane, &agent.provider, used, window, estimated),
             _ => {}
         };
-        let result = crate::providers::compact(&store, &agent, task.clone(), &mut sink);
+        let result = if crate::tasks::lane_agent(store, &lane).is_some_and(|(current, t)| {
+            current.provider == agent.provider
+                && current.session_id == agent.session_id
+                && t.is_none_or(|task| task.closed_at.is_none())
+        }) {
+            compact(store, &agent, task, &mut sink)
+        } else {
+            Err(COMPACT_UNAVAILABLE.into())
+        };
         let status = if result.is_ok() {
             "completed"
         } else {
             "failed"
         };
-        observe_compaction(&lane, status, true);
+        let compare = compacts_on_request(&agent.provider);
+        observe_compaction(store, &lane, &agent.provider, status, compare);
         state().compacting.remove(&lane);
-        crate::turn_state::emit(&ob);
-        ob.rt.changed();
-    });
-    Ok(())
+    }
 }
 
 pub fn handle(ob: &Arc<Ob>, channel: &str, p: &Value) -> Option<Result<Value, String>> {
@@ -368,6 +576,185 @@ pub fn handle(ob: &Arc<Ob>, channel: &str, p: &Value) -> Option<Result<Value, St
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::providers::Ev;
+
+    fn agent(store: &Store, provider: &str) -> Agent {
+        let a = Agent {
+            id: crate::store::new_id(),
+            provider: provider.into(),
+            session_id: Some("main-session".into()),
+            ..Default::default()
+        };
+        store.insert_agent(&a).unwrap();
+        a
+    }
+
+    #[test]
+    fn queued_task_compaction_keeps_fifo_and_does_not_repeat() {
+        let store = Store::memory();
+        let a = agent(&store, "codex");
+        let task = crate::tasks::create(&store, &a.id, "task", "user").unwrap();
+        crate::tasks::set_session(&store, &task.id, Some("task-session"));
+        let (task_agent, _) = crate::tasks::lane_agent(&store, &task.id).unwrap();
+        for message in ["first", "second"] {
+            store.enqueue(&task.id, "user", "user", message);
+        }
+        bind(&task.id, "task-session");
+        observe_usage(&store, &task.id, "codex", 100_000.0, 400_000.0, false);
+        let reserve = || {
+            Compaction::reserve(
+                &store,
+                &task.id,
+                task_agent.clone(),
+                Some(task.id.clone()),
+                Trigger::Size {
+                    input_characters: 0,
+                },
+            )
+        };
+        assert!(reserve().is_err());
+        store.set_setting(
+            "context-compaction-sizes",
+            &json!({
+                "version": 1, "sizes": { "codex": 100_000 },
+            })
+            .to_string(),
+        );
+        assert_eq!(thread_snapshot(&store)[0]["usage"]["autoCompactAt"], 0.25);
+
+        let work = reserve().unwrap();
+        assert!(is_compacting(&task.id));
+        assert!(!is_compacting(&a.id));
+        assert!(reserve().is_err());
+        work.run(&store, |store, agent, lane, sink| {
+            assert_eq!(agent.session_id.as_deref(), Some("task-session"));
+            assert_eq!(lane.as_deref(), Some(task.id.as_str()));
+            assert_eq!(store.queue(&task.id).len(), 2);
+            assert_eq!(store.peek_next(&task.id).unwrap().content, "first");
+            sink(Ev::Context {
+                used: 100_000.0,
+                window: 400_000.0,
+                estimated: false,
+            });
+            Ok(())
+        });
+        assert!(!is_compacting(&task.id));
+        assert!(reserve().is_err());
+        let display = &thread_snapshot(&store)[0]["compaction"];
+        assert_eq!(display["status"], "completed");
+        assert_eq!(display["afterTokens"], 100_000.0);
+        for message in ["first", "second"] {
+            let next = store.claim_next(&task.id).unwrap();
+            assert_eq!(next.content, message);
+            store.finish_item(next.id);
+        }
+        assert!(store.claim_next(&task.id).is_none());
+        assert!(store.messages(&task.id, 10).is_empty());
+    }
+
+    #[test]
+    fn estimated_input_failure_and_session_change() {
+        let store = Store::memory();
+        let mut a = agent(&store, "codex");
+        bind(&a.id, "main-session");
+        observe_usage(&store, &a.id, "codex", 159_999.0, 200_000.0, false);
+        let reserve = |a: &Agent, input_characters| {
+            Compaction::reserve(
+                &store,
+                &a.id,
+                a.clone(),
+                None,
+                Trigger::Size { input_characters },
+            )
+        };
+        assert!(reserve(&a, 0).is_err());
+        reserve(&a, 1).unwrap().run(&store, |_, _, _, sink| {
+            sink(Ev::Context {
+                used: 190_000.0,
+                window: 200_000.0,
+                estimated: false,
+            });
+            Err("simulated timeout".into())
+        });
+        assert!(!is_compacting(&a.id));
+        assert_eq!(snapshot(&store)[0]["compaction"]["status"], "failed");
+        assert_eq!(snapshot(&store)[0]["usage"]["usedTokens"], 159_999.0);
+        assert!(reserve(&a, 1).is_err());
+
+        a.session_id = Some("replacement-session".into());
+        assert!(reserve(&a, 100_000).is_err());
+        bind(&a.id, "replacement-session");
+        observe_usage(&store, &a.id, "codex", 160_000.0, 200_000.0, false);
+        let work = reserve(&a, 0).unwrap();
+        work.run(&store, |_, _, _, _| {
+            panic!("stale session started a provider")
+        });
+        assert!(!is_compacting(&a.id));
+    }
+
+    #[test]
+    fn native_cache_compaction_needs_a_fresh_large_session() {
+        let store = Store::memory();
+        let a = agent(&store, "claude");
+        let session = a.session_id.as_deref();
+        let now = Instant::now();
+        bind(&a.id, session.unwrap());
+        observe_usage(&store, &a.id, "claude", 100_000.0, 200_000.0, true);
+        arm_cache_compaction(&a.id, now);
+        assert!(!Compaction::cache_due(&store, &a.id, session, now));
+        assert!(!Compaction::cache_due(
+            &store,
+            &a.id,
+            Some("old"),
+            now + CACHE_COMPACT_AFTER
+        ));
+        assert!(Compaction::cache_due(
+            &store,
+            &a.id,
+            session,
+            now + CACHE_COMPACT_AFTER
+        ));
+        assert!(!Compaction::cache_due(
+            &store,
+            &a.id,
+            session,
+            now + CACHE_COMPACT_AFTER
+        ));
+        arm_cache_compaction(&a.id, now);
+        assert!(!Compaction::cache_due(
+            &store,
+            &a.id,
+            session,
+            now + CACHE_COMPACT_AFTER + CACHE_COMPACT_GRACE * 2
+        ));
+        store.set_setting(
+            "cache-expiry-compaction",
+            r#"{"version":1,"enabled":false}"#,
+        );
+        arm_cache_compaction(&a.id, now);
+        assert!(!Compaction::cache_due(
+            &store,
+            &a.id,
+            session,
+            now + CACHE_COMPACT_AFTER
+        ));
+        assert!(Compaction::reserve(&store, &a.id, a.clone(), None, Trigger::Manual).is_err());
+        Compaction::reserve(&store, &a.id, a.clone(), None, Trigger::CacheExpiry)
+            .unwrap()
+            .run(&store, |_, agent, _, sink| {
+                assert_eq!(agent.session_id.as_deref(), session);
+                sink(Ev::Context {
+                    used: 10_000.0,
+                    window: 200_000.0,
+                    estimated: true,
+                });
+                Ok(())
+            });
+        let display = &snapshot(&store)[0];
+        assert_eq!(display["usage"]["usedTokens"], 10_000.0);
+        assert_eq!(display["compaction"]["status"], "completed");
+        assert!(display["compaction"].get("beforeTokens").is_none());
+    }
 
     #[test]
     fn compaction_keeps_before_and_after() {
@@ -378,11 +765,11 @@ mod tests {
             s.display.get_mut(lane).unwrap().usage =
                 Some(json!({ "usedTokens": 150000.0, "windowTokens": 200000.0 }));
         }
-        observe_compaction(lane, "running", true);
+        update_compaction(lane, "running", true, None);
         let c = state().display[lane].compaction.clone().unwrap();
         assert_eq!(c["status"], "running");
         assert_eq!(c["beforeTokens"], 150000.0);
-        observe_compaction(lane, "completed", true);
+        update_compaction(lane, "completed", true, None);
         assert!(state().display[lane].awaiting_after);
         let id = state().display[lane].compaction.clone().unwrap()["id"].clone();
         assert_eq!(c["id"], id);
@@ -396,7 +783,7 @@ mod tests {
     fn claude_compaction_drops_token_counts() {
         let lane = "test-lane-native";
         bind(lane, "s1");
-        observe_compaction(lane, "completed", false);
+        update_compaction(lane, "completed", false, None);
         let c = state().display[lane].compaction.clone().unwrap();
         assert_eq!(c["status"], "completed");
         assert!(c.get("beforeTokens").is_none());

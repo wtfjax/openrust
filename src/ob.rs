@@ -369,6 +369,7 @@ impl Ob {
                 crate::agent_waits::refresh_events(self, None);
                 crate::dashboard::refresh_event(self);
             }
+            RtEvent::ContextChanged => crate::turn_state::emit(self),
             RtEvent::Changed => {
                 self.event(json!({"type": "agents-changed", "agents": self.agents()}));
                 for a in self.store.agents() {

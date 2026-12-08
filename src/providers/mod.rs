@@ -196,6 +196,8 @@ pub enum Ev {
     /// The turn stopped at the account's usage limit (USAGE_LIMIT_METHOD); the reset in
     /// seconds when the provider named it.
     UsageLimit(Option<f64>),
+    /// The last top-level Claude cache write reported its lifetime.
+    ClaudeCacheWrite { long: bool },
     /// How full the context is (`thread/tokenUsage/updated`): tokens used, the model's window, and
     /// whether the count is an estimate.
     Context {
@@ -249,19 +251,44 @@ pub fn compact(
     lane: Option<String>,
     sink: &mut dyn FnMut(Ev),
 ) -> Result<(), String> {
+    let provider = def(&agent.provider).kind;
     let input = TurnInput {
         agent,
         store: Some(store),
         prompt: String::new(),
         history: Vec::new(),
-        mcp_exe: None,
+        // Keep Claude's tool definitions so the resumed prompt can reuse its cache.
+        mcp_exe: (provider == Kind::Claude)
+            .then(|| std::env::current_exe().ok())
+            .flatten(),
         attachments: Vec::new(),
         lane,
         turn_id: String::new(),
         compact: true,
     };
-    match def(&agent.provider).kind {
-        Kind::Codex => run_provider(&input, sink, &Cancel::default()).map(|_| ()),
+    let cancel = Cancel::default();
+    match provider {
+        Kind::Codex => run_provider(&input, sink, &cancel).map(|_| ()),
+        Kind::Claude => std::thread::scope(|scope| {
+            let (done, wait) = std::sync::mpsc::channel::<()>();
+            let cancel_compaction = &cancel;
+            let watchdog = scope.spawn(move || {
+                if wait.recv_timeout(std::time::Duration::from_secs(20 * 60))
+                    == Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                {
+                    cancel_compaction.cancel();
+                    return true;
+                }
+                false
+            });
+            let result = run_provider(&input, sink, &cancel).map(|_| ());
+            drop(done);
+            if watchdog.join().unwrap_or(false) {
+                Err("Claude context compaction timed out.".into())
+            } else {
+                result
+            }
+        }),
         _ => Err("This agent cannot compact its context now.".into()),
     }
 }

@@ -12,6 +12,8 @@ use std::time::{Duration, Instant};
 
 /// How long the app-server may take to answer a request of ours (initialize, thread, turn).
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+/// A compaction may take longer once its turn has started.
+const COMPACTION_RUN_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 
 /// Use the saved key for this app-server process without modifying the system
 /// Codex login or putting the key on the command line.
@@ -318,6 +320,9 @@ impl Server {
             .as_str()
             .ok_or("O Codex não abriu a conversa.")?
             .to_string();
+        if input.compact && agent.session_id.as_deref() != Some(thread_id.as_str()) {
+            return Err("The Codex session changed before compaction.".into());
+        }
         sink(Ev::Session(thread_id.clone()));
 
         let turn = std::cell::RefCell::new(Turn::default());
@@ -327,6 +332,7 @@ impl Server {
                 turn.borrow_mut().note(n, &mut on_event)
             });
         };
+        let mut compaction_deadline = None;
         if input.compact {
             // ContextCompaction.request: the compaction runs as a turn of the thread.
             self.request(
@@ -335,6 +341,7 @@ impl Server {
                 cancel,
                 &mut collect,
             )?;
+            compaction_deadline = Some((Instant::now() + REQUEST_TIMEOUT, false));
         } else {
             let mut params = json!({
                     "threadId": thread_id,
@@ -353,12 +360,26 @@ impl Server {
             if cancel.is_cancelled() {
                 return Err("Cancelado.".into());
             }
-            match self.lines.recv_timeout(Duration::from_millis(250)) {
+            let poll = Duration::from_millis(250);
+            let wait = if let Some((deadline, started)) = compaction_deadline.as_mut() {
+                if !*started && turn.borrow().compaction_started {
+                    *deadline = Instant::now() + COMPACTION_RUN_TIMEOUT;
+                    *started = true;
+                }
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return Err("Codex context compaction timed out.".into());
+                }
+                poll.min(left)
+            } else {
+                poll
+            };
+            match self.lines.recv_timeout(wait) {
                 Ok(v) => collect(self, v),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => {
                     let text = std::mem::take(&mut turn.borrow_mut().text);
-                    return if text.is_empty() {
+                    return if input.compact || text.is_empty() {
                         Err(self.exited())
                     } else {
                         Ok(text)
@@ -371,7 +392,7 @@ impl Server {
         match turn.status.as_deref() {
             Some("completed") => Ok(turn.text),
             Some("interrupted") => Err("Cancelado.".into()),
-            _ if !turn.text.is_empty() && turn.failure.is_none() => Ok(turn.text),
+            _ if !input.compact && !turn.text.is_empty() && turn.failure.is_none() => Ok(turn.text),
             _ => Err(turn.failure.unwrap_or_else(|| "Falha no turno.".into())),
         }
     }
@@ -434,6 +455,7 @@ impl Gate {
 /// What the turn's notifications built so far.
 #[derive(Default)]
 struct Turn {
+    compaction_started: bool,
     text: String,
     /// Agent message items whose text arrived as deltas.
     streamed: std::collections::HashSet<String>,
@@ -463,12 +485,14 @@ impl Turn {
                 ));
             }
             "item/started" if p["item"]["type"] == "contextCompaction" => {
+                self.compaction_started = true;
                 sink(Ev::Compaction {
                     status: "running",
                     compare: true,
                 });
             }
             "item/completed" if p["item"]["type"] == "contextCompaction" => {
+                self.compaction_started = true;
                 sink(Ev::Compaction {
                     status: "completed",
                     compare: true,

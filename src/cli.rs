@@ -101,7 +101,10 @@ pub fn ask(args: &[String]) -> i32 {
             Ev::Note(n) => {
                 let _ = writeln!(out, "\n· {n}");
             }
-            Ev::Thought(_) | Ev::Context { .. } | Ev::Compaction { .. } => {}
+            Ev::Thought(_)
+            | Ev::Context { .. }
+            | Ev::Compaction { .. }
+            | Ev::ClaudeCacheWrite { .. } => {}
             Ev::Session(s) => last_session = Some(s),
             Ev::UsageLimit(_) => {
                 let _ = writeln!(out, "\n· {}", crate::usage_limits::USAGE_LIMIT_TEXT);

@@ -24,7 +24,8 @@ pub fn run(
     );
     match first {
         Err(e)
-            if input.agent.session_id.is_some()
+            if !input.compact
+                && input.agent.session_id.is_some()
                 && is_missing_session(&e)
                 && !cancel.is_cancelled() =>
         {
@@ -40,6 +41,16 @@ pub fn run(
 fn is_missing_session(e: &str) -> bool {
     let e = e.to_lowercase();
     e.contains("no conversation found") || e.contains("session") && e.contains("not found")
+}
+
+fn long_cache_write_from_usage(usage: &Value) -> Option<bool> {
+    let written = &usage["cache_creation"];
+    let has_tokens = |key: &str| written[key].as_f64().is_some_and(|tokens| tokens > 0.0);
+    if has_tokens("ephemeral_5m_input_tokens") {
+        Some(false)
+    } else {
+        has_tokens("ephemeral_1h_input_tokens").then_some(true)
+    }
 }
 
 fn attempt(
@@ -123,8 +134,12 @@ fn attempt(
     cancel.attach(child.id());
     let mut stdin = child.stdin.take();
     if let Some(pipe) = stdin.as_mut() {
-        let message =
-            json!({ "type": "user", "message": { "role": "user", "content": input.prompt } });
+        let message = if input.compact {
+            json!({ "type": "user", "message": { "role": "user", "content": "/compact" },
+                "parent_tool_use_id": null, "uuid": uuid::Uuid::new_v4().to_string(), "session_id": resume })
+        } else {
+            json!({ "type": "user", "message": { "role": "user", "content": input.prompt } })
+        };
         let _ = writeln!(pipe, "{message}");
         let _ = pipe.flush();
     }
@@ -139,8 +154,25 @@ fn attempt(
     let mut usage_limit: Option<(Option<f64>, Option<String>)> = None;
     // The context the last top-level model call filled (#emitContextUsage estimates it).
     let mut context: Option<(f64, Option<f64>)> = None;
+    let mut compacted = false;
+    let mut long_cache_write = None;
     for_each_json_line(stdout, |v| {
+        if input.compact {
+            if v["session_id"]
+                .as_str()
+                .is_some_and(|id| Some(id) != resume)
+                || v["type"] == "control_request"
+            {
+                cancel.cancel();
+                return false;
+            }
+        }
         if v["parent_tool_use_id"].is_null() {
+            if v["type"] == "assistant" {
+                if let Some(long) = long_cache_write_from_usage(&v["message"]["usage"]) {
+                    long_cache_write = Some(long);
+                }
+            }
             if let Some(c) = v["context_usage"].as_object() {
                 if let Some(used) = c.get("total_tokens").and_then(Value::as_f64) {
                     context = Some((used, c.get("raw_max_tokens").and_then(Value::as_f64)));
@@ -162,6 +194,7 @@ fn attempt(
                 }
             }
             "system" if v["subtype"] == "compact_boundary" => {
+                compacted = true;
                 sink(Ev::Compaction {
                     status: "completed",
                     compare: false,
@@ -266,6 +299,9 @@ fn attempt(
             tail
         });
     };
+    if input.compact && (!compacted || res["subtype"] != "success" || res["is_error"] == true) {
+        return Err("Claude did not complete context compaction.".into());
+    }
     if let Some(sid) = res["session_id"].as_str() {
         sink(Ev::Session(sid.to_string()));
     }
@@ -277,6 +313,12 @@ fn attempt(
                 estimated: true,
             });
         }
+    }
+    if let Some(long) = long_cache_write {
+        sink(Ev::ClaudeCacheWrite { long });
+    }
+    if input.compact {
+        return Ok(String::new());
     }
     if let Some(cost) = res["total_cost_usd"].as_f64() {
         let turns = res["num_turns"].as_u64().unwrap_or(0);

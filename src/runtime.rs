@@ -33,6 +33,7 @@ pub struct Live {
 #[derive(Clone, Debug)]
 pub enum RtEvent {
     ExternalWrite,
+    ContextChanged,
     /// Database changed (agents, queue or messages), possibly by another process.
     Changed,
     TurnStarted {
@@ -64,6 +65,7 @@ pub type Repaint = Arc<dyn Fn(RtEvent) + Send + Sync>;
 pub struct Runtime {
     pub store: Arc<Store>,
     live: Mutex<HashMap<String, Live>>,
+    dispatch: Mutex<()>,
     wake: (Mutex<bool>, Condvar),
     version: AtomicU64,
     repaint: Repaint,
@@ -76,6 +78,7 @@ impl Runtime {
         let rt = Arc::new(Runtime {
             store,
             live: Mutex::new(HashMap::new()),
+            dispatch: Mutex::new(()),
             wake: (Mutex::new(false), Condvar::new()),
             version: AtomicU64::new(1),
             repaint,
@@ -98,6 +101,15 @@ impl Runtime {
         let (lock, cv) = &self.wake;
         *lock.lock().unwrap_or_else(|e| e.into_inner()) = true;
         cv.notify_all();
+    }
+
+    /// Serializes compaction reservations and queue claims for idle lanes.
+    pub(crate) fn dispatch(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.dispatch.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(crate) fn context_changed(&self) {
+        (self.repaint)(RtEvent::ContextChanged);
     }
 
     pub fn send(&self, agent_id: &str, text: &str) {
@@ -176,6 +188,8 @@ impl Runtime {
                 if !busy.contains(&agent.id) && !crate::context::is_compacting(&agent.id) {
                     if let Some(item) = self.store.peek_next(&agent.id) {
                         waiting.push((agent.clone(), item));
+                    } else {
+                        self.compact_idle_cache(&agent.id, &agent, None);
                     }
                 }
                 // Task lanes: up to the agent's task limit at once (DrainScheduler "task-limit").
@@ -192,6 +206,8 @@ impl Runtime {
                     if let Some(item) = self.store.peek_next(&t.id) {
                         waiting.push((agent.clone(), item));
                         running += 1;
+                    } else {
+                        self.compact_idle_cache(&t.id, &agent, Some(t));
                     }
                 }
             }
@@ -208,10 +224,52 @@ impl Runtime {
         }
     }
 
+    fn compact_idle_cache(
+        self: &Arc<Self>,
+        lane: &str,
+        agent: &crate::store::Agent,
+        task: Option<&crate::tasks::Task>,
+    ) {
+        if crate::providers::def(&agent.provider).kind != providers::Kind::Claude {
+            return;
+        }
+        let session = match task {
+            Some(t) => t.session_id.as_deref(),
+            None => agent.session_id.as_deref(),
+        };
+        if !crate::context::Compaction::cache_due(&self.store, lane, session, Instant::now()) {
+            return;
+        }
+        let dispatch = self.dispatch();
+        if self.is_running(lane) || !self.store.queue(lane).is_empty() {
+            return;
+        }
+        let Some((agent, task)) = crate::tasks::lane_agent(&self.store, lane) else {
+            return;
+        };
+        if agent.paused
+            || agent.session_id.as_deref() != session
+            || task.as_ref().is_some_and(|t| t.closed_at.is_some())
+        {
+            return;
+        }
+        let work = crate::context::Compaction::reserve(
+            &self.store,
+            lane,
+            agent,
+            task.map(|t| t.id),
+            crate::context::Trigger::CacheExpiry,
+        );
+        drop(dispatch);
+        if let Ok(work) = work {
+            work.start(self);
+        }
+    }
+
     /// TurnSlots: with a server turn limit, only as many lanes start as there are free places,
     /// a person's message before an agent's, then the oldest first.
     fn start_waiting(self: &Arc<Self>, mut waiting: Vec<(crate::store::Agent, QueueItem)>) {
-        let free = match crate::host_settings::turn_limit() {
+        let mut free = match crate::host_settings::turn_limit() {
             Some(limit) => limit.saturating_sub(self.running().len()),
             None => usize::MAX,
         };
@@ -224,9 +282,41 @@ impl Runtime {
                 ))
             });
         }
-        for (agent, head) in waiting.into_iter().take(free) {
-            if let Some(item) = self.store.claim_next(&head.agent_id) {
+        for (agent, head) in waiting {
+            if free == 0 {
+                break;
+            }
+            let dispatch = self.dispatch();
+            let lane = &head.agent_id;
+            if self.is_running(lane) || crate::context::is_compacting(lane) {
+                continue;
+            }
+            let Some(head) = self.store.peek_next(lane) else {
+                continue;
+            };
+            let Some((session_agent, task)) = crate::tasks::lane_agent(&self.store, lane) else {
+                continue;
+            };
+            if session_agent.paused || task.as_ref().is_some_and(|t| t.closed_at.is_some()) {
+                continue;
+            }
+            if let Ok(work) = crate::context::Compaction::reserve(
+                &self.store,
+                lane,
+                session_agent,
+                task.map(|t| t.id),
+                crate::context::Trigger::Size {
+                    input_characters: head.content.encode_utf16().count(),
+                },
+            ) {
+                drop(dispatch);
+                work.start(self);
+                self.notify();
+                continue;
+            }
+            if let Some(item) = self.store.claim_next(lane) {
                 self.begin(&agent, item);
+                free -= 1;
             }
         }
     }
@@ -248,6 +338,7 @@ impl Runtime {
         crate::usage_limits::try_started(agent);
         let rt = self.clone();
         let lane = item.agent_id.clone();
+        crate::context::cancel_cache_compaction(&lane);
         self.live.lock().unwrap_or_else(|e| e.into_inner()).insert(
             lane.clone(),
             Live {
@@ -360,6 +451,7 @@ impl Runtime {
             compact: false,
         };
         let store = self.store.clone();
+        let mut long_cache_write = false;
         let mut sink = |ev: Ev| match ev {
             Ev::Text(t) => self.with_live(&id, |l| l.text.push_str(&t)),
             Ev::Thought(t) => self.with_live(&id, |l| l.thought.push_str(&t)),
@@ -373,6 +465,7 @@ impl Runtime {
                 }
             }
             Ev::UsageLimit(r) => self.with_live(&id, |l| l.limit = Some(r)),
+            Ev::ClaudeCacheWrite { long } => long_cache_write = long,
             Ev::Context {
                 used,
                 window,
@@ -381,10 +474,11 @@ impl Runtime {
                 crate::context::observe_usage(&store, &id, &agent.provider, used, window, estimated)
             }
             Ev::Compaction { status, compare } => {
-                crate::context::observe_compaction(&id, status, compare)
+                crate::context::observe_compaction(&store, &id, &agent.provider, status, compare)
             }
         };
         let result = providers::run_turn(&input, &mut sink, &cancel);
+        crate::context::finish_provider_turn(&self.store, &id, &agent.provider);
         let status: &'static str = if cancel.is_cancelled() {
             "interrupted"
         } else if result.is_err() {
@@ -462,6 +556,32 @@ impl Runtime {
             }
             _ => self.store.finish_item(item.id),
         }
+        // Reserve at turn end even when the queue is empty. The scheduler can only see
+        // the lane idle after the reservation has been made.
+        let dispatch = self.dispatch();
+        if status == "completed" && long_cache_write {
+            crate::context::arm_cache_compaction(&id, Instant::now());
+        }
+        let compaction = if status == "completed" && !cancel.is_cancelled() {
+            crate::tasks::lane_agent(&self.store, &id)
+                .filter(|(agent, task)| {
+                    !agent.paused && task.as_ref().is_none_or(|t| t.closed_at.is_none())
+                })
+                .and_then(|(agent, task)| {
+                    crate::context::Compaction::reserve(
+                        &self.store,
+                        &id,
+                        agent,
+                        task.map(|t| t.id),
+                        crate::context::Trigger::Size {
+                            input_characters: 0,
+                        },
+                    )
+                    .ok()
+                })
+        } else {
+            None
+        };
         let turn_id = self
             .live
             .lock()
@@ -469,6 +589,7 @@ impl Runtime {
             .remove(&id)
             .map(|l| l.turn_id)
             .unwrap_or_default();
+        drop(dispatch);
         self.version.fetch_add(1, Ordering::SeqCst);
         match limit {
             Some(resets_at) => crate::usage_limits::reached(&owner, resets_at, Some(&turn_model)),
@@ -486,6 +607,9 @@ impl Runtime {
             answer,
             kind: item.kind.clone(),
         });
+        if let Some(work) = compaction {
+            work.start(&self);
+        }
         self.notify();
     }
 
