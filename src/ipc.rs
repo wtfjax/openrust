@@ -244,6 +244,9 @@ impl Backend {
         if let Some(result) = crate::workflow_runs::handle(&self.ob, channel, &payload) {
             return result;
         }
+        if let Some(result) = crate::workflow_exports::handle(self, channel, &payload, server) {
+            return result;
+        }
         if let Some(result) = crate::workflows::handle(&self.ob, channel, &payload) {
             return result;
         }

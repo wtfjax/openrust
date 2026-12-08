@@ -217,7 +217,7 @@ fn decode_document(text: &str) -> Result<Map<String, Value>, String> {
     serde_json::from_str(text).map_err(|_| "Invalid stored channel.".into())
 }
 
-fn get(db: &Connection, id: &str) -> Result<Option<Map<String, Value>>, String> {
+pub(crate) fn get(db: &Connection, id: &str) -> Result<Option<Map<String, Value>>, String> {
     db.query_row("SELECT document FROM channels WHERE id = ?1", [id], |row| {
         row.get::<_, String>(0)
     })

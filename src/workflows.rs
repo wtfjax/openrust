@@ -405,7 +405,7 @@ fn detail(db: &Connection, id: &str) -> Res<Option<Value>> {
     Ok(Some(d))
 }
 
-fn require_detail(db: &Connection, id: &str) -> Res<Value> {
+pub(crate) fn require_detail(db: &Connection, id: &str) -> Res<Value> {
     detail(db, id)?.ok_or_else(|| MISSING.to_string())
 }
 
@@ -1052,7 +1052,7 @@ fn step_settings(store: &Store, step_id: &str) -> Res<Value> {
 // ---- inputs --------------------------------------------------------------------
 
 /// `requireString`.
-fn require_string<'a>(v: &'a Value, field: &str) -> Res<&'a str> {
+pub(crate) fn require_string<'a>(v: &'a Value, field: &str) -> Res<&'a str> {
     let s = v
         .as_str()
         .filter(|s| !crate::js::trim(s).is_empty())

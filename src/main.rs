@@ -83,6 +83,7 @@ mod updates;
 mod usage;
 mod usage_limits;
 mod workflow_answers;
+mod workflow_exports;
 mod workflow_folders;
 mod workflow_graph;
 mod workflow_runs;

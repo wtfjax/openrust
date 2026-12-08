@@ -15,6 +15,8 @@ use crate::workspace_files::{self as files, FILE_BYTES};
 use rusqlite::params;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 
@@ -31,6 +33,8 @@ pub const ONLY_FILES: &str = "The user shared attached local files.";
 const DRAFT_GONE: &str = "An attached file is no longer available. Remove it and attach it again.";
 const UNAVAILABLE: &str = "This file is no longer available.";
 const TOTAL_TOO_LARGE: &str = "Attachments exceed the 250 MB total limit.";
+const WORKFLOW_ASSET_MISSING: &str = "The picture is no longer on the server. Send it again.";
+const WORKFLOW_ASSET_TYPE: &str = "Use a PNG, JPEG or WebP picture, an MP4 or MOV video, or an MP3, M4A, WAV, AAC, OGG or FLAC audio file.";
 
 pub fn migrate(conn: &rusqlite::Connection) {
     let _ = conn.execute_batch(
@@ -403,6 +407,199 @@ pub fn discard_draft(id: &str) {
     }
 }
 
+fn workflow_asset_type(mime: &str) -> bool {
+    matches!(
+        mime,
+        "image/png"
+            | "image/jpeg"
+            | "image/webp"
+            | "video/mp4"
+            | "video/quicktime"
+            | "audio/mpeg"
+            | "audio/mp4"
+            | "audio/wav"
+            | "audio/aac"
+            | "audio/ogg"
+            | "audio/flac"
+    )
+}
+
+fn generated_root() -> PathBuf {
+    transfers_root().join("generated")
+}
+
+/// Resolve just the exact file owned by this id. A symlink must not redirect it.
+fn owned_file(root: &Path, id: &str, name: &str) -> Option<PathBuf> {
+    if !uuid::Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == id)
+        || Path::new(name).file_name()?.to_str()? != name
+        || name.contains(['/', '\\', ':'])
+    {
+        return None;
+    }
+    let expected = root
+        .parent()?
+        .canonicalize()
+        .ok()?
+        .join(root.file_name()?)
+        .join(id)
+        .join(name);
+    let path = root.join(id).join(name).canonicalize().ok()?;
+    (path == expected && path.is_file()).then_some(path)
+}
+
+/// Copy a managed attachment without trusting its length or recorded digest to remain current.
+pub(crate) fn copy_verified(file: &Stored, output: &mut impl Write) -> io::Result<()> {
+    let mut source = File::open(&file.path)?.take(file.size.saturating_add(1));
+    let mut digest = Sha256::new();
+    let mut size = 0;
+    let mut buffer = [0; 64 * 1024];
+    loop {
+        let read = source.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        size += read as u64;
+        if size > file.size {
+            break;
+        }
+        digest.update(&buffer[..read]);
+        output.write_all(&buffer[..read])?;
+    }
+    if size != file.size || format!("{:x}", digest.finalize()) != file.sha256 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "The attachment changed after it was stored.",
+        ));
+    }
+    Ok(())
+}
+
+fn store_workflow_asset(
+    drafts_root: &Path,
+    generated_root: &Path,
+    draft: &Stored,
+) -> Result<String, String> {
+    if !workflow_asset_type(&draft.mime_type) || draft.size > FILE_BYTES {
+        return Err(WORKFLOW_ASSET_TYPE.into());
+    }
+    let mut source = draft.clone();
+    source.path = owned_file(drafts_root, &draft.id, &draft.name).ok_or(WORKFLOW_ASSET_MISSING)?;
+    if draft.name.eq_ignore_ascii_case(".openbot-transfer.json") {
+        return Err(WORKFLOW_ASSET_TYPE.into());
+    }
+    fs::create_dir_all(generated_root).map_err(|e| e.to_string())?;
+    let desired_root = generated_root
+        .parent()
+        .ok_or(WORKFLOW_ASSET_MISSING)?
+        .canonicalize()
+        .map_err(|e| e.to_string())?
+        .join("generated");
+    if generated_root.canonicalize().map_err(|e| e.to_string())? != desired_root {
+        return Err("OpenRust could not keep the workflow attachment.".into());
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    let temporary = generated_root.join(format!(".tmp-{id}"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&temporary)
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(unix))]
+    fs::create_dir(&temporary).map_err(|e| e.to_string())?;
+    let result = (|| -> io::Result<()> {
+        let mut file = File::options()
+            .create_new(true)
+            .write(true)
+            .open(temporary.join(&draft.name))?;
+        copy_verified(&source, &mut file)?;
+        file.sync_all()?;
+        drop(file);
+        let (kind, preview) = draft.metadata();
+        let manifest = json!({
+            "version": 2, "kind": "generated-attachment", "generatedAttachmentId": id,
+            "createdAt": crate::ob::iso(crate::store::now_ms()),
+            "attachments": [{"id": id, "name": draft.name, "relativePath": draft.name, "size": draft.size,
+                "kind": kind, "mimeType": draft.mime_type, "previewKind": preview, "sha256": draft.sha256}],
+        });
+        let mut record = File::options()
+            .create_new(true)
+            .write(true)
+            .open(temporary.join(".openbot-transfer.json"))?;
+        serde_json::to_writer_pretty(&mut record, &manifest)?;
+        record.write_all(b"\n")?;
+        record.sync_all()?;
+        drop(record);
+        fs::rename(&temporary, generated_root.join(&id))
+    })();
+    if let Err(error) = result {
+        let _ = fs::remove_dir_all(&temporary);
+        return Err(match error.kind() {
+            io::ErrorKind::NotFound | io::ErrorKind::InvalidData => {
+                WORKFLOW_ASSET_MISSING.to_owned()
+            }
+            _ => "OpenRust could not keep the workflow attachment.".to_owned(),
+        });
+    }
+    Ok(id)
+}
+
+pub(crate) fn keep_workflow_asset(draft_id: &str) -> Result<String, String> {
+    let mut drafts = DRAFTS.lock().unwrap_or_else(|error| error.into_inner());
+    let index = drafts
+        .iter()
+        .position(|draft| draft.id == draft_id)
+        .ok_or(WORKFLOW_ASSET_MISSING)?;
+    let root = drafts_root();
+    let id = store_workflow_asset(&root, &generated_root(), &drafts[index])?;
+    let draft = drafts.remove(index);
+    drop(drafts);
+    // The stored copy has already been published. A failed cleanup cannot lose it.
+    if let Some(source) = owned_file(&root, &draft.id, &draft.name) {
+        let _ = fs::remove_file(source);
+        let _ = fs::remove_dir(root.join(draft.id));
+    }
+    crate::storage::invalidate();
+    Ok(id)
+}
+
+fn stored_workflow_asset(root: &Path, id: &str) -> Option<Stored> {
+    let manifest = owned_file(root, id, ".openbot-transfer.json")?;
+    let document: Value =
+        serde_json::from_reader(File::open(manifest).ok()?.take(16 * 1024)).ok()?;
+    let files = document["attachments"].as_array()?;
+    let [file] = files.as_slice() else {
+        return None;
+    };
+    let name = file["name"].as_str()?;
+    let mime = file["mimeType"].as_str()?;
+    if document["version"] != 2
+        || document["kind"] != "generated-attachment"
+        || document["generatedAttachmentId"] != id
+        || file["id"] != id
+        || file["relativePath"] != name
+        || name.eq_ignore_ascii_case(".openbot-transfer.json")
+        || !workflow_asset_type(mime)
+    {
+        return None;
+    }
+    let path = owned_file(root, id, name)?;
+    Some(Stored {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        mime_type: mime.to_owned(),
+        path,
+        size: file["size"].as_u64()?,
+        sha256: file["sha256"].as_str()?.to_owned(),
+    })
+}
+
+pub(crate) fn workflow_asset(id: &str) -> Option<Stored> {
+    stored_workflow_asset(&generated_root(), id)
+}
+
 /// The drafts a message takes, checked before anything is queued.
 pub fn take_drafts(ids: &[String]) -> Result<Vec<Stored>, String> {
     let drafts = DRAFTS.lock().unwrap_or_else(|e| e.into_inner());
@@ -689,14 +886,15 @@ pub fn resolve(store: &Store, id: &str) -> Option<Stored> {
     {
         return Some(d.clone());
     }
-    store
+    let attachment = store
         .db()
         .query_row(
             &format!("SELECT {COLUMNS} FROM attachments WHERE id = ?1"),
             [id],
             row,
         )
-        .ok()
+        .ok();
+    attachment.or_else(|| workflow_asset(id))
 }
 
 static REFERENCE: LazyLock<regex::Regex> = LazyLock::new(|| {
@@ -1280,6 +1478,44 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_workflow_media_in_a_generated_transfer() {
+        let root =
+            std::env::temp_dir().join(format!("openrust-workflow-asset-{}", uuid::Uuid::new_v4()));
+        let drafts = root.join("drafts");
+        let generated = root.join("transfers").join("generated");
+        let draft_id = uuid::Uuid::new_v4().to_string();
+        let name = "example.png";
+        let path = drafts.join(&draft_id).join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, b"fixture").unwrap();
+        let mut draft = Stored {
+            id: draft_id,
+            name: name.to_owned(),
+            size: 7,
+            mime_type: "image/png".to_owned(),
+            path,
+            sha256: sha256_hex(b"fixture"),
+        };
+        let id = store_workflow_asset(&drafts, &generated, &draft).unwrap();
+        assert_ne!(id, draft.id);
+        let kept = stored_workflow_asset(&generated, &id).unwrap();
+        assert_eq!(fs::read(kept.path).unwrap(), b"fixture");
+        draft.mime_type = "image/svg+xml".to_owned();
+        assert_eq!(
+            store_workflow_asset(&drafts, &generated, &draft).unwrap_err(),
+            WORKFLOW_ASSET_TYPE
+        );
+        draft.name = "../example.png".to_owned();
+        draft.mime_type = "image/png".to_owned();
+        assert_eq!(
+            store_workflow_asset(&drafts, &generated, &draft).unwrap_err(),
+            WORKFLOW_ASSET_MISSING
+        );
+        assert_eq!(fs::read_dir(&generated).unwrap().count(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn names() {
