@@ -21,6 +21,7 @@ mod browser_profiles;
 mod browser_runtime;
 mod channel_memories;
 mod channels;
+mod chat_windows;
 mod cli;
 mod context;
 mod conversation_reads;
@@ -266,11 +267,19 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            #[cfg(windows)]
-            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
-                browser_runtime::close_all();
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                let app = window.app_handle();
+                if let Some(backend) = app.try_state::<Arc<ipc::Backend>>() {
+                    backend.chat_windows.destroyed(app, window.label());
+                }
+                #[cfg(windows)]
+                if window.label() == "main" {
+                    browser_runtime::close_all();
+                }
             }
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            if window.label() == "main"
+                && let tauri::WindowEvent::CloseRequested { api, .. } = event
+            {
                 tray::on_close(window, api);
             }
             // Minimized: WebView2 keeps less memory until the window is back.

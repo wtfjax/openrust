@@ -16,6 +16,7 @@ pub struct Backend {
     pub store: Arc<Store>,
     pub ob: Arc<Ob>,
     pub detected: crate::detect::Shared,
+    pub chat_windows: crate::chat_windows::ChatWindows,
     seen: Mutex<HashSet<String>>,
     log: Mutex<Option<std::fs::File>>,
     bench: Mutex<Option<Instant>>,
@@ -66,6 +67,7 @@ impl Backend {
             store,
             ob,
             detected,
+            chat_windows: crate::chat_windows::ChatWindows::default(),
             seen: Mutex::new(HashSet::new()),
             log: Mutex::new(log),
             bench: Mutex::new(bench),
@@ -277,6 +279,9 @@ impl Backend {
             return result;
         }
         if let Some(result) = crate::app_local::handle(&self.store, channel) {
+            return result;
+        }
+        if let Some(result) = crate::chat_windows::handle(self, channel, &payload) {
             return result;
         }
         if let Some(result) = crate::app_channels::handle(self, channel, &payload) {

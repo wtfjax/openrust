@@ -22,7 +22,6 @@ const calls: [string, () => Promise<unknown>][] = [
   ["app:get-approval-automation", () => api.getApprovalAutomation()],
   ["app:get-behavior-preference", () => api.getAppBehaviorPreference()],
   ["app:get-busy-message-mode", () => api.getBusyMessageModePreference()],
-  ["app:get-chat-windows", () => api.getChatWindows()],
   ["app:get-external-link-preference", () => api.getExternalLinkPreference()],
   ["app:get-interface-size-preference", () => api.getAppInterfaceSizePreference()],
   ["app:get-language-preference", () => api.getAppLanguagePreference()],

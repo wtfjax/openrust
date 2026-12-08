@@ -4,14 +4,14 @@
 // delivered to `ipcRenderer.on(channel, ...)` listeners.
 
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 
 type Handler = (event: unknown, value: unknown) => void;
 
 const listeners = new Map<string, Set<Handler>>();
 const fakeEvent = { sender: null };
 
-void listen<{ channel: string; value: unknown }>("openbot-ipc", (e) => {
+const eventBridge = getCurrentWebview().listen<{ channel: string; value: unknown }>("openbot-ipc", (e) => {
   const set = listeners.get(e.payload.channel);
   if (!set) return;
   const value = decodeBytes(e.payload.value);
@@ -70,7 +70,9 @@ function decodeBytes(value: unknown): unknown {
 
 export const ipcRenderer = {
   invoke(channel: string, ...args: unknown[]): Promise<unknown> {
-    return invoke("openbot_ipc", { channel, args: args.map(encodeBytes) }).then(decodeBytes, (error: unknown) => {
+    const call = () => invoke("openbot_ipc", { channel, args: args.map(encodeBytes) });
+    const request = channel === "app:get-chat-windows" ? eventBridge.then(call) : call();
+    return request.then(decodeBytes, (error: unknown) => {
       if (debug()) console.warn(`[openrust] ${channel} failed:`, error);
       throw new Error(typeof error === "string" ? error : String(error));
     });
