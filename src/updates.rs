@@ -4,11 +4,14 @@ use chrono::{SecondsFormat, Utc};
 use semver::Version;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::Duration;
+use url::Url;
 
 const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 const LATEST_RELEASE: &str = "https://api.github.com/repos/wtfjax/openrust/releases/latest";
+const RELEASE_DOWNLOADS: &str = "https://github.com/wtfjax/openrust/releases/download/";
 
 pub struct Updates {
     state: Mutex<State>,
@@ -122,6 +125,24 @@ impl Updates {
         self.check_with(LATEST_RELEASE, CURRENT_VERSION, emit)
     }
 
+    pub fn download(&self) -> Result<Value, String> {
+        let state = self.lock();
+        let reason = if state.restarting {
+            crate::idle_restart::ALREADY_RESTARTING
+        } else if state.release["phase"] == "checking" {
+            "Wait for the OpenRust release check to finish."
+        } else if state.release["latestReleaseVersion"].is_string() {
+            state.release["message"]
+                .as_str()
+                .unwrap_or("This OpenRust release has no downloadable update.")
+        } else if state.release["checkedAt"].is_null() || state.release["phase"] == "error" {
+            "Check for OpenRust releases before downloading an update."
+        } else {
+            "No newer stable OpenRust release is available."
+        };
+        Err(reason.into())
+    }
+
     fn check_with(&self, endpoint: &str, current: &str, emit: impl Fn(Value)) -> Value {
         {
             let mut state = self.lock();
@@ -135,17 +156,15 @@ impl Updates {
 
         let result = fetch_latest(endpoint).and_then(|latest| {
             let installed = Version::parse(current).map_err(|_| "Invalid OpenRust version.")?;
-            Ok(latest.map(|version| (version.cmp_precedence(&installed).is_gt(), version)))
+            Ok(latest.map(|release| (release.version.cmp_precedence(&installed).is_gt(), release)))
         });
         let checked_at = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
         let next = match result {
-            Ok(Some((true, version))) => status(
+            Ok(Some((true, release))) => status(
                 "idle",
                 Some(&checked_at),
-                Some(&version.to_string()),
-                Some(
-                    "A newer OpenRust release was published. This build checks release metadata only.",
-                ),
+                Some(&release.version.to_string()),
+                Some(release.artifacts.download_blocker()),
             ),
             Ok(Some((false, _))) => status("up-to-date", Some(&checked_at), None, None),
             Ok(None) => status(
@@ -187,9 +206,96 @@ struct Release {
     tag_name: String,
     draft: bool,
     prerelease: bool,
+    #[serde(default)]
+    assets: Vec<Value>,
 }
 
-fn fetch_latest(endpoint: &str) -> Result<Option<Version>, &'static str> {
+struct PublishedRelease {
+    version: Version,
+    artifacts: ArtifactMetadata,
+}
+
+#[derive(Deserialize)]
+struct ReleaseAsset {
+    name: String,
+    state: String,
+    size: u64,
+    browser_download_url: String,
+    digest: Option<String>,
+}
+
+enum ArtifactMetadata {
+    NoAssets,
+    Invalid,
+    NoChecksum,
+    Checksummed,
+}
+
+impl ArtifactMetadata {
+    fn download_blocker(&self) -> &'static str {
+        match self {
+            Self::NoAssets => "This OpenRust release has no uploaded artifacts.",
+            Self::Invalid => "This OpenRust release contains invalid artifact metadata.",
+            Self::NoChecksum => {
+                "This OpenRust release provides no SHA-256 checksum for its artifacts."
+            }
+            Self::Checksummed => "OpenRust has no trusted updater configured for this release.",
+        }
+    }
+}
+
+fn artifact_metadata(tag: &str, assets: Vec<Value>) -> ArtifactMetadata {
+    let mut names = HashSet::new();
+    let mut checksummed = false;
+    for asset in assets {
+        // GitHub can leave an empty placeholder when an asset upload fails.
+        if asset["state"] == "starter" {
+            continue;
+        }
+        let Ok(asset) = serde_json::from_value::<ReleaseAsset>(asset) else {
+            return ArtifactMetadata::Invalid;
+        };
+        if asset.state != "uploaded"
+            || asset.size == 0
+            || asset.name.trim().is_empty()
+            || matches!(asset.name.as_str(), "." | "..")
+            || asset
+                .name
+                .chars()
+                .any(|c| c == '/' || c == '\\' || c.is_control())
+        {
+            return ArtifactMetadata::Invalid;
+        }
+        let mut source = Url::parse(RELEASE_DOWNLOADS).expect("OpenRust release downloads URL");
+        source
+            .path_segments_mut()
+            .expect("HTTPS URL")
+            .pop_if_empty()
+            .extend([tag, asset.name.as_str()]);
+        if Url::parse(&asset.browser_download_url).ok().as_ref() != Some(&source)
+            || !names.insert(asset.name)
+        {
+            return ArtifactMetadata::Invalid;
+        }
+        if let Some(digest) = asset.digest {
+            let hex = digest.strip_prefix("sha256:").unwrap_or_default();
+            if hex.len() != 64 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return ArtifactMetadata::Invalid;
+            }
+            checksummed = true;
+        }
+    }
+    if checksummed {
+        // A digest delivered by GitHub describes integrity. OpenRust has no signing or update policy.
+        ArtifactMetadata::Checksummed
+    } else if names.is_empty() {
+        ArtifactMetadata::NoAssets
+    } else {
+        ArtifactMetadata::NoChecksum
+    }
+}
+
+fn fetch_latest(endpoint: &str) -> Result<Option<PublishedRelease>, &'static str> {
     let tls = ureq::tls::TlsConfig::builder()
         .provider(ureq::tls::TlsProvider::NativeTls)
         .build();
@@ -230,18 +336,23 @@ fn fetch_latest(endpoint: &str) -> Result<Option<Version>, &'static str> {
     if release.draft || release.prerelease || !version.pre.is_empty() {
         return Err(invalid);
     }
-    Ok(Some(version))
+    Ok(Some(PublishedRelease {
+        version,
+        artifacts: artifact_metadata(&release.tag_name, release.assets),
+    }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sha2::{Digest, Sha256};
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
     use std::sync::mpsc::channel;
     use std::thread;
 
-    fn fixture(code: u16, body: &'static str) -> (String, thread::JoinHandle<()>) {
+    fn fixture(code: u16, body: impl Into<String>) -> (String, thread::JoinHandle<()>) {
+        let body = body.into();
         let server = TcpListener::bind("127.0.0.1:0").unwrap();
         let endpoint = format!("http://{}/releases/latest", server.local_addr().unwrap());
         let worker = thread::spawn(move || {
@@ -274,7 +385,7 @@ mod tests {
         let updates = Updates::default();
         let (url, server) = fixture(
             200,
-            r#"{"tag_name":"v1.10.0","draft":false,"prerelease":false,"assets":[{"name":"setup.exe","browser_download_url":"https://example.invalid/setup.exe"}]}"#,
+            r#"{"tag_name":"v1.10.0","draft":false,"prerelease":false,"assets":[]}"#,
         );
         assert_eq!(updates.status()["phase"], "idle");
         assert_eq!(updates.status()["checkedAt"], Value::Null);
@@ -291,6 +402,109 @@ mod tests {
         assert_eq!(next["availableVersion"], Value::Null);
         assert_eq!(next["errorCode"], Value::Null);
         assert!(chrono::DateTime::parse_from_rfc3339(next["checkedAt"].as_str().unwrap()).is_ok());
+        assert_eq!(
+            updates.download().unwrap_err(),
+            "This OpenRust release has no uploaded artifacts."
+        );
+    }
+
+    fn checked_artifacts(updates: &Updates, assets: Vec<Value>) -> Value {
+        let (endpoint, server) = fixture(
+            200,
+            json!({"tag_name":"v2.0.0","draft":false,"prerelease":false,"assets":assets})
+                .to_string(),
+        );
+        let checked = updates.check_with(&endpoint, "1.0.0", |_| {});
+        server.join().unwrap();
+        assert_eq!(checked["latestReleaseVersion"], "2.0.0");
+        assert_eq!(checked["availableVersion"], Value::Null);
+        assert_eq!(checked["progress"], Value::Null);
+        checked
+    }
+
+    fn artifact_fixture() -> Value {
+        let fake_file = b"OpenRust fixture only";
+        json!({
+            "name": "fixture.txt",
+            "state": "uploaded",
+            "size": fake_file.len(),
+            "browser_download_url": format!("{RELEASE_DOWNLOADS}v2.0.0/fixture.txt"),
+            "digest": format!("sha256:{:x}", Sha256::digest(fake_file)),
+        })
+    }
+
+    #[test]
+    fn a_checksum_is_not_an_installable_update_and_download_does_not_change_status() {
+        let updates = Updates::default();
+        updates
+            .schedule_relaunch(&json!("relaunch"), |_| {})
+            .unwrap();
+        let checked = checked_artifacts(&updates, vec![artifact_fixture()]);
+        assert_eq!(
+            updates.download().unwrap_err(),
+            "OpenRust has no trusted updater configured for this release."
+        );
+        assert_eq!(updates.status(), checked);
+        assert_eq!(checked["idleRestart"]["target"], "relaunch");
+
+        let (url, server) = fixture(404, "{}");
+        updates.check_with(&url, "1.0.0", |_| {});
+        server.join().unwrap();
+        assert_eq!(
+            updates.download().unwrap_err(),
+            "No newer stable OpenRust release is available."
+        );
+    }
+
+    #[test]
+    fn absent_checksums_and_upload_placeholders_are_distinguished() {
+        let updates = Updates::default();
+        let mut no_checksum = artifact_fixture();
+        no_checksum["digest"] = Value::Null;
+        let checked = checked_artifacts(&updates, vec![no_checksum]);
+        assert_eq!(
+            updates.download().unwrap_err(),
+            "This OpenRust release provides no SHA-256 checksum for its artifacts."
+        );
+        assert_eq!(updates.status(), checked);
+        checked_artifacts(&updates, vec![json!({"state":"starter"})]);
+        assert_eq!(
+            updates.download().unwrap_err(),
+            "This OpenRust release has no uploaded artifacts."
+        );
+    }
+
+    #[test]
+    fn malformed_and_ambiguous_artifacts_are_reported_without_hiding_the_release() {
+        let updates = Updates::default();
+        for (field, value) in [
+            ("digest", json!("sha256:badhash")),
+            ("digest", json!(42)),
+            ("size", json!(0)),
+            ("name", json!("../fixture.txt")),
+            (
+                "browser_download_url",
+                json!("https://example.invalid/fixture.txt"),
+            ),
+            (
+                "browser_download_url",
+                json!(format!("{RELEASE_DOWNLOADS}v9.0.0/fixture.txt")),
+            ),
+        ] {
+            let mut asset = artifact_fixture();
+            asset[field] = value;
+            let checked = checked_artifacts(&updates, vec![asset]);
+            assert_eq!(
+                updates.download().unwrap_err(),
+                "This OpenRust release contains invalid artifact metadata."
+            );
+            assert_eq!(updates.status(), checked);
+        }
+        checked_artifacts(&updates, vec![artifact_fixture(), artifact_fixture()]);
+        assert_eq!(
+            updates.download().unwrap_err(),
+            "This OpenRust release contains invalid artifact metadata."
+        );
     }
 
     #[test]

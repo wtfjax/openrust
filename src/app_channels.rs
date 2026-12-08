@@ -25,6 +25,8 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
         "update:check" => Ok(b
             .updates
             .check(|status| b.ob.emit_channel("update:event", status))),
+        // coverage-partial: update:download — informa o impedimento a partir dos metadados, sem transferir arquivos.
+        "update:download" => b.updates.download(),
         // coverage-partial: update:restart-when-idle — reabre o OpenRust em repouso, sem instalar versões publicadas.
         "update:restart-when-idle" => b
             .updates
