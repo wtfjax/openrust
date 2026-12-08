@@ -13,6 +13,7 @@ chrono = { version = "0.4.45", default-features = false, features = ["std", "clo
 chrono-tz = { version = "0.10.4", default-features = false, features = ["std", "case-insensitive"] }
 dirs = "7.0.0"
 iana-time-zone = "0.1"
+icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
 rfd = { version = "0.15", default-features = false }
 regex = { version = "1.13.2", default-features = false, features = ["std", "unicode"] }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
@@ -22,6 +23,7 @@ serde_json = { version = "1.0.156", features = ["preserve_order"] }
 sha2 = "0.10"
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-single-instance = "2"
+unicode-segmentation = "1.13.3"
 url = "2.5.9"
 emojis = "0.9"
 ureq = { version = "3.6.0", default-features = false, features = ["native-tls"] }

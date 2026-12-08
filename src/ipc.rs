@@ -140,7 +140,7 @@ impl Backend {
                 || channel.starts_with("servers:mcp:")
                 || matches!(
                     channel,
-                    "host:update-identity" | "host-admin:update-identity"
+                    "host:update-identity" | "host-admin:update-identity" | "auth:update-avatar"
                 )
             {
                 let outcome = if result.is_ok() { "" } else { " -> ERR" };

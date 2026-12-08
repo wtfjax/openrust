@@ -5,6 +5,11 @@ use crate::ipc::Backend;
 use serde_json::{Value, json};
 
 pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, String>> {
+    if let Some(result) = crate::local_profile::handle(&b.store, channel, p, |channel, state| {
+        b.ob.emit_channel(channel, state)
+    }) {
+        return Some(result);
+    }
     Some(match channel {
         "app:get-info" => Ok(json!({
             "name": "OpenRust",
@@ -53,9 +58,6 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
         // OpenBot's cloud services (accounts, credits, hosted and team servers,
         // remote desktop) are not part of OpenRust: answer with the real
         // "off" state instead of sample data.
-        // OpenRust is local-only: the "account" is this computer's user, with no
-        // cloud sign-in (OpenBot's interface needs one to open the workspace).
-        "auth:get-state" | "auth:retry" | "auth:logout" => Ok(local_account()),
         "auth:list-owner-transfers" => Ok(json!([])),
         "auth:list-extension-sign-in-requests" => {
             Ok(json!({ "requests": [], "snoozedUntil": Value::Null }))
@@ -197,16 +199,6 @@ fn reg_subkeys(key: &str) -> Vec<String> {
         })
         .map(str::to_string)
         .collect()
-}
-
-fn local_account() -> Value {
-    let name = std::env::var("USERNAME")
-        .or_else(|_| std::env::var("USER"))
-        .unwrap_or_else(|_| "Você".into());
-    json!({
-        "status": "signed_in",
-        "user": { "id": "local", "email": "", "name": name, "avatarUrl": Value::Null, "analyticsEnabled": false },
-    })
 }
 
 fn platform() -> &'static str {

@@ -1,0 +1,35 @@
+{
+  "names": [
+    ["  Joa\u0303o\u00a0\u2003Silva  ", "João Silva"],
+    ["A👩‍🔧B", "A👩‍🔧B"],
+    ["A\u200cBC", "A\u200cBC"],
+    ["abcdefghijklmnopqrst", "abcdefghijklmnopqrst"],
+    ["A👩‍🔧", null],
+    ["abcdefghijklmnopqrstu", null],
+    ["AB\u200d C", null],
+    ["A\u202eBC", null],
+    ["Ana\nSilva", null],
+    ["  ", null]
+  ],
+  "colors": [
+    ["#a0b9ff", true],
+    ["#000000", true],
+    [null, true],
+    ["#A0b9ff", false],
+    ["#abc", false],
+    [" #a0b9ff", false],
+    [false, false]
+  ],
+  "png": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAADUlEQVR4AQECAP3/AH8AgQCAfEtsowAAAABJRU5ErkJggg==",
+  "account": {
+    "status": "signed_in",
+    "user": {
+      "id": "local",
+      "email": "",
+      "name": "João Silva",
+      "avatarUrl": null,
+      "analyticsEnabled": false,
+      "chatColor": "#a0b9ff"
+    }
+  }
+}

@@ -539,13 +539,14 @@ impl Store {
     // ---- settings -----------------------------------------------------------
 
     pub fn setting(&self, key: &str) -> Option<String> {
-        self.db()
-            .query_row("SELECT value FROM settings WHERE key=?1", [key], |r| {
-                r.get(0)
-            })
-            .optional()
-            .ok()
-            .flatten()
+        Self::setting_in(&self.db(), key).ok().flatten()
+    }
+
+    pub(crate) fn setting_in(db: &Connection, key: &str) -> rusqlite::Result<Option<String>> {
+        db.query_row("SELECT value FROM settings WHERE key=?1", [key], |r| {
+            r.get(0)
+        })
+        .optional()
     }
 
     pub fn set_setting(&self, key: &str, value: &str) {

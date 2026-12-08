@@ -1,21 +1,18 @@
 //! Local identity for the server sidebar and settings. Store the logo and its
 //! metadata in the same SQLite transaction as the name and appearance.
 
-use crate::agent_duplicate::{AVATAR_BYTES, valid_image};
+use crate::local_avatar::{AvatarResponse, LocalAvatar};
 use crate::ob::{LOCAL_SERVER, Ob};
 use crate::store::Store;
-use base64::{Engine, engine::general_purpose::STANDARD};
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::sync::Mutex;
 
 const KEY: &str = "host-identity";
 const LOGO_PATH: &str = "/server/logo";
 const NAME_MIN: usize = 6;
 const NAME_MAX: usize = 32;
-const INVALID_LOGO: &str = "Choose a valid PNG, JPEG, or WebP image up to 512 KB.";
 
 // Publish changes in commit order when both IPC entry points update this host.
 static WRITES: Mutex<()> = Mutex::new(());
@@ -23,15 +20,8 @@ static WRITES: Mutex<()> = Mutex::new(());
 #[derive(Default, Deserialize, PartialEq, Serialize)]
 pub(crate) struct Identity {
     pub(crate) name: Option<String>,
-    logo: Option<Logo>,
+    logo: Option<LocalAvatar>,
     pub(crate) appearance: Option<Appearance>,
-}
-
-#[derive(Clone, Deserialize, PartialEq, Serialize)]
-struct Logo {
-    mime: String,
-    base64: String,
-    version: String,
 }
 
 #[derive(Clone, Deserialize, PartialEq, Serialize)]
@@ -42,19 +32,13 @@ pub(crate) struct Appearance {
 
 struct Change {
     name: Option<String>,
-    logo: Option<Option<Logo>>,
+    logo: Option<Option<LocalAvatar>>,
     appearance: Option<Option<Appearance>>,
 }
 
 impl Identity {
     pub(crate) fn logo_url(&self) -> Option<String> {
-        let logo = self.logo.as_ref()?;
-        let origin = if cfg!(windows) {
-            "http://openbot-avatar.localhost"
-        } else {
-            "openbot-avatar://localhost"
-        };
-        Some(format!("{origin}{LOGO_PATH}?v={}", logo.version))
+        self.logo.as_ref().map(|logo| logo.url(LOGO_PATH))
     }
 
     fn status(&self) -> Value {
@@ -85,25 +69,6 @@ fn parse_name(value: &Value) -> Result<String, String> {
         ));
     }
     Ok(name.to_owned())
-}
-
-fn parse_logo(value: &Value) -> Result<Logo, String> {
-    let mime = value["mimeType"].as_str().ok_or(INVALID_LOGO)?;
-    if !value["bytes"]["__openrustBytes"]
-        .as_str()
-        .is_some_and(|data| data.len() <= AVATAR_BYTES.div_ceil(3) * 4)
-    {
-        return Err(INVALID_LOGO.into());
-    }
-    let bytes = crate::js::bytes(&value["bytes"]).ok_or(INVALID_LOGO)?;
-    if !valid_image(mime, &bytes) {
-        return Err(INVALID_LOGO.into());
-    }
-    Ok(Logo {
-        mime: mime.to_owned(),
-        base64: STANDARD.encode(&bytes),
-        version: format!("{:x}", Sha256::digest(&bytes)),
-    })
 }
 
 fn parse_appearance(value: &Value) -> Result<Appearance, String> {
@@ -153,7 +118,7 @@ impl Change {
                 if value.is_null() {
                     Ok(None)
                 } else {
-                    parse_logo(value).map(Some)
+                    LocalAvatar::from_ipc(value).map(Some)
                 }
             })
             .transpose()?;
@@ -189,12 +154,7 @@ impl Change {
 }
 
 fn load(db: &Connection) -> Result<Identity, String> {
-    let saved: Option<String> = db
-        .query_row("SELECT value FROM settings WHERE key=?1", [KEY], |row| {
-            row.get(0)
-        })
-        .optional()
-        .map_err(|error| error.to_string())?;
+    let saved = Store::setting_in(db, KEY).map_err(|error| error.to_string())?;
     saved
         .map(|value| serde_json::from_str(&value))
         .transpose()
@@ -222,25 +182,8 @@ fn persist(store: &Store, change: Change) -> Result<(Identity, bool), String> {
     Ok((next, changed))
 }
 
-pub(crate) fn serve_logo(store: &Store, uri: &str) -> Option<(u16, Option<String>, Vec<u8>)> {
-    let url = url::Url::parse(uri).ok()?;
-    if url.path() != LOGO_PATH {
-        return None;
-    }
-    let not_found = || Some((404, None, b"Not found".to_vec()));
-    let Some(logo) = local(store).logo else {
-        return not_found();
-    };
-    if !url
-        .query_pairs()
-        .any(|(key, value)| key == "v" && value == logo.version)
-    {
-        return not_found();
-    }
-    match STANDARD.decode(&logo.base64) {
-        Ok(bytes) if valid_image(&logo.mime, &bytes) => Some((200, Some(logo.mime), bytes)),
-        _ => not_found(),
-    }
+pub(crate) fn serve_logo(store: &Store, uri: &str) -> Option<AvatarResponse> {
+    LocalAvatar::serve(uri, LOGO_PATH, || local(store).logo)
 }
 
 fn update(ob: &Ob, input: &Value, admin: bool) -> Result<Value, String> {
@@ -275,6 +218,8 @@ pub(crate) fn handle(ob: &Ob, channel: &str, arg: &Value) -> Option<Result<Value
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent_duplicate::AVATAR_BYTES;
+    use base64::{Engine, engine::general_purpose::STANDARD};
     use std::sync::Arc;
 
     // A one-pixel PNG, encoded as the webview's Uint8Array adapter sends it.

@@ -37,6 +37,8 @@ mod host_settings;
 mod ipc;
 mod js;
 mod library_folders;
+mod local_avatar;
+mod local_profile;
 mod machine_metrics;
 mod maintenance;
 mod marketplace;
@@ -191,12 +193,13 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             tray::show_window(app)
         }))
-        // Agent, channel and server pictures (OpenBot's `openbot-avatar:` protocol).
+        // Agent, channel, server and local profile pictures (OpenBot's `openbot-avatar:` protocol).
         .register_uri_scheme_protocol("openbot-avatar", {
             let store = store.clone();
             move |_ctx, request| {
                 let uri = request.uri().to_string();
                 let (status, mime, body) = host_identity::serve_logo(&store, &uri)
+                    .or_else(|| local_profile::serve_avatar(&store, &uri))
                     .or_else(|| channels::serve_image(&store, &uri))
                     .unwrap_or_else(|| agent_duplicate::serve(&store, &uri));
                 let mut response = tauri::http::Response::builder()
