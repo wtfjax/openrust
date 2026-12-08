@@ -25,7 +25,8 @@ const server = http.createServer((request, response) => {
     return;
   }
   if (pathname === "/first") response.setHeader("Set-Cookie", "session=shared; Path=/; Max-Age=3600");
-  response.end(`<title>${pathname}</title><script>
+  const background = pathname === "/first" ? "#c00000" : "#0000c0";
+  response.end(`<title>${pathname}</title><style>html { background: ${background}; }</style><script>
     fetch('/scope?bridge=' + typeof window.__TAURI_INTERNALS__ + '&openbot=' + typeof window.openbot);
   </script>`);
 });
@@ -128,6 +129,35 @@ try {
   assert.equal((await browser("get-display-state")).activeTabId, second.id);
   assert.equal(await evaluate("window.openbot.browser.getDisplayState().then(state => state.activeTabId)"), second.id);
 
+  async function captureColor(tabId) {
+    // Decode through the original preload and check pixels from the actual page.
+    return await evaluate(`(async () => {
+      const preview = await window.openbot.browser.capturePreview(${JSON.stringify(tabId)});
+      const image = new Image();
+      image.src = preview.dataUrl;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.naturalWidth;
+      canvas.height = image.naturalHeight;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(image, 0, 0);
+      return { width: preview.width, height: preview.height, imgWidth: image.naturalWidth,
+        imgHeight: image.naturalHeight, pixel: Array.from(ctx.getImageData(30, 30, 1, 1).data) };
+    })()`);
+  }
+  const inactivePreview = await captureColor(first.id);
+  const activePreview = await captureColor(second.id);
+  for (const preview of [inactivePreview, activePreview]) {
+    assert.equal(preview.width, 960);
+    assert.equal(preview.height, 600);
+    assert.equal(preview.imgWidth, preview.width);
+    assert.equal(preview.imgHeight, preview.height);
+  }
+  assert(inactivePreview.pixel[0] > 170 && inactivePreview.pixel[2] < 25, `Inactive red tab: ${inactivePreview.pixel}`);
+  assert(activePreview.pixel[2] > 170 && activePreview.pixel[0] < 25, `Active blue tab: ${activePreview.pixel}`);
+  assert.equal((await browser("get-display-state")).activeTabId, second.id);
+  await assert.rejects(browser("capture-preview", { serverId: "remote", payload: first.id }), /local server/);
+
   const agent = await ipc("agent:create", { serverId: "local", payload: { name: "Browser smoke" } });
   const profile = await ipc("agent:admin:create-browser-profile", { serverId: "local", payload: "Isolated smoke profile" });
   await ipc("agent:admin:update-browser-profile", { serverId: "local", payload: { agentId: agent.id, profile: { kind: "profile", profileId: profile.id } } });
@@ -167,6 +197,7 @@ try {
 
   await browser("close", first.id);
   await browser("close", first.id);
+  await assert.rejects(browser("capture-preview", first.id), /Unknown browser tab/);
   assert.equal((await browser("get-display-state")).activeTabId, second.id);
   await assert.rejects(browser("activate", first.id), /Browser tab not found/);
   await browser("close", second.id);

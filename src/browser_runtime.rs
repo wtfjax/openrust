@@ -1,6 +1,7 @@
 //! The local browser runs in native WebView2 child views, outside Tauri's IPC and protocols.
 
 use crate::{browser_profiles::BrowserSessionLease, ipc::Backend, ob::Ob};
+use base64::Engine;
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashSet, VecDeque};
@@ -25,6 +26,12 @@ const DISPLAY_EVENT: &str = "browser:display-state-event";
 const TAB_NOT_FOUND: &str = "Browser tab not found.";
 const URL_PROTOCOL: &str = "Only HTTP(S) browser URLs are allowed.";
 const TAB_LIMIT: usize = 25;
+const INITIAL_VIEWPORT: (i32, i32) = (1200, 800);
+const PREVIEW_WIDTH: u32 = 960;
+const PREVIEW_HEIGHT: u32 = 600;
+const PREVIEW_MAX_DATA_URL: usize = 2_000_000;
+const CAPTURE_MAX_BASE64: usize = 24 * 1024 * 1024;
+const PREVIEW_CHANGED: &str = "The browser page changed during the preview. Try again.";
 static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
 
 struct Reply {
@@ -71,11 +78,19 @@ struct Page {
     loading: HashSet<u64>,
     current: Option<Navigation>,
     queued: VecDeque<(Action, Reply)>,
+    generation: u64,
+    preview: Option<PreviewCapture>,
 }
 
 struct Navigation {
     id: Option<u64>,
     action: Action,
+    reply: Reply,
+}
+
+struct PreviewCapture {
+    generation: u64,
+    retry: bool,
     reply: Reply,
 }
 
@@ -86,6 +101,7 @@ enum Action {
     Back,
     Forward,
     Reload,
+    Preview { retry: bool },
 }
 
 enum Request {
@@ -99,6 +115,7 @@ enum Request {
     Navigate(String, Action),
     Stop(String),
     Close(String),
+    Preview(String),
     List,
     Profiles,
     Display,
@@ -236,6 +253,7 @@ fn parse(channel: &str, payload: &Value) -> Option<Result<Request, String>> {
         "browser:reload" => id(payload).map(|id| Request::Navigate(id, Action::Reload)),
         "browser:stop" => id(payload).map(Request::Stop),
         "browser:close" => id(payload).map(Request::Close),
+        "browser:capture-preview" => id(payload).map(Request::Preview),
         "browser:list-tabs" => Ok(Request::List),
         "agent:admin:list-browser-tab-profiles" => Ok(Request::Profiles),
         "browser:get-display-state" => Ok(Request::Display),
@@ -290,6 +308,10 @@ fn dispatch(app: AppHandle, ob: Arc<Ob>, request: Request, reply: Reply) {
             Ok(tab) => return tab.enqueue(action, reply),
             Err(error) => Err(error),
         },
+        Request::Preview(id) => match find(&id) {
+            Ok(tab) => return tab.enqueue(Action::Preview { retry: true }, reply),
+            Err(_) => Err(format!("Unknown browser tab: {id}")),
+        },
         Request::Activate(id) => find(&id).and_then(|_| {
             BROWSER.with_borrow_mut(|browser| browser.active = Some(id));
             sync_view()?;
@@ -335,6 +357,16 @@ fn expire(request_id: u64) {
     for tab in tabs {
         let mut page = tab.page.borrow_mut();
         page.queued.retain(|(_, reply)| reply.id != request_id);
+        if page
+            .preview
+            .as_ref()
+            .is_some_and(|capture| capture.reply.id == request_id)
+        {
+            page.preview = None;
+            drop(page);
+            tab.start_next();
+            continue;
+        }
         if page
             .current
             .as_ref()
@@ -443,6 +475,10 @@ fn open(
     let directory = session.0.directory();
     let mut context = WebContext::new(Some(directory.clone()));
     let view = WebViewBuilder::new_with_web_context(&mut context)
+        .with_bounds(wry::Rect {
+            position: wry::dpi::LogicalPosition::new(0, 0).into(),
+            size: wry::dpi::LogicalSize::new(INITIAL_VIEWPORT.0, INITIAL_VIEWPORT.1).into(),
+        })
         .with_visible(false)
         .with_focused(false)
         .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
@@ -476,7 +512,7 @@ fn open(
         ob,
         app,
         page: RefCell::default(),
-        size: Cell::new((1200, 800)),
+        size: Cell::new(INITIAL_VIEWPORT),
         visible: Cell::new(false),
         focus_on_visible: Cell::new(focus),
     });
@@ -529,6 +565,7 @@ fn close(ob: &Ob, id: &str) -> Result<(), String> {
             .current
             .into_iter()
             .map(|nav| nav.reply)
+            .chain(page.preview.into_iter().map(|capture| capture.reply))
             .chain(page.queued.into_iter().map(|(_, reply)| reply))
         {
             reply.send(Err(TAB_NOT_FOUND.into()));
@@ -572,13 +609,30 @@ impl Tab {
 
     fn start_next(self: &Rc<Self>) {
         let mut page = self.page.borrow_mut();
-        if page.current.is_some() {
+        if page.current.is_some() || page.preview.is_some() {
+            return;
+        }
+        if !page.loading.is_empty()
+            && matches!(page.queued.front(), Some((Action::Preview { .. }, _)))
+        {
             return;
         }
         let Some((action, reply)) = page.queued.pop_front() else {
             return;
         };
         let request_id = reply.id;
+        if let Action::Preview { retry } = action {
+            page.preview = Some(PreviewCapture {
+                generation: page.generation,
+                retry,
+                reply,
+            });
+            drop(page);
+            if let Err(error) = self.capture_preview(request_id) {
+                self.finish_preview(request_id, Err(error));
+            }
+            return;
+        }
         page.current = Some(Navigation {
             id: None,
             action: action.clone(),
@@ -600,12 +654,66 @@ impl Tab {
                 return;
             }
             Action::Reload => self.reload(request_id),
+            Action::Preview { .. } => unreachable!(),
         };
         if let Err(error) = start {
             self.finish(Err(error));
         } else {
             emit(&self.ob);
         }
+    }
+
+    fn capture_preview(self: &Rc<Self>, request_id: u64) -> Result<(), String> {
+        let id = self.id.clone();
+        let app = self.app.clone();
+        let callback =
+            CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, frame| {
+                // Decode and resize away from the WebView2 thread. Return to it to check the tab's lifetime and page.
+                let result = result.map_err(|error| error.to_string());
+                tauri::async_runtime::spawn_blocking(move || {
+                    let result = result.and_then(|()| preview_frame(&frame));
+                    let _ = app.run_on_main_thread(move || {
+                        if let Ok(tab) = find(&id) {
+                            tab.finish_preview(request_id, result);
+                        }
+                    });
+                });
+                Ok(())
+            }));
+        unsafe {
+            self.view.webview().CallDevToolsProtocolMethod(
+                w!("Page.captureScreenshot"),
+                w!("{\"format\":\"png\",\"fromSurface\":true,\"captureBeyondViewport\":false}"),
+                &callback,
+            )
+        }
+        .map_err(|error| error.to_string())
+    }
+
+    fn finish_preview(self: &Rc<Self>, request_id: u64, result: Result<Value, String>) {
+        let mut page = self.page.borrow_mut();
+        if page
+            .preview
+            .as_ref()
+            .is_none_or(|capture| capture.reply.id != request_id)
+        {
+            return;
+        }
+        let Some(capture) = page.preview.take() else {
+            return;
+        };
+        if capture.generation != page.generation {
+            if capture.retry {
+                page.queued
+                    .push_front((Action::Preview { retry: false }, capture.reply));
+            } else {
+                capture.reply.send(Err(PREVIEW_CHANGED.into()));
+            }
+        } else {
+            capture.reply.send(result);
+        }
+        drop(page);
+        self.start_next();
     }
 
     fn load(&self, url: &Url) -> Result<(), String> {
@@ -731,6 +839,7 @@ impl Tab {
                         args.SetCancel(true)?;
                     }
                     let mut page = tab.page.borrow_mut();
+                    page.generation = page.generation.wrapping_add(1);
                     page.loading.insert(id);
                     if let Some(current) = &mut page.current {
                         current.id.get_or_insert(id);
@@ -770,6 +879,12 @@ impl Tab {
                         tab.finish(result);
                     } else {
                         emit(&tab.ob);
+                        let id = tab.id.clone();
+                        after_callback(&tab.app, move || {
+                            if let Ok(tab) = find(&id) {
+                                tab.start_next();
+                            }
+                        });
                     }
                     Ok(())
                 })),
@@ -779,12 +894,10 @@ impl Tab {
             view.add_SourceChanged(
                 &SourceChangedEventHandler::create(Box::new(move |_, args| {
                     if let (Some(tab), Some(args)) = (weak.upgrade(), args) {
-                        let waiting = tab
-                            .page
-                            .borrow()
-                            .current
-                            .as_ref()
-                            .is_some_and(|nav| nav.id.is_none());
+                        let mut page = tab.page.borrow_mut();
+                        page.generation = page.generation.wrapping_add(1);
+                        let waiting = page.current.as_ref().is_some_and(|nav| nav.id.is_none());
+                        drop(page);
                         if waiting && !read_bool(|value| args.IsNewDocument(value)) {
                             tab.finish(Ok(()));
                         } else {
@@ -873,6 +986,56 @@ impl Tab {
         }
         Ok(())
     }
+}
+
+fn preview_frame(frame: &str) -> Result<Value, String> {
+    use base64::engine::general_purpose::STANDARD;
+    use image::{
+        ImageFormat, ImageReader, Limits, codecs::jpeg::JpegEncoder, imageops::FilterType,
+    };
+
+    const INVALID: &str = "Invalid browser preview.";
+    #[derive(serde::Deserialize)]
+    struct Screenshot<'a> {
+        data: &'a str,
+    }
+    if frame.len() > CAPTURE_MAX_BASE64 + 64 {
+        return Err("Browser preview is too large.".into());
+    }
+    let Screenshot { data } = serde_json::from_str(frame).map_err(|_| INVALID)?;
+    if data.is_empty() || data.len() > CAPTURE_MAX_BASE64 {
+        return Err(INVALID.into());
+    }
+    let png = STANDARD.decode(data).map_err(|_| INVALID)?;
+    let mut reader = ImageReader::with_format(std::io::Cursor::new(png), ImageFormat::Png);
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    limits.max_alloc = Some(64 * 1024 * 1024);
+    reader.limits(limits);
+    let image = reader.decode().map_err(|_| INVALID)?;
+    let width = image.width();
+    let height = image.height();
+    if width == 0 || height == 0 {
+        return Err("Browser preview is empty.".into());
+    }
+    let crop_height = (width * 10 + 8) / 16;
+    let (crop_width, crop_height) = if crop_height > height {
+        (((height * 16 + 5) / 10).max(1), height)
+    } else {
+        (width, crop_height.max(1))
+    };
+    let cropped = image.crop_imm((width - crop_width) / 2, 0, crop_width, crop_height);
+    let resized = cropped.resize_exact(PREVIEW_WIDTH, PREVIEW_HEIGHT, FilterType::Triangle);
+    let mut jpeg = Vec::new();
+    JpegEncoder::new_with_quality(&mut jpeg, 72)
+        .encode_image(&resized)
+        .map_err(|_| INVALID)?;
+    let data_url = format!("data:image/jpeg;base64,{}", STANDARD.encode(jpeg));
+    if data_url.len() > PREVIEW_MAX_DATA_URL {
+        return Err("Browser preview is too large.".into());
+    }
+    Ok(json!({"dataUrl": data_url, "width": PREVIEW_WIDTH, "height": PREVIEW_HEIGHT}))
 }
 
 fn read_bool(read: impl FnOnce(&mut BOOL) -> windows_core::Result<()>) -> bool {
