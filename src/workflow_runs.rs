@@ -1868,9 +1868,10 @@ fn send_output(ob: &Ob, step: &Step, node: &Value, run: Option<&Run>) {
     }
 }
 
-/// `notify`: the notice of an output or an approval. OpenBot shows it as a desktop notification;
-/// OpenRust has no desktop notifications yet, so the notice ends here.
-fn notify(_ob: &Ob, _kind: &str, _workflow_id: &str, _title: &str, _text: &str) {}
+/// Route the notice of a workflow output or approval to the local desktop.
+fn notify(ob: &Ob, kind: &str, workflow_id: &str, title: &str, text: &str) {
+    crate::desktop_notifications::workflow_notice(ob, kind, workflow_id, title, text);
+}
 
 fn scope_of(run: &Run, latest: &Latest) -> HashSet<String> {
     let answered: HashSet<String> = latest

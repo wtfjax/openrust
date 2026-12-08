@@ -328,7 +328,7 @@ fn server_state(ob: &Ob) -> Value {
 }
 
 /// RemoteServerStore.muteState for "local".
-fn mute_state(ob: &Ob) -> (bool, Value) {
+pub(crate) fn mute_state(ob: &Ob) -> (bool, Value) {
     let s = server_state(ob);
     if s["muted"] == true {
         return (true, Value::Null);

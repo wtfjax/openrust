@@ -128,7 +128,7 @@ pub fn save_in(store: &crate::store::Store, channel: &str, value: &Value) {
 const NOTIFICATION_PREFERENCE: &str = "notifications:get-preference";
 const BAD_NOTIFICATION_PREFERENCE: &str = "Notification preference is required.";
 
-fn notification_preference(store: &Store) -> Value {
+pub(crate) fn notification_preference(store: &Store) -> Value {
     let stored = current_in(store, NOTIFICATION_PREFERENCE).unwrap_or(Value::Null);
     // Older values can lack messagePreview. Upstream keeps previews on unless disabled.
     let desktop = stored["desktopNotifications"].as_bool();
@@ -209,6 +209,9 @@ fn save_setup(b: &Backend, input: &Value) -> Result<Value, String> {
 }
 
 pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, String>> {
+    if let Some(result) = crate::desktop_notifications::handle(b, channel) {
+        return Some(result);
+    }
     match channel {
         NOTIFICATION_PREFERENCE => return Some(Ok(notification_preference(&b.store))),
         "notifications:set-preference" => return Some(set_notification_preference(&b.store, p)),

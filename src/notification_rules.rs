@@ -185,6 +185,62 @@ pub fn rules(ob: &Ob) -> Value {
     json!({"saved": false, "defaults": default_defaults(), "exceptions": exceptions})
 }
 
+/// Resolve a desktop delivery with the same exception order as notificationRulesAllow.
+pub(crate) fn allows_computer(
+    rules: &Value,
+    kind: &str,
+    agent: Option<&str>,
+    channel: Option<&str>,
+    hidden_agent: bool,
+    now: i64,
+) -> bool {
+    let exceptions = &rules["exceptions"];
+    let find = |scope: &str, id: &str| {
+        exceptions
+            .as_array()?
+            .iter()
+            .find(|entry| entry["scope"] == scope && entry["id"] == id)
+    };
+    let own = agent.and_then(|id| find("agent", id));
+    let chain = [
+        channel.and_then(|id| find("channel", id)),
+        own,
+        find("server", SERVER_ID),
+    ];
+    let mute_exempt = matches!(kind, "input" | "approval");
+    if chain.iter().flatten().any(|entry| {
+        entry["devices"]["computer"] != true
+            || !mute_exempt
+                && entry["mute"].as_object().is_some_and(|mute| {
+                    mute.get("until").is_some_and(|time| {
+                        time.is_null() || time.as_i64().is_some_and(|end| end > now)
+                    })
+                })
+    }) {
+        return false;
+    }
+    if hidden_agent
+        && !NEEDS_ME.contains(&kind)
+        && own.is_none_or(|entry| entry["level"] == "default")
+    {
+        return false;
+    }
+    let includes = |kinds: &Value| {
+        kinds
+            .as_array()
+            .is_some_and(|kinds| kinds.iter().any(|name| name == kind))
+    };
+    chain
+        .into_iter()
+        .flatten()
+        .find_map(|entry| match entry["level"].as_str()? {
+            "default" => None,
+            "custom" => Some(includes(&entry["kinds"])),
+            level => Some(kinds_for_level(level).contains(&kind)),
+        })
+        .unwrap_or_else(|| includes(&rules["defaults"]["kinds"]))
+}
+
 fn kinds_for_level(level: &str) -> Vec<&'static str> {
     match level {
         "all" => KINDS.to_vec(),

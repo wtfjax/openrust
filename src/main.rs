@@ -33,6 +33,7 @@ mod dashboard_chart;
 mod dashboard_command;
 mod dashboard_refresh;
 mod dashboard_tool;
+mod desktop_notifications;
 mod detect;
 mod external_links;
 mod host_identity;
@@ -55,6 +56,7 @@ mod message_links;
 mod message_marks;
 mod messaging;
 mod model_visibility;
+mod notification_delivery;
 mod notification_rules;
 mod ob;
 mod paths;
@@ -284,6 +286,10 @@ fn main() {
                     }));
             }
             let _ = backend.app.set(app.handle().clone());
+            let _ = backend
+                .ob
+                .desktop_notifications
+                .set(desktop_notifications::disconnected(app.handle().clone()));
             #[cfg(windows)]
             browser_runtime::restore(&handle, &backend.ob);
             tray::sync(&backend);

@@ -23,6 +23,8 @@ pub struct Ob {
     revision: AtomicU64,
     pub(crate) dashboard_revision: Mutex<u64>,
     pub(crate) wait_snapshots: Mutex<HashMap<String, Value>>,
+    pub(crate) desktop_notifications:
+        std::sync::OnceLock<crate::desktop_notifications::LocalNotifications>,
     last_progress: Mutex<HashMap<String, Instant>>,
 }
 
@@ -98,6 +100,7 @@ impl Ob {
             revision: AtomicU64::new(now_ms() as u64),
             dashboard_revision: Mutex::new(dashboard_revision),
             wait_snapshots: Mutex::new(HashMap::new()),
+            desktop_notifications: std::sync::OnceLock::new(),
             last_progress: Mutex::new(HashMap::new()),
         })
     }
@@ -528,7 +531,9 @@ impl Ob {
     }
 
     pub fn turn_completed(&self, agent_id: &str, turn_id: &str, status: &str) {
-        self.event(json!({"type": "turn-completed", "agentId": agent_id, "threadId": format!("thread-{agent_id}"), "turnId": turn_id, "status": status, "origin": "user"}));
+        let thread_id = format!("thread-{agent_id}");
+        self.event(json!({"type": "turn-completed", "agentId": agent_id, "threadId": thread_id, "turnId": turn_id, "status": status, "origin": "user"}));
+        crate::desktop_notifications::agent_finished(self, agent_id, &thread_id, turn_id, status);
     }
 
     // ---- channels -------------------------------------------------------------
