@@ -147,7 +147,7 @@ openrust agents
 
 | | |
 |---|---|
-| Canais IPC do OpenBot respondidos em Rust | **385 de 1004 (38%)** |
+| Canais IPC do OpenBot respondidos em Rust | **400 de 1004 (40%)** |
 | Fase atual | **Fase 2 de 4: portar o backend, canal por canal** |
 | Interface | 100% a original do OpenBot (SolidJS), sem telas inventadas |
 | Backend em Node/Electron restante | nenhum: o que não foi portado cai num backend de pré-visualização vazio, só para a tela abrir |
@@ -181,17 +181,17 @@ openrust agents
 
 | Área | Em Rust | Faltam | Situação |
 |---|---:|---:|---|
-| `agent` (agentes, conversa, fila, tarefas, rotinas, memórias, pastas, perguntas, anexos, notificações, perfis de navegador…) | 163 | 41 | conversa, esperas por rotinas, compactação de contexto e configuração de canais; faltam outros recursos de canais compartilhados, modelos de agente e voz |
-| `app` | 46 | 28 | informações, escolha de navegador para links, preferências, provedor e modelo iniciais e status; faltam diagnósticos, exportações e ajustes avançados |
+| `agent` (agentes, conversa, fila, tarefas, rotinas, memórias, pastas, perguntas, anexos, notificações, perfis de navegador…) | 168 | 36 | conversa, esperas por rotinas, compactação, configuração de canais e limpeza de perfis no Windows; faltam execução em canais compartilhados, modelos de agente e voz |
+| `app` | 47 | 27 | informações, preferência de navegador externo, configuração inicial, status e lista de janelas de conversa; faltam ajustes avançados |
 | `workflows` | 27 | 5 | armazenamento, versões, pastas e o motor de execução completos |
 | `skills` | 11 | 5 | instalar, remover, ligar/desligar, catálogo |
 | `events`, `routine-feed`, `routine-results` | 19 | 0 | completos |
-| `storage` | 10 | 3 | uso, disco, métricas da máquina, abrir a pasta do agente, biblioteca e limpeza |
+| `storage` | 11 | 2 | uso, disco, métricas da máquina, abrir a pasta do agente, biblioteca, painel de cartões local e limpeza |
 | `servers` | 13 | 42 | servidor local e MCP configurável; faltam OAuth e outras integrações |
-| `host-admin` | 38 | 16 | personalidade, fuso, memória, limites de turnos e de agentes, aprendizado, cache e compactação do Claude, variáveis dos provedores, quais modelos aparecem, créditos de mídia, alertas da máquina, acesso e auditoria; faltam identidade, atualização, voz e sinal |
-| `provider-admin` | 2 | 42 | detecção local e chave por provedor; faltam contas e pools |
-| `messaging` (Slack, Discord, Telegram, WhatsApp…) | 2 | 62 | lista de acesso por cargos do Discord; falta transportar mensagens e aplicar as permissões aos eventos |
-| `browser`, `browser-dock` (navegador embutido) | 11 | 35 | navegação e perfis no Windows; faltam restauração de abas, proxies, automação e janelas separadas |
+| `host-admin` | 38 | 16 | personalidade, fuso, memória, limites de turnos e de agentes, aprendizado, cache e compactação, variáveis dos provedores, modelos, créditos de mídia, alertas da máquina, acesso e auditoria; falta completar identidade remota, atualização, voz e sinal |
+| `provider-admin` | 3 | 41 | detecção local, chave por provedor e listagem de provedores personalizados; faltam contas, pools e administração remota |
+| `messaging` (Slack, Discord, Telegram, WhatsApp…) | 3 | 61 | configuração local de cargos, pausa do bot e recebimento de menções autorizadas no Discord; faltam respostas, vínculo pela interface e os demais mensageiros |
+| `browser`, `browser-dock` (navegador embutido) | 12 | 34 | navegação, prévia e restauração de abas, perfis e limpeza no Windows; faltam proxies, automação e janelas separadas |
 | `voice` | 0 | 34 | não começado (Fase 3) |
 | `email` | 2 | 25 | não começado (Fase 3) |
 | `vault`, `password-managers`, conectores | 4 | 58 | não começado (Fase 3) |

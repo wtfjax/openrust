@@ -164,7 +164,14 @@ pub(crate) fn run_custom(
             other => other,
         })
     };
-    read_stream(response.into_body(), &mut guarded_sink, cancel, true, input.text_only).map(redact)
+    read_stream(
+        response.into_body(),
+        &mut guarded_sink,
+        cancel,
+        true,
+        input.text_only,
+    )
+    .map(redact)
 }
 
 fn read_stream(

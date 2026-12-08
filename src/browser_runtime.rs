@@ -363,9 +363,15 @@ fn dispatch(app: AppHandle, ob: Arc<Ob>, request: Request, reply: Reply) {
             Ok(tab) => return tab.enqueue(action, reply),
             Err(error) => Err(error),
         },
-        Request::Preview(id) => match find(&id) {
+        Request::Preview(id) => match find(&id)
+            .map_err(|_| format!("Unknown browser tab: {id}"))
+            .and_then(|tab| {
+                tab.ensure_view()?;
+                tab.wake();
+                Ok(tab)
+            }) {
             Ok(tab) => return tab.enqueue(Action::Preview { retry: true }, reply),
-            Err(_) => Err(format!("Unknown browser tab: {id}")),
+            Err(error) => Err(error),
         },
         Request::Activate(id) => find(&id).and_then(|_| {
             BROWSER.with_borrow_mut(|browser| browser.active = Some(id));
@@ -1050,7 +1056,7 @@ impl Tab {
                 Ok(())
             }));
         unsafe {
-            self.view.webview().CallDevToolsProtocolMethod(
+            self.view().webview().CallDevToolsProtocolMethod(
                 w!("Page.captureScreenshot"),
                 w!("{\"format\":\"png\",\"fromSurface\":true,\"captureBeyondViewport\":false}"),
                 &callback,

@@ -3,20 +3,20 @@
 Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 (`packages/contracts/src/ipc-endpoints.ts`) que o backend em Rust responde. A contagem é estática e exclui os canais marcados como parciais no código.
 
-**385 de 1004 canais (38%).**
+**400 de 1004 canais (40%).**
 
 | Área | Em Rust | Faltam |
 |---|---:|---:|
-| `messaging` | 2 | 62 |
-| `provider-admin` | 2 | 42 |
+| `messaging` | 3 | 61 |
 | `servers` | 13 | 42 |
-| `agent` | 163 | 41 |
+| `provider-admin` | 3 | 41 |
+| `agent` | 168 | 36 |
 | `voice` | 0 | 34 |
 | `auth` | 5 | 30 |
-| `app` | 46 | 28 |
-| `browser` | 11 | 28 |
+| `app` | 47 | 27 |
+| `browser` | 12 | 27 |
 | `email` | 2 | 25 |
-| `host` | 1 | 20 |
+| `host` | 3 | 18 |
 | `vault` | 0 | 17 |
 | `host-admin` | 38 | 16 |
 | `near-wallet` | 1 | 15 |
@@ -26,19 +26,18 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 | `onepassword-connector` | 1 | 11 |
 | `password-managers` | 1 | 10 |
 | `hosted-servers` | 1 | 9 |
+| `update` | 3 | 9 |
 | `agent-import` | 0 | 9 |
 | `billing` | 0 | 8 |
 | `crm` | 2 | 8 |
 | `instance-transfer` | 0 | 8 |
 | `browser-dock` | 0 | 7 |
 | `computer-use` | 0 | 7 |
-| `update` | 5 | 7 |
 | `remote-desktop` | 1 | 7 |
 | `provider-runtimes` | 1 | 6 |
 | `acp-registry` | 0 | 6 |
 | `bitwarden-connector` | 1 | 6 |
 | `agent-templates` | 1 | 6 |
-| `terminal` | 0 | 5 |
 | `skills` | 11 | 5 |
 | `provider-detection` | 0 | 5 |
 | `link-account` | 0 | 5 |
@@ -50,17 +49,18 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 | `custom-providers` | 1 | 3 |
 | `credits` | 3 | 3 |
 | `local-servers` | 0 | 3 |
-| `storage` | 10 | 3 |
-| `maintenance` | 0 | 2 |
 | `background-processes` | 0 | 2 |
 | `marketplace-agents` | 5 | 2 |
 | `shared` | 0 | 2 |
+| `storage` | 11 | 2 |
+| `maintenance` | 1 | 1 |
 | `mac-automation` | 0 | 1 |
 | `referral` | 0 | 1 |
+| `routine-results` | 4 | 1 |
 | `plugins` | 1 | 1 |
 | `marketplace` | 1 | 1 |
+| `terminal` | 5 | 0 |
 | `routine-feed` | 3 | 0 |
-| `routine-results` | 5 | 0 |
 | `events` | 11 | 0 |
 
 ## Canais que faltam
@@ -73,11 +73,10 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `messaging:reconnect-slack-workspace`
 - `messaging:set-slack-enabled`
 - `messaging:add-slack-orchestrator`
-- `messaging:get-discord-overview` · parcial: metadados do Discord local, sem transporte de eventos.
+- `messaging:get-discord-overview` · parcial: conexão direta de bots locais, sem vínculo pelo relay do OpenBot.
 - `messaging:connect-discord-guild`
 - `messaging:disconnect-discord-guild` · parcial: remove a credencial local, sem desvincular pelo relay do OpenBot.
-- `messaging:reconnect-discord-guild`
-- `messaging:set-discord-enabled`
+- `messaging:reconnect-discord-guild` · parcial: reinicia a sessão local sem renovar o vínculo pelo relay.
 - `messaging:add-discord-orchestrator`
 - `messaging:list-discord-roles` · parcial: consulta direta com bot configurado localmente, sem relay.
 - `messaging:get-telegram-overview` · parcial: estado vazio, sem integração local.
@@ -103,11 +102,11 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `messaging:set-whatsapp-status-reactions`
 - `messaging:set-whatsapp-sender-read-only`
 - `messaging:set-whatsapp-group-every-message`
-- `messaging:host-overview` · parcial: somente Discord local, sem transporte de eventos.
+- `messaging:host-overview` · parcial: somente a conexão direta do Discord local.
 - `messaging:host-connect`
 - `messaging:host-disconnect` · parcial: somente Discord local, sem relay.
-- `messaging:host-reconnect`
-- `messaging:host-set-enabled`
+- `messaging:host-reconnect` · parcial: somente Discord local, sem relay.
+- `messaging:host-set-enabled` · parcial: somente Discord local, sem relay.
 - `messaging:host-add-orchestrator`
 - `messaging:host-get-discord-access` · parcial: somente servidor local.
 - `messaging:host-list-discord-roles` · parcial: somente servidor local, sem relay.
@@ -129,51 +128,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `messaging:host-set-whatsapp-status-reactions`
 - `messaging:host-set-whatsapp-sender-read-only`
 - `messaging:host-set-whatsapp-group-every-message`
-
-### provider-admin
-
-- `provider-admin:start-code-login`
-- `provider-admin:submit-code-login`
-- `provider-admin:cancel-code-login`
-- `provider-admin:start-host-sign-in`
-- `provider-admin:host-sign-in-status`
-- `provider-admin:cancel-host-sign-in`
-- `provider-admin:accounts`
-- `provider-admin:start-account-sign-in`
-- `provider-admin:account-sign-in-status`
-- `provider-admin:cancel-account-sign-in`
-- `provider-admin:connect-account-key`
-- `provider-admin:start-account-code-login`
-- `provider-admin:submit-account-code-login`
-- `provider-admin:account-code-login-status`
-- `provider-admin:cancel-account-code-login`
-- `provider-admin:host-default-provider`
-- `provider-admin:set-host-default-provider`
-- `provider-admin:rename-account`
-- `provider-admin:remove-account`
-- `provider-admin:set-account-pool`
-- `provider-admin:set-live-voice-account`
-- `provider-admin:usage-resets`
-- `provider-admin:reset-usage`
-- `provider-admin:sign-out`
-- `provider-admin:start-relay-sign-in`
-- `provider-admin:start-account-relay-sign-in`
-- `provider-admin:relay-sign-in-status`
-- `provider-admin:open-relay-sign-in`
-- `provider-admin:paste-relay-sign-in`
-- `provider-admin:cancel-relay-sign-in`
-- `provider-admin:set-api-key` · parcial: credencial local para Claude, Codex e Antigravity; instalação de CLI e login gerenciado ainda faltam.
-- `provider-admin:clear-api-key` · parcial: remove a credencial do OpenRust; a conta global da CLI permanece intacta.
-- `provider-admin:get-runtimes`
-- `provider-admin:download-runtime`
-- `provider-admin:cancel-runtime`
-- `provider-admin:check-runtime-updates`
-- `provider-admin:list-custom-providers`
-- `provider-admin:save-custom-provider`
-- `provider-admin:update-custom-provider`
-- `provider-admin:delete-custom-provider`
-- `provider-admin:provider-use`
-- `provider-admin:set-provider-use`
 
 ### servers
 
@@ -220,6 +174,50 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `servers:mcp:save-sign-in-app`
 - `servers:mcp:remove-sign-in-app`
 
+### provider-admin
+
+- `provider-admin:start-code-login`
+- `provider-admin:submit-code-login`
+- `provider-admin:cancel-code-login`
+- `provider-admin:start-host-sign-in`
+- `provider-admin:host-sign-in-status`
+- `provider-admin:cancel-host-sign-in`
+- `provider-admin:accounts`
+- `provider-admin:start-account-sign-in`
+- `provider-admin:account-sign-in-status`
+- `provider-admin:cancel-account-sign-in`
+- `provider-admin:connect-account-key`
+- `provider-admin:start-account-code-login`
+- `provider-admin:submit-account-code-login`
+- `provider-admin:account-code-login-status`
+- `provider-admin:cancel-account-code-login`
+- `provider-admin:host-default-provider`
+- `provider-admin:set-host-default-provider`
+- `provider-admin:rename-account`
+- `provider-admin:remove-account`
+- `provider-admin:set-account-pool`
+- `provider-admin:set-live-voice-account`
+- `provider-admin:usage-resets`
+- `provider-admin:reset-usage`
+- `provider-admin:sign-out`
+- `provider-admin:start-relay-sign-in`
+- `provider-admin:start-account-relay-sign-in`
+- `provider-admin:relay-sign-in-status`
+- `provider-admin:open-relay-sign-in`
+- `provider-admin:paste-relay-sign-in`
+- `provider-admin:cancel-relay-sign-in`
+- `provider-admin:set-api-key` · parcial: credencial local para Claude, Codex e Antigravity; instalação de CLI e login gerenciado ainda faltam.
+- `provider-admin:clear-api-key` · parcial: remove a credencial do OpenRust; a conta global da CLI permanece intacta.
+- `provider-admin:get-runtimes`
+- `provider-admin:download-runtime`
+- `provider-admin:cancel-runtime`
+- `provider-admin:check-runtime-updates`
+- `provider-admin:save-custom-provider` · parcial: endpoint HTTP local; administração remota e configuração gerenciada de CLI ainda faltam.
+- `provider-admin:update-custom-provider` · parcial: endpoint HTTP local; administração remota e migração automática de agentes ainda faltam.
+- `provider-admin:delete-custom-provider` · parcial: remoção local de endpoint sem uso; administração remota e migração automática ainda faltam.
+- `provider-admin:provider-use`
+- `provider-admin:set-provider-use`
+
 ### agent
 
 - `agent:get-analytics`
@@ -231,8 +229,8 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `agent:channels:delete-history`
 - `agent:channels:compact-context`
 - `agent:channels:compact-availability`
-- `agent:generate-profile`
-- `agent:ask-side-question`
+- `agent:generate-profile` · parcial: sessão local isolada com Claude, Codex e HTTP; ACP e servidores remotos pendentes
+- `agent:ask-side-question` · parcial: chat e tarefas locais com Claude, Codex e HTTP; ACP e servidores remotos pendentes
 - `agent:save-skill-suggestion`
 - `agent:paste-message-link` · parcial: o encaminhamento de login do servidor de equipe fica desligado.
 - `agent:cancel-message-link` · parcial: o encaminhamento de login do servidor de equipe fica desligado.
@@ -247,19 +245,14 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `agent:channel-folders:choose` · parcial: salva a seleção, sem conceder acesso aos membros
 - `agent:channel-folders:add` · parcial: salva a pasta, sem conceder acesso aos membros
 - `agent:channel-folders:remove` · parcial: remove a pasta das configurações; a concessão aos membros ainda falta
-- `agent:channel-routines:list`
-- `agent:channel-routines:create`
-- `agent:channel-routines:update`
-- `agent:channel-routines:delete`
-- `agent:channel-routines:test`
-- `agent:channel-routines:runs`
+- `agent:channel-routines:create` · parcial: salva o agendamento, sem disparo automático no canal.
+- `agent:channel-routines:update` · parcial: altera o agendamento, sem disparo automático no canal.
+- `agent:channel-routines:test` · parcial: registra o resultado da tentativa; o executor do canal continua pendente.
 - `agent:attachment-download`
 - `agent:attachment-import-progress`
 - `agent:admin:preview-template`
 - `agent:admin:publish-template`
 - `agent:admin:unpublish-template`
-- `agent:admin:clear-browser-data` · parcial: sessões WebView2 com dados ainda não podem ser apagadas
-- `agent:admin:delete-browser-profile` · parcial: perfis WebView2 com dados ainda não podem ser apagados
 - `agent:admin:set-browser-profile-proxy` · parcial: persiste a configuração; sai com erro se houver abas no perfil
 - `agent:admin:read-github-skills`
 - `agent:admin:add-template-agent`
@@ -339,8 +332,7 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `app:get-remote-network-route`
 - `app:set-remote-network-route`
 - `app:open-update-settings`
-- `app:open-chat-window`
-- `app:chat-windows`
+- `app:open-chat-window` · parcial: abre conversas do servidor local; faltam os servidores remotos.
 - `app:open-email-window`
 - `app:open-dashboard-window`
 - `app:quit-shortcut-hint`
@@ -372,7 +364,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `browser:answer-permission`
 - `browser:teach-start`
 - `browser:teach-stop`
-- `browser:capture-preview`
 - `browser:set-visible` · parcial: janela principal no Windows; picture-in-picture pendente
 - `browser:start-live-view`
 - `browser:stop-live-view`
@@ -428,7 +419,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 
 - `host:get-analytics`
 - `host:configure`
-- `host:update-identity`
 - `host:rotate-identity-key`
 - `host:get-presence`
 - `host:start`
@@ -445,7 +435,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `host:get-remote-control-policy`
 - `host:set-remote-control-policy`
 - `host:stop-remote-control`
-- `host:event`
 
 ### vault
 
@@ -469,7 +458,7 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 
 ### host-admin
 
-- `host-admin:update-identity`
+- `host-admin:update-identity` · parcial: servidor local; atualização de servidores remotos depende da hospedagem.
 - `host-admin:rotate-host-key`
 - `host-admin:restart-host`
 - `host-admin:get-release-status`
@@ -589,6 +578,18 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `hosted-servers:restart`
 - `hosted-servers:create-server-claim`
 
+### update
+
+- `update:get-status` · parcial: estado da consulta de versões, sem fluxo de instalação.
+- `update:check` · parcial: consulta a versão estável publicada no GitHub, sem instalador integrado.
+- `update:download`
+- `update:install`
+- `update:cancel-scheduled-restart`
+- `update:restart-when-idle`
+- `update:cancel-idle-restart`
+- `update:restart-now`
+- `update:event` · parcial: emite mudanças da consulta, sem eventos de instalação.
+
 ### agent-import
 
 - `agent-import:choose`
@@ -654,16 +655,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `computer-use:reveal-permission-app`
 - `computer-use:highlight-placement`
 
-### update
-
-- `update:download`
-- `update:install`
-- `update:cancel-scheduled-restart`
-- `update:restart-when-idle`
-- `update:cancel-idle-restart`
-- `update:restart-now`
-- `update:event`
-
 ### remote-desktop
 
 - `remote-desktop:check-setup`
@@ -709,14 +700,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `agent-templates:get`
 - `agent-templates:install`
 - `agent-templates:open-link`
-
-### terminal
-
-- `terminal:open`
-- `terminal:write`
-- `terminal:resize`
-- `terminal:output`
-- `terminal:exit`
 
 ### skills
 
@@ -782,9 +765,9 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 
 ### custom-providers
 
-- `custom-providers:save`
-- `custom-providers:delete`
-- `custom-providers:update`
+- `custom-providers:save` · parcial: endpoint HTTP local; configuração gerenciada dos CLIs OpenCode e Pi ainda falta.
+- `custom-providers:delete` · parcial: remoção local de endpoint sem modelos em uso; migração automática de agentes ainda falta.
+- `custom-providers:update` · parcial: endpoint HTTP local; migração automática de agentes e reinício de CLI ainda faltam.
 
 ### credits
 
@@ -797,17 +780,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `local-servers:create`
 - `local-servers:restart`
 - `local-servers:delete`
-
-### storage
-
-- `storage:change-dashboard`
-- `storage:get-removable-runtimes`
-- `storage:remove-removable-runtimes`
-
-### maintenance
-
-- `maintenance:export-data`
-- `maintenance:export-diagnostics`
 
 ### background-processes
 
@@ -824,6 +796,15 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `shared:list-tables`
 - `shared:delete-table`
 
+### storage
+
+- `storage:get-removable-runtimes`
+- `storage:remove-removable-runtimes`
+
+### maintenance
+
+- `maintenance:export-diagnostics` · parcial: sem histórico do Electron, atualizador ou sessões de controle
+
 ### mac-automation
 
 - `mac-automation:request`
@@ -831,6 +812,10 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 ### referral
 
 - `referral:get-state`
+
+### routine-results
+
+- `routine-results:options` · parcial: lista canais de texto do Discord local para o editor de fluxos; envio de resultados e demais conexões ainda não portados.
 
 ### plugins
 
