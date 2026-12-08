@@ -113,3 +113,9 @@ A interface do OpenBot enviava eventos de uso para `analytics.openbot.run`. No O
 
 - O cliente de análise (OpenPanel) foi trocado por um que não faz nada.
 - A política de segurança de conteúdo (CSP) só deixa a interface se conectar ao próprio backend local.
+
+## Medição do lote de 8 de dezembro de 2026
+
+As três execuções de `openrust --bench-startup` usaram o build de depuração no Windows e uma pasta de dados e um perfil WebView2 novos a cada abertura. O tempo do início do processo até a área de trabalho pronta foi de **8,33 s**, **8,22 s** e **5,64 s**, com mediana de **8,22 s**.
+
+Durante a validação de IPC, dez segundos após a última chamada, a árvore de processos do OpenRust de teste tinha **360 MiB de memória privada comprometida**. A árvore do OpenBot instalado, que já executava esta sessão, tinha **1.437 MiB** no mesmo instante. O OpenBot permaneceu aberto durante toda a medição. As cargas e os builds são diferentes, então o resultado de memória é uma observação pontual. A comparação de abertura e a meta de 10× ainda precisam de uma medição controlada com a mesma carga.
