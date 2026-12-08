@@ -10,6 +10,15 @@ import { addInstalledCliLabels, patchInstalledCliSettings } from "../ui/installe
 
 const ui = resolve(__dirname, "../ui");
 
+const installedCliSettings = {
+  name: "openrust-installed-cli-settings",
+  enforce: "pre" as const,
+  transform(code: string, id: string) {
+    if (!id.replaceAll("\\", "/").endsWith("/features/settings/ProviderSettingsPage.tsx")) return null;
+    return { code: patchInstalledCliSettings(code), map: null };
+  },
+};
+
 // The local editor uses the identity channels even before hosting is configured.
 function localServerIdentity() {
   return {
@@ -103,9 +112,6 @@ function openRustName() {
         return earlyAccess()`;
         return { code: code.replace(idleMessage, releaseMessage), map: null };
       }
-      if (path.endsWith("/features/settings/ProviderSettingsPage.tsx")) {
-        return { code: patchInstalledCliSettings(code), map: null };
-      }
       if (!path.includes("/packages/i18n/src/messages/")) return null;
       // OpenRust has no analytics service: say so where OpenBot describes its own.
       const noAnalytics = path.includes("/messages/pt/")
@@ -131,6 +137,7 @@ export default defineConfig({
   plugins: [
     localServerIdentity(),
     browserPanelLayout(),
+    installedCliSettings,
     solidPlugin({ performanceTracks: false, observe: false }),
     tailwindcss({ optimize: false }),
     lazyLanguageCatalogs(),
