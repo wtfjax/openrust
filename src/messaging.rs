@@ -6,6 +6,7 @@ mod places;
 mod post;
 mod replies;
 pub(crate) mod results;
+mod telegram;
 
 pub(crate) use inbound::Mention;
 pub(crate) use replies::{
@@ -95,6 +96,14 @@ CREATE TABLE IF NOT EXISTS messaging_discord_results (
 );
 CREATE INDEX IF NOT EXISTS messaging_discord_results_pending ON messaging_discord_results(status, updated_at);
 CREATE INDEX IF NOT EXISTS messaging_discord_results_owner ON messaging_discord_results(agent_id, routine_id);
+CREATE TABLE IF NOT EXISTS messaging_telegram_chats (
+    workspace_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    bot_user_id TEXT,
+    enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+    disconnected INTEGER NOT NULL DEFAULT 0 CHECK (disconnected IN (0, 1)),
+    created_at INTEGER NOT NULL
+);
 "#;
 
 const DISCORD_API: &str = "https://discord.com/api/v10";
@@ -108,7 +117,8 @@ const CONNECTORS_UNSUPPORTED: &str =
 const MAX_ROLE_NAME: usize = 100;
 
 pub fn handle(store: &Store, channel: &str, arg: &Value) -> Option<Result<Value, String>> {
-    handle_with_api(store, channel, arg, DISCORD_API, gateway::status)
+    telegram::handle(store, channel, arg)
+        .or_else(|| handle_with_api(store, channel, arg, DISCORD_API, gateway::status))
 }
 
 pub(crate) fn start(
@@ -122,13 +132,13 @@ pub(crate) fn start(
 // coverage-partial: messaging:get-discord-overview — conexão direta de bots locais, sem vínculo pelo relay do OpenBot.
 // coverage-partial: messaging:list-discord-roles — consulta direta com bot configurado localmente, sem relay.
 // coverage-partial: messaging:disconnect-discord-guild — remove a credencial local, sem desvincular pelo relay do OpenBot.
-// coverage-partial: messaging:host-overview — somente a conexão direta do Discord local.
+// coverage-partial: messaging:host-overview — Discord direto e configurações do Telegram local.
 // coverage-partial: messaging:host-get-discord-access — somente servidor local.
 // coverage-partial: messaging:host-list-discord-roles — somente servidor local, sem relay.
 // coverage-partial: messaging:host-set-discord-access — somente servidor local.
-// coverage-partial: messaging:host-disconnect — somente Discord local, sem relay.
-// coverage-partial: messaging:host-reconnect — somente Discord local, sem relay.
-// coverage-partial: messaging:host-set-enabled — somente Discord local, sem relay.
+// coverage-partial: messaging:host-disconnect — Discord e Telegram locais, sem desvincular pelo relay.
+// coverage-partial: messaging:host-reconnect — reinicia a sessão do Discord local e reativa a configuração do Telegram local.
+// coverage-partial: messaging:host-set-enabled — Discord local e configuração do Telegram local.
 // coverage-partial: messaging:reconnect-discord-guild — reinicia a sessão local sem renovar o vínculo pelo relay.
 fn handle_with_api(
     store: &Store,

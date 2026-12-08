@@ -93,14 +93,10 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
         "app:reset-provider-usage" => crate::usage::reset_usage(&b.ob, p),
         // OpenRust has no extra provider accounts (OpenBot's ProviderAccounts).
         "provider-admin:account-usage" => Ok(json!({ "limits": [] })),
-        // No Slack, Telegram or WhatsApp connection exists yet: OpenBot's
-        // overview with no connections.
+        // Slack and WhatsApp still have no local connections.
         // coverage-partial: messaging:get-slack-overview — estado vazio, sem integração local.
-        // coverage-partial: messaging:get-telegram-overview — estado vazio, sem integração local.
         // coverage-partial: messaging:get-whatsapp-overview — estado vazio, sem integração local.
-        "messaging:get-slack-overview" | "messaging:get-telegram-overview" => {
-            Ok(json!({ "connections": [] }))
-        }
+        "messaging:get-slack-overview" => Ok(json!({ "connections": [] })),
         "messaging:get-whatsapp-overview" => Ok(json!({ "connections": [], "accounts": [] })),
         // OpenBot's NEAR wallet goes through OpenBot's own relay with an OpenBot account
         // (near-intents-gateway.ts); OpenRust never contacts it, so the wallet is signed out.
