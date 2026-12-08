@@ -228,6 +228,7 @@ impl Store {
         )?;
         conn.execute_batch(SCHEMA)?;
         conn.execute_batch(crate::channels::SCHEMA)?;
+        conn.execute_batch(crate::messaging::SCHEMA)?;
         migrate(&conn);
         Ok(Store {
             conn: Mutex::new(conn),
@@ -239,6 +240,7 @@ impl Store {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(SCHEMA).unwrap();
         conn.execute_batch(crate::channels::SCHEMA).unwrap();
+        conn.execute_batch(crate::messaging::SCHEMA).unwrap();
         migrate(&conn);
         Store {
             conn: Mutex::new(conn),

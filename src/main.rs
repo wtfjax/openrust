@@ -35,6 +35,7 @@ mod memories;
 mod memory;
 mod message_links;
 mod message_marks;
+mod messaging;
 mod model_visibility;
 mod notification_rules;
 mod ob;
@@ -118,6 +119,17 @@ fn main() {
             attach_console();
             std::process::exit(cli::send(rest));
         }
+        Some("discord-configure") => {
+            attach_console();
+            match messaging::configure_cli(rest) {
+                Ok(()) => println!("Discord access settings are ready."),
+                Err(error) => {
+                    eprintln!("{error}");
+                    std::process::exit(1);
+                }
+            }
+            return;
+        }
         Some("help" | "--help" | "-h") => {
             attach_console();
             println!(
@@ -127,6 +139,7 @@ fn main() {
                  openrust new NOME [--provider ID] [--model M]  cria um agente\n\
                  openrust agents               lista os agentes\n\
                  openrust send AGENTE MENSAGEM coloca uma mensagem na fila do agente\n\
+                 openrust discord-configure ID prepara os cargos do Discord (token de bot via stdin)\n\
                  openrust mcp --agent ID       servidor MCP (usado pelos agentes)\n\
                  openrust --bench-startup      mede o tempo até a interface carregar",
                 env!("CARGO_PKG_VERSION")

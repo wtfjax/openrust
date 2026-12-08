@@ -266,6 +266,9 @@ impl Backend {
         if let Some(result) = crate::mcp_servers::handle(&self.store, channel, &arg, &payload) {
             return result;
         }
+        if let Some(result) = crate::messaging::handle(&self.store, channel, &arg) {
+            return result;
+        }
         if let Some(result) = crate::app_local::handle(&self.store, channel) {
             return result;
         }

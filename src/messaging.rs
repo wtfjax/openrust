@@ -1,0 +1,716 @@
+//! Discord workspace metadata and access settings for a locally configured bot.
+
+use crate::store::{Store, now_ms};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use serde_json::{Value, json};
+use std::collections::HashSet;
+use std::io::{BufRead, Read};
+use std::time::Duration;
+
+pub(crate) const SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS messaging_discord_workspaces (
+    workspace_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    bot_user_id TEXT NOT NULL,
+    credential TEXT,
+    created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS messaging_discord_allowed_roles (
+    workspace_id TEXT NOT NULL REFERENCES messaging_discord_workspaces(workspace_id),
+    role_id TEXT NOT NULL,
+    role_name TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (workspace_id, role_id)
+);
+"#;
+
+const DISCORD_API: &str = "https://discord.com/api/v10";
+const INVALID: &str = "A messaging request is invalid.";
+const NOT_CONNECTED: &str = "This Discord server is not connected.";
+const RELAY_UNAVAILABLE: &str = "OpenRust cannot receive Discord events on this computer. Sign in, give this computer a name, and try again.";
+const ROLES_UNSUPPORTED: &str = "OpenRust cannot list Discord roles yet. Try again later.";
+const ACCESS_UNSUPPORTED: &str = "This server cannot set Discord roles. Update OpenRust on it.";
+const CONNECTORS_UNSUPPORTED: &str =
+    "This server cannot manage its connections from here. Update OpenRust on the host.";
+const MAX_ROLE_NAME: usize = 100;
+
+pub fn handle(store: &Store, channel: &str, arg: &Value) -> Option<Result<Value, String>> {
+    handle_with_api(store, channel, arg, DISCORD_API)
+}
+
+// coverage-partial: messaging:get-discord-overview — metadados do Discord local, sem transporte de eventos.
+// coverage-partial: messaging:list-discord-roles — consulta direta com bot configurado localmente, sem relay.
+// coverage-partial: messaging:disconnect-discord-guild — remove a credencial local, sem desvincular pelo relay do OpenBot.
+// coverage-partial: messaging:host-overview — somente Discord local, sem transporte de eventos.
+// coverage-partial: messaging:host-get-discord-access — somente servidor local.
+// coverage-partial: messaging:host-list-discord-roles — somente servidor local, sem relay.
+// coverage-partial: messaging:host-set-discord-access — somente servidor local.
+// coverage-partial: messaging:host-disconnect — somente Discord local, sem relay.
+fn handle_with_api(
+    store: &Store,
+    channel: &str,
+    arg: &Value,
+    api: &str,
+) -> Option<Result<Value, String>> {
+    enum Action {
+        Overview,
+        GetAccess,
+        SetAccess,
+        ListRoles,
+        Disconnect,
+    }
+    let action = match channel {
+        "messaging:get-discord-overview" | "messaging:host-overview" => Action::Overview,
+        "messaging:get-discord-access" | "messaging:host-get-discord-access" => Action::GetAccess,
+        "messaging:set-discord-access" | "messaging:host-set-discord-access" => Action::SetAccess,
+        "messaging:list-discord-roles" | "messaging:host-list-discord-roles" => Action::ListRoles,
+        "messaging:disconnect-discord-guild" | "messaging:host-disconnect" => Action::Disconnect,
+        _ => return None,
+    };
+    Some((|| {
+        let scoped = channel.starts_with("messaging:host-");
+        let (server, payload) = if scoped {
+            if !arg.is_object() {
+                return Err("Invalid agent request.".into());
+            }
+            (identifier(&arg["serverId"], "serverId")?, &arg["payload"])
+        } else {
+            (crate::ob::LOCAL_SERVER, arg)
+        };
+        if scoped && matches!(action, Action::Overview | Action::Disconnect) {
+            match payload["platform"].as_str() {
+                Some("discord") => (),
+                Some("slack" | "telegram") => return Err(CONNECTORS_UNSUPPORTED.into()),
+                _ => return Err(INVALID.into()),
+            }
+        }
+        let roles = match action {
+            Action::SetAccess => parse_allowed_roles(&payload["allowedRoles"])?,
+            _ => Vec::new(),
+        };
+        let workspace = if matches!(action, Action::Overview) {
+            ""
+        } else {
+            if !payload.is_object() {
+                return Err(INVALID.into());
+            }
+            identifier(&payload["workspaceId"], "Workspace id")?
+        };
+        if server != crate::ob::LOCAL_SERVER {
+            return Err(if matches!(action, Action::Overview | Action::Disconnect) {
+                CONNECTORS_UNSUPPORTED
+            } else {
+                ACCESS_UNSUPPORTED
+            }
+            .into());
+        }
+        match action {
+            Action::Overview => overview(store).map_err(database_error),
+            Action::GetAccess => {
+                let db = store.db();
+                credential(&db, workspace)?;
+                read_access(&db, workspace).map_err(database_error)
+            }
+            Action::SetAccess => replace_access(store, workspace, &roles),
+            Action::ListRoles => {
+                let encrypted = credential(&store.db(), workspace)?;
+                let token = encrypted
+                    .and_then(|value| crate::secret::unprotect(&value))
+                    .ok_or(RELAY_UNAVAILABLE)?;
+                list_roles(api, workspace, &token)
+            }
+            Action::Disconnect => {
+                let rows = store
+                    .db()
+                    .execute(
+                        "UPDATE messaging_discord_workspaces SET credential = NULL WHERE workspace_id = ?",
+                        [workspace],
+                    )
+                    .map_err(database_error)?;
+                if rows == 0 {
+                    return Err(NOT_CONNECTED.into());
+                }
+                Ok(Value::Null)
+            }
+        }
+    })())
+}
+
+fn identifier<'a>(value: &'a Value, field: &str) -> Result<&'a str, String> {
+    let Some(text) = value
+        .as_str()
+        .filter(|text| !crate::js::trim(text).is_empty())
+    else {
+        return Err(format!("{field} is required."));
+    };
+    if crate::js::len(text) > 128 {
+        return Err(format!("{field} is too long."));
+    }
+    Ok(text)
+}
+
+fn snowflake(text: &str) -> bool {
+    !text.is_empty() && text.len() <= 24 && text.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn parse_allowed_roles(value: &Value) -> Result<Vec<(&str, &str)>, String> {
+    let roles = value
+        .as_array()
+        .filter(|roles| roles.len() <= 50)
+        .ok_or(INVALID)?;
+    let mut ids = HashSet::new();
+    roles
+        .iter()
+        .map(|role| {
+            let id = role["id"]
+                .as_str()
+                .filter(|id| snowflake(id))
+                .ok_or(INVALID)?;
+            let name = role["name"]
+                .as_str()
+                .filter(|name| crate::js::len(name) <= MAX_ROLE_NAME)
+                .ok_or(INVALID)?;
+            if !ids.insert(id) {
+                return Err(INVALID);
+            }
+            Ok((id, name))
+        })
+        .collect::<Result<_, _>>()
+        .map_err(str::to_owned)
+}
+
+fn database_error(error: rusqlite::Error) -> String {
+    format!("Could not access local Discord settings: {error}")
+}
+
+fn credential(db: &Connection, workspace: &str) -> Result<Option<String>, String> {
+    db.query_row(
+        "SELECT credential FROM messaging_discord_workspaces WHERE workspace_id = ?",
+        [workspace],
+        |row| row.get(0),
+    )
+    .optional()
+    .map_err(database_error)?
+    .ok_or_else(|| NOT_CONNECTED.into())
+}
+
+fn overview(store: &Store) -> rusqlite::Result<Value> {
+    let db = store.db();
+    let mut stmt = db.prepare(
+        "SELECT workspace_id, name, bot_user_id, credential FROM messaging_discord_workspaces
+         WHERE credential IS NOT NULL ORDER BY created_at, workspace_id",
+    )?;
+    let connections = stmt
+        .query_map([], |row| {
+            let encrypted = row.get::<_, String>(3)?;
+            let readable = crate::secret::unprotect(&encrypted).is_some();
+            let (credentials, state) = if readable {
+                ("saved", "relay_unavailable")
+            } else {
+                ("unreadable", "secret_storage_unavailable")
+            };
+            Ok(json!({
+                "workspaceId": row.get::<_, String>(0)?,
+                "platform": "discord",
+                "workspaceName": row.get::<_, String>(1)?,
+                "botUserId": row.get::<_, String>(2)?,
+                "enabled": true,
+                "state": state,
+                "credentials": credentials,
+                "missingScopes": [],
+                "retryAt": null,
+                "orchestratorAgentId": null,
+            }))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(json!({ "connections": connections }))
+}
+
+fn read_access(db: &Connection, workspace: &str) -> rusqlite::Result<Value> {
+    let mut stmt = db.prepare(
+        "SELECT role_id, role_name FROM messaging_discord_allowed_roles WHERE workspace_id = ?
+         ORDER BY created_at, role_name, role_id",
+    )?;
+    let roles = stmt
+        .query_map([workspace], |row| {
+            Ok(json!({ "id": row.get::<_, String>(0)?, "name": row.get::<_, String>(1)? }))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(json!({ "allowedRoles": roles }))
+}
+
+fn replace_access(store: &Store, workspace: &str, roles: &[(&str, &str)]) -> Result<Value, String> {
+    let mut db = store.db();
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(database_error)?;
+    credential(&tx, workspace)?;
+    let kept: Vec<_> = roles.iter().map(|(id, _)| *id).collect();
+    tx.execute(
+        "DELETE FROM messaging_discord_allowed_roles WHERE workspace_id = ?
+         AND role_id NOT IN (SELECT value FROM json_each(?))",
+        params![workspace, json!(kept).to_string()],
+    )
+    .map_err(database_error)?;
+    let now = now_ms();
+    for (id, name) in roles {
+        tx.execute(
+            "INSERT INTO messaging_discord_allowed_roles (workspace_id, role_id, role_name, created_at)
+             VALUES (?, ?, ?, ?) ON CONFLICT(workspace_id, role_id) DO UPDATE SET role_name = excluded.role_name",
+            params![workspace, id, name, now],
+        )
+        .map_err(database_error)?;
+    }
+    let access = read_access(&tx, workspace).map_err(database_error)?;
+    tx.commit().map_err(database_error)?;
+    Ok(access)
+}
+
+fn discord_get(api: &str, path: &str, token: &str) -> Option<Value> {
+    let tls = ureq::tls::TlsConfig::builder()
+        .provider(ureq::tls::TlsProvider::NativeTls)
+        .build();
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(8)))
+        .max_redirects(0)
+        .tls_config(tls)
+        .build()
+        .into();
+    let mut response = agent
+        .get(format!("{api}{path}"))
+        .header("Authorization", format!("Bot {token}"))
+        .header(
+            "User-Agent",
+            concat!(
+                "DiscordBot (https://github.com/wtfjax/openrust, ",
+                env!("CARGO_PKG_VERSION"),
+                ")"
+            ),
+        )
+        .call()
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let body = response
+        .body_mut()
+        .with_config()
+        .limit(2 * 1024 * 1024)
+        .read_to_vec()
+        .ok()?;
+    serde_json::from_slice(&body).ok()
+}
+
+fn list_roles(api: &str, workspace: &str, token: &str) -> Result<Value, String> {
+    if !snowflake(workspace) {
+        return Err(NOT_CONNECTED.into());
+    }
+    let response =
+        discord_get(api, &format!("/guilds/{workspace}/roles"), token).ok_or(RELAY_UNAVAILABLE)?;
+    let roles = response
+        .as_array()
+        .filter(|roles| roles.len() <= 250)
+        .ok_or(ROLES_UNSUPPORTED)?;
+    let roles = roles
+        .iter()
+        .map(|role| {
+            let id = role["id"]
+                .as_str()
+                .filter(|id| snowflake(id))
+                .ok_or(ROLES_UNSUPPORTED)?;
+            let name = role["name"].as_str().ok_or(ROLES_UNSUPPORTED)?;
+            let name = crate::js::slice(name, MAX_ROLE_NAME);
+            Ok(json!({ "id": id, "name": name }))
+        })
+        .collect::<Result<Vec<_>, &str>>()?;
+    Ok(json!({ "roles": roles }))
+}
+
+fn configure(store: &Store, workspace: &str, token: &str, api: &str) -> Result<(), String> {
+    if !snowflake(workspace) {
+        return Err("A Discord server id must contain 1 to 24 digits.".into());
+    }
+    if token.is_empty()
+        || token.len() > 512
+        || !token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    {
+        return Err("Provide a Discord bot token on standard input.".into());
+    }
+    let bot =
+        discord_get(api, "/users/@me", token).ok_or("Could not verify the Discord bot token.")?;
+    let bot_id = bot["id"]
+        .as_str()
+        .filter(|id| snowflake(id) && bot["bot"].as_bool() == Some(true))
+        .ok_or("This credential does not identify a Discord bot.")?;
+    let guild = discord_get(api, &format!("/guilds/{workspace}"), token)
+        .ok_or("The Discord bot could not read this server.")?;
+    let name = guild["name"]
+        .as_str()
+        .filter(|name| !name.is_empty() && crate::js::len(name) <= 256)
+        .filter(|_| guild["id"].as_str() == Some(workspace))
+        .ok_or("Discord returned invalid server metadata.")?;
+    let encrypted =
+        crate::secret::protect(token).ok_or("Could not protect the Discord bot token.")?;
+    store
+        .db()
+        .execute(
+            "INSERT INTO messaging_discord_workspaces (workspace_id, name, bot_user_id, credential, created_at)
+             VALUES (?, ?, ?, ?, ?) ON CONFLICT(workspace_id) DO UPDATE SET name = excluded.name,
+             bot_user_id = excluded.bot_user_id, credential = excluded.credential",
+            params![workspace, name, bot_id, encrypted, now_ms()],
+        )
+        .map_err(database_error)?;
+    Ok(())
+}
+
+pub fn configure_cli(args: &[String]) -> Result<(), String> {
+    let [workspace] = args else {
+        return Err(
+            "Usage: openrust discord-configure <server-id> (bot token on standard input)".into(),
+        );
+    };
+    if !cfg!(windows) {
+        return Err("Protecting Discord bot tokens currently requires Windows.".into());
+    }
+    // Read only from a pipeline so the token cannot be echoed by the terminal.
+    use std::io::IsTerminal;
+    let stdin = std::io::stdin();
+    if stdin.is_terminal() {
+        return Err("Pipe the Discord bot token to standard input.".into());
+    }
+    let mut token = String::new();
+    stdin
+        .lock()
+        .take(515)
+        .read_line(&mut token)
+        .map_err(|_| "Could not read the Discord bot token.")?;
+    if token.len() >= 515 {
+        return Err("Provide a Discord bot token on standard input.".into());
+    }
+    let store = Store::open(&crate::paths::database()).map_err(database_error)?;
+    configure(&store, workspace, token.trim(), DISCORD_API)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufReader, Write};
+    use std::net::TcpListener;
+    use std::thread;
+    use std::time::Instant;
+
+    const TEST_TOKEN: &str = "discord-test-token";
+
+    fn test_api(replies: Vec<(&'static str, u16, Value)>) -> (String, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!("http://{}/api/v10", listener.local_addr().unwrap());
+        let server = thread::spawn(move || {
+            for (path, status, body) in replies {
+                let deadline = Instant::now() + Duration::from_secs(5);
+                let mut stream = loop {
+                    match listener.accept() {
+                        Ok((stream, _)) => break stream,
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                            assert!(Instant::now() < deadline, "No request for {path}");
+                            thread::sleep(Duration::from_millis(5));
+                        }
+                        Err(error) => panic!("Could not accept request: {error}"),
+                    }
+                };
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut reader = BufReader::new(&stream);
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                assert_eq!(line.trim_end(), format!("GET /api/v10{path} HTTP/1.1"));
+                let mut authorized = false;
+                loop {
+                    line.clear();
+                    assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                    if let Some((key, value)) = line.split_once(':') {
+                        if key.eq_ignore_ascii_case("authorization") {
+                            authorized = value.trim() == format!("Bot {TEST_TOKEN}");
+                        }
+                    }
+                }
+                assert!(authorized);
+                let body = body.to_string();
+                write!(
+                    stream,
+                    "HTTP/1.1 {status} Test\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len(),
+                )
+                .unwrap();
+            }
+        });
+        (url, server)
+    }
+
+    fn local(payload: Value) -> Value {
+        json!({"serverId": "local", "payload": payload})
+    }
+
+    fn call(store: &Store, channel: &str, arg: Value) -> Result<Value, String> {
+        handle(store, &format!("messaging:{channel}"), &arg).unwrap()
+    }
+
+    #[test]
+    fn discord_access_flow_lists_real_http_roles_and_reopens_saved_choices() {
+        let path =
+            std::env::temp_dir().join(format!("openrust-discord-{}.db", uuid::Uuid::new_v4()));
+        struct DeleteDb(std::path::PathBuf);
+        impl Drop for DeleteDb {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+        let _cleanup = DeleteDb(path.clone());
+        let store = Store::open(&path).unwrap();
+        let long_name = format!("{}😀", "x".repeat(99));
+        let listed = json!([
+            {"id": "71", "name": "Members", "position": 1},
+            {"id": "72", "name": long_name, "position": 2},
+        ]);
+        let (api, server) = test_api(vec![
+            ("/users/@me", 200, json!({"id": "31", "bot": true})),
+            ("/guilds/42", 200, json!({"id": "42", "name": "Test guild"})),
+            ("/guilds/42/roles", 200, listed.clone()),
+            ("/guilds/42/roles", 200, listed),
+            (
+                "/guilds/42/roles",
+                503,
+                json!({"message": "Service unavailable"}),
+            ),
+        ]);
+        configure(&store, "42", TEST_TOKEN, &api).unwrap();
+        let encrypted = credential(&store.db(), "42").unwrap().unwrap();
+        assert!(!encrypted.contains(TEST_TOKEN));
+
+        let expected_overview = json!({"connections": [{
+            "workspaceId": "42", "platform": "discord", "workspaceName": "Test guild",
+            "botUserId": "31", "enabled": true, "state": "relay_unavailable", "credentials": "saved",
+            "missingScopes": [], "retryAt": null, "orchestratorAgentId": null,
+        }]});
+        assert_eq!(
+            call(&store, "get-discord-overview", Value::Null).unwrap(),
+            expected_overview
+        );
+        assert_eq!(
+            call(
+                &store,
+                "host-overview",
+                local(json!({"platform": "discord"}))
+            )
+            .unwrap(),
+            expected_overview
+        );
+        let workspace = json!({"workspaceId": "42"});
+        let expected_roles = json!({"roles": [{"id": "71", "name": "Members"}, {"id": "72", "name": "x".repeat(99)}]});
+        assert_eq!(
+            handle_with_api(&store, "messaging:list-discord-roles", &workspace, &api)
+                .unwrap()
+                .unwrap(),
+            expected_roles
+        );
+        assert_eq!(
+            handle_with_api(
+                &store,
+                "messaging:host-list-discord-roles",
+                &local(workspace.clone()),
+                &api
+            )
+            .unwrap()
+            .unwrap(),
+            expected_roles
+        );
+        assert_eq!(
+            handle_with_api(&store, "messaging:list-discord-roles", &workspace, &api).unwrap(),
+            Err(RELAY_UNAVAILABLE.into())
+        );
+        server.join().unwrap();
+
+        assert_eq!(
+            call(&store, "get-discord-access", workspace.clone()).unwrap(),
+            json!({"allowedRoles": []})
+        );
+        let roles = json!([{"id": "72", "name": "Z"}, {"id": "71", "name": "A"}]);
+        assert_eq!(
+            call(
+                &store,
+                "set-discord-access",
+                json!({"workspaceId": "42", "allowedRoles": roles})
+            )
+            .unwrap(),
+            json!({"allowedRoles": [{"id": "71", "name": "A"}, {"id": "72", "name": "Z"}]})
+        );
+        let selected = json!([{"id": "71", "name": "Renamed"}]);
+        let access = json!({"allowedRoles": selected});
+        assert_eq!(
+            call(
+                &store,
+                "host-set-discord-access",
+                local(json!({"workspaceId": "42", "allowedRoles": selected}))
+            )
+            .unwrap(),
+            access
+        );
+        drop(store);
+        let reopened = Store::open(&path).unwrap();
+        assert_eq!(
+            call(
+                &reopened,
+                "host-get-discord-access",
+                local(workspace.clone())
+            )
+            .unwrap(),
+            access
+        );
+        assert_eq!(
+            call(
+                &reopened,
+                "host-disconnect",
+                local(json!({"platform": "discord", "workspaceId": "42"}))
+            )
+            .unwrap(),
+            Value::Null
+        );
+        assert_eq!(
+            call(&reopened, "get-discord-overview", Value::Null).unwrap(),
+            json!({"connections": []})
+        );
+        assert_eq!(
+            handle_with_api(&reopened, "messaging:list-discord-roles", &workspace, &api).unwrap(),
+            Err(RELAY_UNAVAILABLE.into())
+        );
+        assert_eq!(
+            call(&reopened, "get-discord-access", workspace).unwrap(),
+            access
+        );
+    }
+
+    #[test]
+    fn discord_access_rejects_invalid_input_and_remote_scope() {
+        let store = Store::memory();
+        assert_eq!(
+            call(&store, "get-discord-access", json!({"workspaceId": "42"})),
+            Err(NOT_CONNECTED.into())
+        );
+        assert_eq!(
+            call(
+                &store,
+                "get-discord-access",
+                json!({"workspaceId": "\u{feff}"})
+            ),
+            Err("Workspace id is required.".into())
+        );
+        assert_eq!(
+            call(
+                &store,
+                "get-discord-access",
+                json!({"workspaceId": "😀".repeat(65)})
+            ),
+            Err("Workspace id is too long.".into())
+        );
+        assert_eq!(
+            call(
+                &store,
+                "host-get-discord-access",
+                json!({"workspaceId": "42"})
+            ),
+            Err("serverId is required.".into())
+        );
+        assert_eq!(
+            call(
+                &store,
+                "host-get-discord-access",
+                json!({"serverId": "other", "payload": {"workspaceId": "42"}})
+            ),
+            Err(ACCESS_UNSUPPORTED.into())
+        );
+        for invalid_roles in [
+            json!([{"id": "71", "name": "duplicate"}, {"id": "71", "name": "duplicate"}]),
+            json!([{"id": "not-a-snowflake", "name": "Everyone"}]),
+            json!([{"id": "71", "name": "😀".repeat(51)}]),
+            json!(
+                (1..=51)
+                    .map(|id| json!({"id": id.to_string(), "name": "Role"}))
+                    .collect::<Vec<_>>()
+            ),
+        ] {
+            assert_eq!(
+                call(
+                    &store,
+                    "set-discord-access",
+                    json!({"workspaceId": "unknown", "allowedRoles": invalid_roles})
+                ),
+                Err(INVALID.into())
+            );
+        }
+    }
+
+    #[test]
+    fn discord_access_rolls_back_if_replacement_cannot_finish() {
+        let store = Store::memory();
+        store
+            .db()
+            .execute_batch(
+                "INSERT INTO messaging_discord_workspaces VALUES ('42', 'Test', '31', NULL, 0);
+             INSERT INTO messaging_discord_allowed_roles VALUES ('42', '71', 'Existing', 0);
+             CREATE TRIGGER reject_role BEFORE INSERT ON messaging_discord_allowed_roles
+             WHEN NEW.role_id = '72' BEGIN SELECT RAISE(ABORT, 'test failure'); END;",
+            )
+            .unwrap();
+        let result = call(
+            &store,
+            "set-discord-access",
+            json!({"workspaceId": "42", "allowedRoles": [{"id": "72", "name": "New"}]}),
+        );
+        assert!(result.unwrap_err().contains("test failure"));
+        assert_eq!(
+            call(&store, "get-discord-access", json!({"workspaceId": "42"})).unwrap(),
+            json!({"allowedRoles": [{"id": "71", "name": "Existing"}]})
+        );
+        assert_eq!(
+            call(
+                &store,
+                "set-discord-access",
+                json!({"workspaceId": "42", "allowedRoles": []})
+            )
+            .unwrap(),
+            json!({"allowedRoles": []})
+        );
+    }
+
+    #[test]
+    fn discord_http_failures_do_not_provision_a_fake_workspace() {
+        let store = Store::memory();
+        let (api, server) = test_api(vec![
+            ("/users/@me", 200, json!({"id": "31", "bot": true})),
+            ("/guilds/42", 403, json!({"message": "Missing access"})),
+        ]);
+        assert_eq!(
+            configure(&store, "42", TEST_TOKEN, &api),
+            Err("The Discord bot could not read this server.".into())
+        );
+        server.join().unwrap();
+        assert_eq!(
+            call(&store, "get-discord-overview", Value::Null).unwrap(),
+            json!({"connections": []})
+        );
+        assert_eq!(
+            call(
+                &store,
+                "disconnect-discord-guild",
+                json!({"workspaceId": "42"})
+            ),
+            Err(NOT_CONNECTED.into())
+        );
+    }
+}
