@@ -16,6 +16,7 @@ pub type Emit = Arc<dyn Fn(&str, Value) + Send + Sync>;
 pub struct Backend {
     pub store: Arc<Store>,
     pub ob: Arc<Ob>,
+    pub(crate) webhooks: crate::workflow_webhooks::LocalWebhooks,
     pub detected: crate::detect::Shared,
     pub secondary_windows: crate::secondary_windows::SecondaryWindows,
     pub updates: crate::updates::Updates,
@@ -58,6 +59,7 @@ impl Backend {
         crate::messaging::start(store.clone(), move |mention| {
             crate::messaging::receive(&discord, &mention);
         });
+        let webhooks = crate::workflow_webhooks::LocalWebhooks::restore(&ob);
         crate::routine_feed::start(ob.clone());
         // Detect installed agent CLIs in the background; tell the renderer when done.
         let on_detect = ob.clone();
@@ -77,6 +79,7 @@ impl Backend {
         Arc::new(Backend {
             store,
             ob,
+            webhooks,
             detected,
             secondary_windows: crate::secondary_windows::SecondaryWindows::default(),
             updates: crate::updates::Updates::default(),
@@ -158,6 +161,7 @@ impl Backend {
                     && arg.get("payload").unwrap_or(&arg)["type"] == "send")
                 || channel.starts_with("browser:window-")
                 || channel.starts_with("browser-dock:")
+                || channel == "workflows:rotate-webhook-secret"
             {
                 let outcome = if result.is_ok() { "" } else { " -> ERR" };
                 self.log(&format!("[ipc] {channel} [redacted]{outcome}"));
@@ -272,6 +276,9 @@ impl Backend {
             && server.is_some_and(|server| server.as_str() != Some(crate::ob::LOCAL_SERVER))
         {
             return Err("This server cannot manage workflows from here.".into());
+        }
+        if let Some(result) = crate::workflow_webhooks::handle(self, channel, &payload, server) {
+            return result;
         }
         if let Some(result) = crate::workflow_runs::handle(&self.ob, channel, &payload) {
             return result;

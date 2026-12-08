@@ -95,6 +95,8 @@ mod workflow_exports;
 mod workflow_folders;
 mod workflow_graph;
 mod workflow_runs;
+mod workflow_webhook_http;
+mod workflow_webhooks;
 mod workflows;
 mod workspace_files;
 

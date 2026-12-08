@@ -1223,6 +1223,16 @@ pub fn read_answer(fields: &[Field], text: &str) -> Result<String, Vec<ValueProb
     read_given(fields, &unwrapped)
 }
 
+/// Apply the trigger's answer schema to authenticated webhook data.
+pub(crate) fn webhook_data(trigger: &Value, data: Value) -> Option<Value> {
+    let fields = fields_of(trigger);
+    if fields.is_empty() {
+        return Some(data);
+    }
+    let (answer, problems) = check(&fields, &data, "refuseMiscased", false);
+    problems.is_empty().then_some(Value::Object(answer))
+}
+
 /// `runInputProblems`.
 pub fn run_input_problems(trigger: &Value, input: &str) -> Vec<ValueProblem> {
     let fields = fields_of(trigger);
