@@ -18,7 +18,8 @@ const server = http.createServer((request, response) => {
   const { pathname } = new URL(request.url, "http://127.0.0.1");
   hits.push({ pathname, headers: request.headers, url: request.url });
   response.setHeader("Content-Type", "text/html; charset=utf-8");
-  response.setHeader("Cache-Control", "max-age=3600");
+  const probes = ["/scope", "/storage", "/viewport"];
+  response.setHeader("Cache-Control", probes.includes(pathname) ? "no-store" : "max-age=3600");
   if (pathname === "/slow") return;
   if (pathname === "/redirect") {
     response.writeHead(302, { Location: "/first" }).end();
