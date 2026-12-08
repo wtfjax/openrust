@@ -15,6 +15,13 @@ pub fn handle(
     }) {
         return Some(result);
     }
+    if channel.starts_with("provider-runtimes:")
+        && server.is_some_and(|id| id.as_str() != Some(crate::ob::LOCAL_SERVER))
+    {
+        return Some(Err(
+            "Provider runtime inspection is only available locally.".into(),
+        ));
+    }
     Some(match channel {
         "app:get-info" => Ok(json!({
             "name": "OpenRust",
@@ -57,6 +64,23 @@ pub fn handle(
         "app:choose-external-link-app" => Ok(crate::external_links::choose(b)),
         // coverage-partial: app:set-provider-on — preferência local para provedores nativos, sem inicialização de clientes gerenciados.
         "app:set-provider-on" => crate::provider_use::set_local(b, p, server),
+        // coverage-partial: provider-runtimes:get-status — catálogo fixado e estado consultivo, sem runtimes gerenciados.
+        "provider-runtimes:get-status" => b.provider_runtimes.status(),
+        // coverage-partial: provider-runtimes:measure-download — mede versões removíveis no armazenamento local do OpenRust.
+        "provider-runtimes:measure-download" => crate::provider_runtimes::measure(b, p),
+        // coverage-partial: provider-runtimes:check-for-updates — confere apenas os metadados do Codex.
+        // coverage-partial: provider-runtimes:event — publica atualizações do catálogo, sem transferências.
+        "provider-runtimes:check-for-updates" => b
+            .provider_runtimes
+            .check(|snapshot| b.ob.emit_channel("provider-runtimes:event", snapshot)),
+        // coverage-partial: provider-runtimes:download — operação indisponível, sem simulação pelo renderer.
+        // coverage-partial: provider-runtimes:cancel — operação indisponível, sem simulação pelo renderer.
+        // coverage-partial: provider-runtimes:remove-download — operação indisponível, sem simulação pelo renderer.
+        "provider-runtimes:download"
+        | "provider-runtimes:cancel"
+        | "provider-runtimes:remove-download" => {
+            Err("This OpenRust build does not manage provider runtime installations.".into())
+        }
         "agent:get-status" => Ok(crate::provider_admin::status(&b.store, &b.detected)),
         "agent:list-models" => Ok(Value::Array(crate::model_visibility::picker(
             &b.store,

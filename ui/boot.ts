@@ -168,6 +168,7 @@ function combine(real: unknown, keys: string[]): unknown {
       }
       // Event subscriptions return an unsubscribe function: listen on both.
       if (typeof result === "function") {
+        if (keys[0] === "providerRuntimes") return result;
         let other: unknown;
         const attach = (api: Record<string, unknown>) => {
           const mock = mockAt(api, keys);

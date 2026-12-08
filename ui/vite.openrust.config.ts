@@ -59,6 +59,17 @@ function openRustName() {
     },
     transform(code: string, id: string) {
       const path = id.replaceAll("\\", "/");
+      if (path.endsWith("/src/preload/provider-runtime.ts")) {
+        const revision = "    revision: value.revision,";
+        if (!code.includes(revision)) throw new Error("OpenBot's provider runtime decoder changed");
+        return {
+          code: code.replace(
+            revision,
+            revision + '\n    ...(isDynamicRecord(value.catalog) ? { catalog: value.catalog } : {}),',
+          ),
+          map: null,
+        };
+      }
       if (path.endsWith("/src/preload/app-decoding.ts")) {
         const updateField = "    ...(requiredVersion === undefined ? {} : { requiredVersion }),";
         if (!code.includes(updateField)) throw new Error("OpenBot's update status decoder changed");

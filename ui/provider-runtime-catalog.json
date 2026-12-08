@@ -1,0 +1,716 @@
+{
+  "upstreamCommit": "a071978b72729da4a15416314dd9b7665d141b92",
+  "lockSha256": "15951d0b6902ffc7fbaf5883fc957a586c667b18af664c1504d9378f0c4833bc",
+  "entries": {
+    "darwin-arm64": {
+      "codex": {
+        "version": "0.170.0",
+        "url": "https://github.com/openai/codex/releases/download/rust-v0.170.0/codex-package-aarch64-apple-darwin.tar.gz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "975524bf13aedd1b122d8d0e00c09ee67091b8f688c0b374943dbb3cf22c7893"
+        },
+        "downloadBytes": 173593904,
+        "installedBytes": 490000000
+      },
+      "claude": {
+        "version": "2.1.263",
+        "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-arm64/-/claude-agent-sdk-darwin-arm64-0.3.263.tgz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "d4abc03ae93e556996dbcefe32b01016dc2f9ae96fec2262f48d30177ce3fce4"
+        },
+        "downloadBytes": 87267293,
+        "installedBytes": 250000000
+      },
+      "grok": {
+        "version": "1.0.22",
+        "url": "https://x.ai/cli/grok-1.0.22-macos-aarch64",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "f17b8369d3283bb9ef3daa53bb95f68bfff91d605376eee1769dfbc798f7a9f6"
+        },
+        "downloadBytes": 137281360,
+        "installedBytes": 150000000
+      },
+      "opencode": {
+        "version": "2.2.5",
+        "url": "https://registry.npmjs.org/@opencode/cli-darwin-arm64/-/cli-darwin-arm64-2.2.5.tgz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "dfd827de3281b4c3ca2b0bfc8f4beb103fa660c419d148a1a515c4344f9e9c02"
+        },
+        "downloadBytes": 105814595,
+        "installedBytes": 240000000
+      },
+      "antigravity": {
+        "version": "1.5.4",
+        "url": "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.4/agy_cli_mac_arm64.tar.gz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "196e677727a0542f040a92e4a192bef844bfb40bd56d8925ddfa389aaac65834"
+        },
+        "downloadBytes": 65394664,
+        "installedBytes": 209477856
+      },
+      "cursor": {
+        "version": "2026.09.28-64d2043",
+        "url": "https://downloads.cursor.com/lab/2026.09.28-64d2043/darwin/arm64/agent-cli-package.tar.gz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "c0d7e9cd2e62438610b886d3439907dc1f98c2923b07b3a41416cc919aaf53c7"
+        },
+        "downloadBytes": 176795016,
+        "installedBytes": 620000000
+      },
+      "cline": {
+        "version": "3.0.68",
+        "url": "https://registry.npmjs.org/@cline/cli-darwin-arm64/-/cli-darwin-arm64-3.0.68.tgz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "e203a3905ba7fd6dea88d749e4153e3bd0e5ddbd034bf31c458e3d96078f13b5"
+        },
+        "downloadBytes": 32900445,
+        "installedBytes": 120000000
+      },
+      "kimi": {
+        "version": "1.52.0",
+        "url": "https://github.com/MoonshotAI/kimi-cli/releases/download/1.52.0/kimi-1.52.0-aarch64-apple-darwin-onedir.tar.gz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "1d87d0c6d39e30593e44571ce6f78b20345735e6e836c1b175283ddabf5b9028"
+        },
+        "downloadBytes": 67577902,
+        "installedBytes": 150000000
+      },
+      "devin": {
+        "version": "3000.14.30821",
+        "url": "https://static.devin.ai/cli/3000.14.30821/devin-3000.14.30821-aarch64-apple-darwin.tar.gz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "46ef1a75d8bd851665179e136b7e39ad597d3d7913b95d67fd2b88e9c8af0061"
+        },
+        "downloadBytes": 80496229,
+        "installedBytes": 231967827
+      },
+      "copilot": {
+        "version": "1.0.105",
+        "url": "https://github.com/github/copilot-cli/releases/download/v1.0.105/copilot-darwin-arm64.tar.gz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "34aacd03fb478d47e4b3cfc5ca045c37278c5d8d86239466521a16ea54ac84aa"
+        },
+        "downloadBytes": 119263282,
+        "installedBytes": 181873376
+      },
+      "mistral": {
+        "version": "3.1.0",
+        "url": "https://github.com/mistralai/mistral-vibe/releases/download/v3.1.0/vibe-acp-darwin-aarch64-3.1.0.tar.gz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "c56ec63bd6bcd60591bee441cf31f3fe555da493275a1756b2f5152039f65ec4"
+        },
+        "downloadBytes": 69104346,
+        "installedBytes": 185000000
+      },
+      "pi": {
+        "version": "1.1.0",
+        "url": "https://github.com/earendil-works/pi/releases/download/v1.1.0/pi-darwin-arm64.tar.gz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "3455b13de35c15a5893cdebc922678199e90a7ce99b06cbc23f37860e90d63c7"
+        },
+        "downloadBytes": 31029214,
+        "installedBytes": 84216229
+      },
+      "muse": {
+        "version": "1.4.4-R5419.1",
+        "url": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.4.4-R5419.1&file=muse-aarch64-macos",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "7f708414207d1665858baa6ef2ef0f5c69c727f5b3c00243fa398c2f5d5b5cc0"
+        },
+        "downloadBytes": 352745840,
+        "installedBytes": 352745840
+      },
+      "bun": {
+        "version": "1.4.5",
+        "url": "https://registry.npmjs.org/@oven/bun-darwin-aarch64/-/bun-darwin-aarch64-1.4.5.tgz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "88c398ee13212e8b189119a2bddc7d240ae4f1252c1d0ae2ac1fd44c921fdcb1"
+        },
+        "downloadBytes": 41036588,
+        "installedBytes": 190000000
+      }
+    },
+    "darwin-x64": {
+      "codex": {
+        "version": "0.170.0",
+        "url": "https://github.com/openai/codex/releases/download/rust-v0.170.0/codex-package-x86_64-apple-darwin.tar.gz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "2e971524460a570b913dbdc9b49e5e9c14556e44e7f62f00b95b4a8f1e2cdf25"
+        },
+        "downloadBytes": 188621592,
+        "installedBytes": 510000000
+      },
+      "claude": {
+        "version": "2.1.263",
+        "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-x64/-/claude-agent-sdk-darwin-x64-0.3.263.tgz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "4dfca0f909e135d737d33c58449830205f6e23a80a1451e393cd8984e714dea7"
+        },
+        "downloadBytes": 91268007,
+        "installedBytes": 260000000
+      },
+      "grok": {
+        "version": "1.0.22",
+        "url": "https://x.ai/cli/grok-1.0.22-macos-x86_64",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "6236e8f5d973cce1ba8f1d86517913fa5df1177386a4e95fad5cf5be5b566b90"
+        },
+        "downloadBytes": 153979728,
+        "installedBytes": 170000000
+      },
+      "opencode": {
+        "version": "2.2.5",
+        "url": "https://registry.npmjs.org/@opencode/cli-darwin-x64/-/cli-darwin-x64-2.2.5.tgz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "304f4666e7e37eac338de258f763b7f5b8987ab1bde2341dc1a613a8205c0010"
+        },
+        "downloadBytes": 111044366,
+        "installedBytes": 260000000
+      },
+      "antigravity": {
+        "version": "1.5.4",
+        "url": "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.4/agy_cli_mac_x64.tar.gz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "214f8fbceacc0f79fa886501923c6a254ee0080343d3a829ea136e51f8b3e6d3"
+        },
+        "downloadBytes": 71090923,
+        "installedBytes": 218487520
+      },
+      "cursor": {
+        "version": "2026.09.28-64d2043",
+        "url": "https://downloads.cursor.com/lab/2026.09.28-64d2043/darwin/x64/agent-cli-package.tar.gz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "3efe0dff2f3d92a1e8139e33fef182801556b57ed50a6afd7bac19c4fad09549"
+        },
+        "downloadBytes": 184187482,
+        "installedBytes": 640000000
+      },
+      "cline": {
+        "version": "3.0.68",
+        "url": "https://registry.npmjs.org/@cline/cli-darwin-x64/-/cli-darwin-x64-3.0.68.tgz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "36b28d60786f5db8d4824dfdd3b1486941e680c2c61428e6a570546120c6fcd9"
+        },
+        "downloadBytes": 35432995,
+        "installedBytes": 130000000
+      },
+      "kimi": {
+        "version": "1.52.0",
+        "url": "https://github.com/MoonshotAI/kimi-cli/releases/download/1.52.0/kimi-1.52.0-x86_64-apple-darwin-onedir.tar.gz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "5b0977d6823cc36c0011707521d7b5f111d488b4680e697e94c801ca9d9778c7"
+        },
+        "downloadBytes": 69427316,
+        "installedBytes": 155000000
+      },
+      "devin": {
+        "version": "3000.14.30821",
+        "url": "https://static.devin.ai/cli/3000.14.30821/devin-3000.14.30821-x86_64-apple-darwin.tar.gz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "e0ffc5fb0bc367270f20f15686bba74a2851959e782a37c016c68b91229ec0db"
+        },
+        "downloadBytes": 87867075,
+        "installedBytes": 244950355
+      },
+      "copilot": {
+        "version": "1.0.105",
+        "url": "https://github.com/github/copilot-cli/releases/download/v1.0.105/copilot-darwin-x64.tar.gz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "de5684eeb118ad1e54f9a01f4535cf74e121b8226d26473550b01a7565ce54f5"
+        },
+        "downloadBytes": 126087256,
+        "installedBytes": 190321008
+      },
+      "mistral": {
+        "version": "3.1.0",
+        "url": "https://github.com/mistralai/mistral-vibe/releases/download/v3.1.0/vibe-acp-darwin-x86_64-3.1.0.tar.gz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "6a7e3399f344e43ad38851b56cbff522cde5af714fca1139c5d04d778ba2dea9"
+        },
+        "downloadBytes": 70891457,
+        "installedBytes": 186000000
+      },
+      "pi": {
+        "version": "1.1.0",
+        "url": "https://github.com/earendil-works/pi/releases/download/v1.1.0/pi-darwin-x64.tar.gz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "8fdd9149ae27e7470a6a10ed8a7c0ed80738d55adec80a8d7764f6386d1e658b"
+        },
+        "downloadBytes": 33492986,
+        "installedBytes": 89809755
+      },
+      "muse": {
+        "version": "1.4.4-R5419.1",
+        "url": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.4.4-R5419.1&file=muse-x86-macos",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "d88fc9da14cff06a5f40e209e8c3502451329d8d5143c147bb7b7609204d1aa2"
+        },
+        "downloadBytes": 374476208,
+        "installedBytes": 374476208
+      },
+      "bun": {
+        "version": "1.4.5",
+        "url": "https://registry.npmjs.org/@oven/bun-darwin-x64-baseline/-/bun-darwin-x64-baseline-1.4.5.tgz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "477144886f6cb00238da93e805b225cc85a8933a1d6da895234794dd28aab6b1"
+        },
+        "downloadBytes": 43925447,
+        "installedBytes": 210000000
+      }
+    },
+    "linux-x64": {
+      "codex": {
+        "version": "0.170.0",
+        "url": "https://github.com/openai/codex/releases/download/rust-v0.170.0/codex-package-x86_64-unknown-linux-musl.tar.gz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "a77ff87be7ba809d715728270a78f5ce3527dc07529416d1ef8929b90b8475eb"
+        },
+        "downloadBytes": 193641516,
+        "installedBytes": 510000000
+      },
+      "claude": {
+        "version": "2.1.263",
+        "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-x64/-/claude-agent-sdk-linux-x64-0.3.263.tgz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "f07fcb22da213dae5c03bdc01c37f4cc0588441e1128220102fdeb8f25f4dd63"
+        },
+        "downloadBytes": 96941292,
+        "installedBytes": 250000000
+      },
+      "grok": {
+        "version": "1.0.22",
+        "url": "https://x.ai/cli/grok-1.0.22-linux-x86_64",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "ad2510e8d7edcfe04fbdd25fa0f19dd1fb5babc8b238532b06e4bf3548d210ad"
+        },
+        "downloadBytes": 156995968,
+        "installedBytes": 170000000
+      },
+      "opencode": {
+        "version": "2.2.5",
+        "url": "https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.2.5.tgz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "92690eee07a680d3cb760ca02ba43878de9eab1b4e5d5dfae8795518c53628f4"
+        },
+        "downloadBytes": 118637290,
+        "installedBytes": 270000000
+      },
+      "antigravity": {
+        "version": "1.5.4",
+        "url": "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.4/agy_cli_linux_x64.tar.gz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "96cccfec6f205db8fa4016531bda1567827f1d056095238735af6b8b55a7f7d6"
+        },
+        "downloadBytes": 73930009,
+        "installedBytes": 247460240
+      },
+      "cursor": {
+        "version": "2026.09.28-64d2043",
+        "url": "https://downloads.cursor.com/lab/2026.09.28-64d2043/linux/x64/agent-cli-package.tar.gz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "6e4cd936a4866b8a77c50ff51a564460d715772fabc477a01aa0f0455d9559f0"
+        },
+        "downloadBytes": 182618248,
+        "installedBytes": 590000000
+      },
+      "cline": {
+        "version": "3.0.68",
+        "url": "https://registry.npmjs.org/@cline/cli-linux-x64/-/cli-linux-x64-3.0.68.tgz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "a979929090eb9a934b3907e2cf519368964d6a35e96079d6db4fc89caad98ab1"
+        },
+        "downloadBytes": 49918778,
+        "installedBytes": 170000000
+      },
+      "kimi": {
+        "version": "1.52.0",
+        "url": "https://github.com/MoonshotAI/kimi-cli/releases/download/1.52.0/kimi-1.52.0-x86_64-unknown-linux-gnu-onedir.tar.gz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "23d11d2cbe5211beb7d7cc7552e92fa2268021eaca58a7482852e60b16fc148f"
+        },
+        "downloadBytes": 95685385,
+        "installedBytes": 230000000
+      },
+      "devin": {
+        "version": "3000.14.30821",
+        "url": "https://static.devin.ai/cli/3000.14.30821/devin-3000.14.30821-x86_64-unknown-linux.tar.gz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "4dc43e3e4388bace60fe2aa8010cbb399402e724892d7175845b1cdef00e7ddb"
+        },
+        "downloadBytes": 88661435,
+        "installedBytes": 257669195
+      },
+      "copilot": {
+        "version": "1.0.105",
+        "url": "https://github.com/github/copilot-cli/releases/download/v1.0.105/copilot-linux-x64.tar.gz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "aba1f06f27bc0447656647f76e0a4cf58b4b2a341c75ff04a750982b6aeb6bd2"
+        },
+        "downloadBytes": 129108148,
+        "installedBytes": 198511424
+      },
+      "mistral": {
+        "version": "3.1.0",
+        "url": "https://github.com/mistralai/mistral-vibe/releases/download/v3.1.0/vibe-acp-linux-x86_64-3.1.0.tar.gz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "31e03174516ddc1b8dc2a229a3085ba59a50f4b380753a510ebb204730da4def"
+        },
+        "downloadBytes": 117539856,
+        "installedBytes": 376000000
+      },
+      "pi": {
+        "version": "1.1.0",
+        "url": "https://github.com/earendil-works/pi/releases/download/v1.1.0/pi-linux-x64.tar.gz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "3faa94666cd3849d37af320ff749407d0271b07a9b94f420c87e30866e10e289"
+        },
+        "downloadBytes": 42576785,
+        "installedBytes": 114260195
+      },
+      "muse": {
+        "version": "1.4.4-R5419.1",
+        "url": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.4.4-R5419.1&file=muse-x86-linux",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "cfc9d068441ff46036ad6bbf30dd794043b25b7efb69648c92c022ccf65f7d19"
+        },
+        "downloadBytes": 352520408,
+        "installedBytes": 352520408
+      },
+      "bun": {
+        "version": "1.4.5",
+        "url": "https://registry.npmjs.org/@oven/bun-linux-x64-baseline/-/bun-linux-x64-baseline-1.4.5.tgz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "c18ff4130882eaa8209f0b3e66a202abd1e07a137f38a254d0b7431bc6a03827"
+        },
+        "downloadBytes": 51946584,
+        "installedBytes": 230000000
+      }
+    },
+    "linux-arm64": {
+      "codex": {
+        "version": "0.170.0",
+        "url": "https://github.com/openai/codex/releases/download/rust-v0.170.0/codex-package-aarch64-unknown-linux-musl.tar.gz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "3f7e1ae38c4fe27322e082b855e8eec936d08fa538d62b71c07e2a53f34e8847"
+        },
+        "downloadBytes": 195884517,
+        "installedBytes": 500000000
+      },
+      "claude": {
+        "version": "2.1.263",
+        "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-arm64/-/claude-agent-sdk-linux-arm64-0.3.263.tgz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "9636bbd457bddc1fc696f4c095e5910e1ddc8dce19265b90fa61b10282ee7a13"
+        },
+        "downloadBytes": 97379798,
+        "installedBytes": 250000000
+      },
+      "grok": {
+        "version": "1.0.22",
+        "url": "https://x.ai/cli/grok-1.0.22-linux-aarch64",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "85ca59e425db9040451ff37b89c865772be2ccf949638702c3c0d1c2210e0963"
+        },
+        "downloadBytes": 130906472,
+        "installedBytes": 150000000
+      },
+      "opencode": {
+        "version": "2.2.5",
+        "url": "https://registry.npmjs.org/@opencode/cli-linux-arm64/-/cli-linux-arm64-2.2.5.tgz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "f8c5a82075fede9b5b044ed6c8a6d13ad807a7e62caea1cd0a878adef49eb053"
+        },
+        "downloadBytes": 117223869,
+        "installedBytes": 270000000
+      },
+      "antigravity": {
+        "version": "1.5.4",
+        "url": "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.4/agy_cli_linux_arm64.tar.gz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "aa8870d1b93b646ed52fd0862752b3ec8c5e91afd22d943eb2a9a0b0671fd939"
+        },
+        "downloadBytes": 70055573,
+        "installedBytes": 236147064
+      },
+      "cursor": {
+        "version": "2026.09.28-64d2043",
+        "url": "https://downloads.cursor.com/lab/2026.09.28-64d2043/linux/arm64/agent-cli-package.tar.gz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "c737599b27d3d8d6743c72b487204e335f3a8ea2fdbaf18302ee207a646ffd8d"
+        },
+        "downloadBytes": 180564349,
+        "installedBytes": 580000000
+      },
+      "cline": {
+        "version": "3.0.68",
+        "url": "https://registry.npmjs.org/@cline/cli-linux-arm64/-/cli-linux-arm64-3.0.68.tgz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "5e0ad56ba4c494c437f6dcdc2557c165478e05e1800e1fe6f7d476e4fd4c84f2"
+        },
+        "downloadBytes": 49689972,
+        "installedBytes": 170000000
+      },
+      "kimi": {
+        "version": "1.52.0",
+        "url": "https://github.com/MoonshotAI/kimi-cli/releases/download/1.52.0/kimi-1.52.0-aarch64-unknown-linux-gnu-onedir.tar.gz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "61c49cd8d3aa92d91939f2b72b8fc448d59565ed769e6a9ff8afc64a899f2bf0"
+        },
+        "downloadBytes": 92945609,
+        "installedBytes": 230000000
+      },
+      "devin": {
+        "version": "3000.14.30821",
+        "url": "https://static.devin.ai/cli/3000.14.30821/devin-3000.14.30821-aarch64-unknown-linux.tar.gz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "3deb8af6b026060e975ed371936e139818020e5dc5abbcba07cde039f473a5a5"
+        },
+        "downloadBytes": 82712471,
+        "installedBytes": 231307971
+      },
+      "copilot": {
+        "version": "1.0.105",
+        "url": "https://github.com/github/copilot-cli/releases/download/v1.0.105/copilot-linux-arm64.tar.gz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "e7b488cc04ac3e2ed800e1bf0aace33ada42dcf167529b3d2f48a61e1535a847"
+        },
+        "downloadBytes": 130063152,
+        "installedBytes": 194644736
+      },
+      "mistral": {
+        "version": "3.1.0",
+        "url": "https://github.com/mistralai/mistral-vibe/releases/download/v3.1.0/vibe-acp-linux-aarch64-3.1.0.tar.gz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "96276b6d7cc49473e48a79f95c397a05dc7f8b1d5c459893562e0dd533112074"
+        },
+        "downloadBytes": 111005824,
+        "installedBytes": 365000000
+      },
+      "pi": {
+        "version": "1.1.0",
+        "url": "https://github.com/earendil-works/pi/releases/download/v1.1.0/pi-linux-arm64.tar.gz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "f3b0cac459f9df5420e4e48b48e95d81bfab57b701dd3fe4b08fda7d11d27dab"
+        },
+        "downloadBytes": 42671309,
+        "installedBytes": 114374979
+      },
+      "muse": {
+        "version": "1.4.4-R5419.1",
+        "url": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.4.4-R5419.1&file=muse-aarch64-linux",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "bc1196793927baaf07535e9199d053ea3754b3bc658da1fec13d37f089cccd11"
+        },
+        "downloadBytes": 315168856,
+        "installedBytes": 315168856
+      },
+      "bun": {
+        "version": "1.4.5",
+        "url": "https://registry.npmjs.org/@oven/bun-linux-aarch64/-/bun-linux-aarch64-1.4.5.tgz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "c3cd56594c9d5d025df87f77c68ad4699a49b52551f0f3232be6f727533fe08c"
+        },
+        "downloadBytes": 52595012,
+        "installedBytes": 230000000
+      }
+    },
+    "win32-x64": {
+      "codex": {
+        "version": "0.170.0",
+        "url": "https://github.com/openai/codex/releases/download/rust-v0.170.0/codex-package-x86_64-pc-windows-msvc.tar.gz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "6ff4b22c63645ffd83aed9b722cbb0b9e5b79dc6e8916f50e362b3015fb327a9"
+        },
+        "downloadBytes": 210098091,
+        "installedBytes": 610000000
+      },
+      "claude": {
+        "version": "2.1.263",
+        "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-win32-x64/-/claude-agent-sdk-win32-x64-0.3.263.tgz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "4be92606a0c3ecca92d011e4ae5424155ea7eed5cfa02f0d5ab43ae50245863d"
+        },
+        "downloadBytes": 99788277,
+        "installedBytes": 280000000
+      },
+      "grok": {
+        "version": "1.0.22",
+        "url": "https://x.ai/cli/grok-1.0.22-windows-x86_64.exe",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "d5df46a79986491cd75cfd92ff3c3112608b62f36056c22c3c1b4f5915f36e06"
+        },
+        "downloadBytes": 144350536,
+        "installedBytes": 160000000
+      },
+      "opencode": {
+        "version": "2.2.5",
+        "url": "https://registry.npmjs.org/@opencode/cli-windows-x64/-/cli-windows-x64-2.2.5.tgz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "7a9e1dbe80965b75ace78d512c91ce4e6c9e4683fa5a5a25b00ff0b736f1c15c"
+        },
+        "downloadBytes": 121997426,
+        "installedBytes": 280000000
+      },
+      "antigravity": {
+        "version": "1.5.4",
+        "url": "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.4/agy_cli_windows_x64.zip",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "73b426d62f06c9d81926d406590831b1c5946e8156e34bfcab84f562e1e5e974"
+        },
+        "downloadBytes": 70308500,
+        "installedBytes": 225746584
+      },
+      "cursor": {
+        "version": "2026.09.28-64d2043",
+        "url": "https://downloads.cursor.com/lab/2026.09.28-64d2043/windows/x64/agent-cli-package.zip",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "2d7abd33929520e2169d7392360e71a7b137144077d1574818960fe0949ec52a"
+        },
+        "downloadBytes": 77143980,
+        "installedBytes": 260000000
+      },
+      "cline": {
+        "version": "3.0.68",
+        "url": "https://registry.npmjs.org/@cline/cli-windows-x64/-/cli-windows-x64-3.0.68.tgz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "6b74427cbb946337e3f994eab06b4d4dd5cc1cc69a49b2054d3c8d9f68ae67a4"
+        },
+        "downloadBytes": 46770348,
+        "installedBytes": 150000000
+      },
+      "kimi": {
+        "version": "1.52.0",
+        "url": "https://github.com/MoonshotAI/kimi-cli/releases/download/1.52.0/kimi-1.52.0-x86_64-pc-windows-msvc-onedir.zip",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "7c424b7ce9a2918091c1d37738c90b410d766107de7e46039922e7ffd5c3d09a"
+        },
+        "downloadBytes": 73776124,
+        "installedBytes": 150000000
+      },
+      "devin": {
+        "version": "3000.14.30821",
+        "url": "https://static.devin.ai/cli/3000.14.30821/devin-3000.14.30821-x86_64-pc-windows.zip",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "23e723a68f4bebe4c5f57f42e0f9d8b069c91407d62584afefa05e246c51cf4d"
+        },
+        "downloadBytes": 87687963,
+        "installedBytes": 254202139
+      },
+      "copilot": {
+        "version": "1.0.105",
+        "url": "https://github.com/github/copilot-cli/releases/download/v1.0.105/copilot-win32-x64.zip",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "34e16e9cf47de0e1534920171d6f39fa246638bddbb6ece820870b382bcc061a"
+        },
+        "downloadBytes": 112637935,
+        "installedBytes": 172637984
+      },
+      "mistral": {
+        "version": "3.1.0",
+        "url": "https://github.com/mistralai/mistral-vibe/releases/download/v3.1.0/vibe-acp-windows-x86_64-3.1.0.zip",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "2b65e70d0dc5cc0a5edba0ae836b225edf2068b6aebd321f047ccfae32275416"
+        },
+        "downloadBytes": 68844142,
+        "installedBytes": 165000000
+      },
+      "pi": {
+        "version": "1.1.0",
+        "url": "https://github.com/earendil-works/pi/releases/download/v1.1.0/pi-windows-x64.zip",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "98e3a14e13685a4836a10865bd7887bdc2fcfa1086120313420dc935a401d3d6"
+        },
+        "downloadBytes": 45070089,
+        "installedBytes": 118374411
+      },
+      "muse": {
+        "version": "1.4.4-R5419.1",
+        "url": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.4.4-R5419.1&file=muse-x86-windows.exe",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "5caacb02eea2734405786e50cb42aeea3eeb46b4fa9801cfa666cda225101749"
+        },
+        "downloadBytes": 463368952,
+        "installedBytes": 463368952
+      },
+      "bun": {
+        "version": "1.4.5",
+        "url": "https://registry.npmjs.org/@oven/bun-windows-x64-baseline/-/bun-windows-x64-baseline-1.4.5.tgz",
+        "archiveDigest": {
+          "algorithm": "sha256",
+          "hex": "a1ff85b3016f55d7bf28cc12284fc7d445f3e2601211a898d7c6b33e07b2e0e8"
+        },
+        "downloadBytes": 55298167,
+        "installedBytes": 250000000
+      }
+    }
+  }
+}
