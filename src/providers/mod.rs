@@ -311,9 +311,7 @@ pub fn run_text_only(input: &TurnInput, sink: &mut dyn FnMut(Ev), cancel: &Cance
 }
 
 pub fn can_run_text_only(provider: &str) -> bool {
-    PROVIDERS
-        .iter()
-        .any(|def| def.id == provider && def.kind != Kind::Acp)
+    PROVIDERS.iter().any(|def| def.id == provider)
 }
 
 fn run_provider(input: &TurnInput, sink: &mut dyn FnMut(Ev), cancel: &Cancel) -> TurnResult {

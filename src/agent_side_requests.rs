@@ -9,9 +9,9 @@ use std::path::PathBuf;
 use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 
-// coverage-partial: agent:generate-profile — sessão local isolada com Claude, Codex e HTTP; ACP e servidores remotos pendentes
+// coverage-partial: agent:generate-profile — sessão local isolada com Claude, Codex, HTTP e ACP. Pendem servidores remotos e controle sobre ferramentas internas de clientes ACP.
 const GENERATE_PROFILE: &str = "agent:generate-profile";
-// coverage-partial: agent:ask-side-question — chat e tarefas locais com Claude, Codex e HTTP; ACP e servidores remotos pendentes
+// coverage-partial: agent:ask-side-question — chat e tarefas locais com Claude, Codex, HTTP e ACP. Pendem servidores remotos e controle sobre ferramentas internas de clientes ACP.
 const ASK_QUESTION: &str = "agent:ask-side-question";
 const GONE: &str = "This agent no longer exists.";
 const STOPPING: &str = "The backend is shutting down.";
@@ -135,6 +135,7 @@ fn run_text_with(
     run: impl FnOnce(&TurnInput<'_>, &mut dyn FnMut(Ev), &Cancel) -> providers::TurnResult,
 ) -> Result<String, GenerateError> {
     let directory = TempDir::new().map_err(|_| GenerateError::Failed)?;
+    let meta = crate::ob::meta(agent);
     let agent = Agent {
         id: slot.id.to_string(),
         workspace: directory.0.to_string_lossy().into_owned(),
@@ -142,8 +143,12 @@ fn run_text_with(
         model: agent.model.clone(),
         endpoint: agent.endpoint.clone(),
         api_key: agent.api_key.clone(),
-        meta: json!({ "reasoningEffort": crate::ob::meta(agent).get("reasoningEffort") })
-            .to_string(),
+        command: agent.command.clone(),
+        meta: json!({
+            "reasoningEffort": meta.get("reasoningEffort"),
+            "access": meta.get("access"),
+        })
+        .to_string(),
         ..Default::default()
     };
     let input = TurnInput {
@@ -505,6 +510,14 @@ fn require_text_provider(agent: &Agent) -> Result<(), String> {
     if !providers::can_run_text_only(&agent.provider) {
         return Err("This provider does not support text-only side requests.".into());
     }
+    if providers::def(&agent.provider).kind == providers::Kind::Acp
+        && providers::workspace_only(agent)
+    {
+        return Err(providers::WORKSPACE_ONLY_MAC_ONLY.into());
+    }
+    if agent.provider == "acp" && agent.command.trim().is_empty() {
+        return Err("Set the ACP command in the agent settings.".into());
+    }
     if agent.model.trim().is_empty() {
         return Err("The provider has no model available.".into());
     }
@@ -600,10 +613,11 @@ mod tests {
         let store = Store::memory();
         let agent = Agent {
             id: "example-agent".into(),
-            provider: "codex".into(),
+            provider: "acp".into(),
             model: "example-model".into(),
             session_id: Some("main-example-session".into()),
             instructions: "Main-only instruction".into(),
+            command: "example-acp --fixture".into(),
             ..Default::default()
         };
         store.insert_agent(&agent).unwrap();
@@ -624,6 +638,7 @@ mod tests {
                 assert_ne!(input.agent.id, agent.id);
                 assert!(input.agent.session_id.is_none());
                 assert!(input.agent.instructions.is_empty());
+                assert_eq!(input.agent.command, agent.command);
                 assert!(input.text_only && input.mcp_exe.is_none() && input.history.is_empty());
                 sink(Ev::Session("isolated-example-session".into()));
                 sink(Ev::Text("Example answer".into()));
@@ -635,6 +650,25 @@ mod tests {
         assert_eq!(store.agent(&agent.id).unwrap().session_id, agent.session_id);
         assert_eq!(store.messages(&agent.id, 10).len(), 1);
         assert_eq!(store.queue(&agent.id)[0].id, queued);
+    }
+
+    #[test]
+    fn acp_side_requests_preserve_the_agent_access_limit() {
+        let mut agent = Agent {
+            provider: "acp".into(),
+            model: "default".into(),
+            command: "example-acp --fixture".into(),
+            meta: json!({ "access": "workspace" }).to_string(),
+            ..Default::default()
+        };
+        assert_eq!(
+            require_text_provider(&agent).unwrap_err(),
+            providers::WORKSPACE_ONLY_MAC_ONLY
+        );
+        agent.meta = "{}".into();
+        assert!(require_text_provider(&agent).is_ok());
+        agent.command.clear();
+        assert!(require_text_provider(&agent).is_err());
     }
 
     #[test]

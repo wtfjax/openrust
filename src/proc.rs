@@ -93,6 +93,13 @@ impl Cancel {
         }
     }
 
+    pub fn detach(&self, pid: u32) {
+        let mut attached = self.pid.lock().unwrap_or_else(|e| e.into_inner());
+        if *attached == Some(pid) {
+            *attached = None;
+        }
+    }
+
     pub fn cancel(&self) {
         self.flag.store(true, Ordering::SeqCst);
         if let Some(pid) = *self.pid.lock().unwrap_or_else(|e| e.into_inner()) {

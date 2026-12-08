@@ -6,18 +6,22 @@ use super::{Ev, ProviderDef, TurnInput, TurnResult, drain_stderr, short};
 use crate::proc::{self, Cancel};
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
-use std::process::ChildStdin;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-struct Conn {
-    stdin: ChildStdin,
+const TOOL_REQUEST: &str = "Tools are unavailable during profile generation.";
+
+struct Conn<W> {
+    stdin: W,
     rx: Receiver<Value>,
     next_id: u64,
     cwd: String,
+    text_only: bool,
+    isolated_session: Option<String>,
+    can_delete_session: bool,
 }
 
-impl Conn {
+impl<W: Write> Conn<W> {
     fn send(&mut self, v: &Value) -> Result<(), String> {
         let mut line = v.to_string();
         line.push('\n');
@@ -74,8 +78,30 @@ impl Conn {
                         }
                     };
                     self.send(&out)?;
+                    if self.text_only {
+                        return Err(TOOL_REQUEST.into());
+                    }
                 }
-                (Some("session/update"), None) => on_update(&msg["params"]["update"]),
+                (Some("session/update"), None) => {
+                    let params = &msg["params"];
+                    let update = &params["update"];
+                    if self.text_only {
+                        let same_session = params["sessionId"]
+                            .as_str()
+                            .zip(self.isolated_session.as_deref())
+                            .is_some_and(|(actual, expected)| actual == expected);
+                        if !same_session {
+                            continue;
+                        }
+                        if matches!(
+                            update["sessionUpdate"].as_str(),
+                            Some("tool_call" | "tool_call_update")
+                        ) {
+                            return Err(TOOL_REQUEST.into());
+                        }
+                    }
+                    on_update(update);
+                }
                 (Some(_), None) => {}
                 (None, Some(got)) if got.as_u64() == Some(id) => {
                     if let Some(err) = msg.get("error") {
@@ -90,9 +116,14 @@ impl Conn {
         }
     }
 
-    /// Requests the agent makes of the client. Agents run with full access,
-    /// like OpenBot: permission prompts are approved automatically.
+    /// Apply the connection's tool policy to requests from the agent.
     fn serve(&mut self, method: &str, p: &Value) -> Result<Value, (i64, String)> {
+        if self.text_only {
+            return match method {
+                "session/request_permission" => Ok(json!({"outcome":{"outcome":"cancelled"}})),
+                _ => Err((-32601, TOOL_REQUEST.into())),
+            };
+        }
         match method {
             "session/request_permission" => {
                 let options = p["options"].as_array().cloned().unwrap_or_default();
@@ -142,6 +173,17 @@ impl Conn {
                 .into_owned()
         }
     }
+
+    fn delete_isolated_session(&mut self, cancel: &Cancel) {
+        if !self.can_delete_session || cancel.is_cancelled() {
+            return;
+        }
+        if let Some(session_id) = self.isolated_session.take()
+            && let Ok(id) = self.request("session/delete", json!({ "sessionId": session_id }))
+        {
+            let _ = self.wait(id, Some(Duration::from_secs(3)), cancel, &mut |_| {});
+        }
+    }
 }
 
 pub fn slice_lines(content: &str, line: Option<u64>, limit: Option<u64>) -> String {
@@ -176,6 +218,19 @@ fn command_line(
     }
 }
 
+fn open_code_text_config(previous: Option<&str>) -> Result<String, String> {
+    let mut config = previous
+        .map(serde_json::from_str::<serde_json::Map<String, Value>>)
+        .transpose()
+        .map_err(|_| "OpenCode could not load its local configuration.")?
+        .unwrap_or_default();
+    config.insert(
+        "permission".into(),
+        json!({ "*": "deny", "bash": "ask", "read": "ask" }),
+    );
+    Ok(Value::Object(config).to_string())
+}
+
 pub fn run(
     input: &TurnInput,
     d: &ProviderDef,
@@ -192,6 +247,17 @@ pub fn run(
     let agent = input.agent;
     let mut cmd = proc::command(&exe);
     cmd.args(&args).current_dir(&agent.workspace);
+    if input.text_only && d.id == "opencode" {
+        let previous = match std::env::var("OPENCODE_CONFIG_CONTENT") {
+            Ok(value) => Some(value),
+            Err(std::env::VarError::NotPresent) => None,
+            Err(_) => return Err("OpenCode could not load its local configuration.".into()),
+        };
+        cmd.env(
+            "OPENCODE_CONFIG_CONTENT",
+            open_code_text_config(previous.as_deref())?,
+        );
+    }
     if d.id == "antigravity" {
         cmd.envs(crate::host_settings::provider_variables("antigravity"));
         if let Some(key) = api_key {
@@ -220,14 +286,28 @@ pub fn run(
         rx,
         next_id: 0,
         cwd: agent.workspace.clone(),
+        text_only: input.text_only,
+        isolated_session: None,
+        can_delete_session: false,
     };
 
     let outcome = session(&mut conn, input, api_key.is_some(), sink, cancel);
+    conn.delete_isolated_session(cancel);
     drop(conn);
+    if input.text_only && !cancel.is_cancelled() {
+        proc::kill_tree(child.id());
+    }
     let _ = child.kill();
     let _ = child.wait();
+    if input.text_only {
+        cancel.detach(child.id());
+    }
     let tail = err_tail.join().unwrap_or_default();
     match outcome {
+        Err(e) if input.text_only && e == TOOL_REQUEST => {
+            sink(Ev::Tool(e.clone()));
+            Err(e)
+        }
         Err(e) if e.is_empty() => Err(if tail.is_empty() {
             format!("{} encerrou inesperadamente.", d.label)
         } else {
@@ -238,7 +318,7 @@ pub fn run(
 }
 
 fn session(
-    conn: &mut Conn,
+    conn: &mut Conn<impl Write>,
     input: &TurnInput,
     using_api_key: bool,
     sink: &mut dyn FnMut(Ev),
@@ -249,7 +329,9 @@ fn session(
         "initialize",
         json!({
             "protocolVersion": 1,
-            "clientCapabilities": {"fs": {"readTextFile": true, "writeTextFile": true}, "terminal": false},
+            "clientCapabilities": {"fs": {
+                "readTextFile": !input.text_only, "writeTextFile": !input.text_only
+            }, "terminal": false},
             "clientInfo": {"name": "openrust", "version": env!("CARGO_PKG_VERSION")}
         }),
     )?;
@@ -268,9 +350,14 @@ fn session(
         .as_bool()
         .unwrap_or(false);
 
-    let mcp = crate::mcp_servers::for_acp(input, &init["agentCapabilities"]["mcpCapabilities"]);
+    let mcp = if input.text_only {
+        json!([])
+    } else {
+        crate::mcp_servers::for_acp(input, &init["agentCapabilities"]["mcpCapabilities"])
+    };
+    let mut model_config = None;
     let mut session_id: Option<String> = None;
-    if let (true, Some(sid)) = (can_load, agent.session_id.as_deref()) {
+    if let (true, Some(sid)) = (can_load && !input.text_only, agent.session_id.as_deref()) {
         let id = conn.request(
             "session/load",
             json!({"sessionId": sid, "cwd": agent.workspace, "mcpServers": mcp}),
@@ -294,40 +381,78 @@ fn session(
             let res = conn.wait(id, Some(Duration::from_secs(120)), cancel, &mut |_| {})?;
             let sid = res["sessionId"]
                 .as_str()
+                .filter(|id| !id.is_empty())
                 .ok_or("Agente ACP não criou a sessão.")?
                 .to_string();
-            sink(Ev::Session(sid.clone()));
+            if input.text_only {
+                conn.isolated_session = Some(sid.clone());
+                conn.can_delete_session =
+                    init["agentCapabilities"]["sessionCapabilities"]["delete"].is_object();
+                model_config = res["configOptions"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|option| option["type"] == "select" && option["category"] == "model")
+                    .and_then(|option| {
+                        let id = option["id"].as_str()?;
+                        Some((id.to_owned(), option["currentValue"] == agent.model.trim()))
+                    });
+            } else {
+                sink(Ev::Session(sid.clone()));
+            }
             sid
         }
     };
-    if !agent.model.trim().is_empty() {
-        if let Ok(id) = conn.request(
-            "session/set_model",
-            json!({"sessionId": sid, "modelId": agent.model.trim()}),
-        ) {
-            if let Err(e) = conn.wait(id, Some(Duration::from_secs(30)), cancel, &mut |_| {}) {
-                if e.is_empty() {
-                    return Err(e);
+    let model = agent.model.trim();
+    let set_model = !model.is_empty()
+        && !(input.text_only && model == "default")
+        && !model_config
+            .as_ref()
+            .is_some_and(|(_, already_selected)| *already_selected);
+    if set_model {
+        let request = match model_config {
+            Some((id, _)) => conn.request(
+                "session/set_config_option",
+                json!({ "sessionId": sid, "configId": id, "value": model }),
+            ),
+            None => conn.request(
+                "session/set_model",
+                json!({ "sessionId": sid, "modelId": model }),
+            ),
+        };
+        match request {
+            Ok(id) => {
+                if let Err(e) = conn.wait(id, Some(Duration::from_secs(30)), cancel, &mut |_| {}) {
+                    if input.text_only || e.is_empty() {
+                        return Err(e);
+                    }
+                    sink(Ev::Note(format!("Modelo não aplicado: {}", short(&e, 120))));
                 }
-                sink(Ev::Note(format!("Modelo não aplicado: {}", short(&e, 120))));
             }
+            Err(e) if input.text_only => return Err(e),
+            Err(_) => {}
         }
     }
 
     // An ACP session has no system prompt: a new session gets the system text with its first turn.
-    let prompt_text = if fresh {
-        format!(
-            "{}\n{}\n\n{}",
-            super::system_preamble(agent),
-            agent.instructions.trim(),
-            input.prompt
-        )
+    let prompt = if input.text_only {
+        json!([{ "type": "text", "text": format!("{}\n\n{}", super::TEXT_ONLY_SYSTEM, input.prompt) }])
     } else {
-        input.prompt.clone()
+        let text = if fresh {
+            format!(
+                "{}\n{}\n\n{}",
+                super::system_preamble(agent),
+                agent.instructions.trim(),
+                input.prompt
+            )
+        } else {
+            input.prompt.clone()
+        };
+        prompt_blocks(&text, input, &init)
     };
     let id = conn.request(
         "session/prompt",
-        json!({"sessionId": sid, "prompt": prompt_blocks(&prompt_text, input, &init)}),
+        json!({"sessionId": sid, "prompt": prompt}),
     )?;
     let mut text = String::new();
     let res = conn.wait(
@@ -356,7 +481,7 @@ fn session(
                     sink(Ev::Tool(format!("✗ {}", short(title, 150))));
                 }
             }
-            "plan" => {
+            "plan" if !input.text_only => {
                 let n = u["entries"].as_array().map(|e| e.len()).unwrap_or(0);
                 sink(Ev::Tool(format!("plano com {n} etapas")));
             }
@@ -367,7 +492,13 @@ fn session(
         conn.notify("session/cancel", json!({"sessionId": sid}));
         return Err("Cancelado.".into());
     }
+    if input.text_only && matches!(&res, Err(error) if error == TOOL_REQUEST) {
+        conn.notify("session/cancel", json!({ "sessionId": sid }));
+    }
     let res = res?;
+    if input.text_only && res["stopReason"] != "end_turn" {
+        return Err("The ACP agent did not finish its response.".into());
+    }
     match res["stopReason"].as_str() {
         Some("refusal") => sink(Ev::Note("O agente recusou o pedido.".into())),
         Some("max_tokens") => sink(Ev::Note("Limite de tokens atingido.".into())),
@@ -378,7 +509,68 @@ fn session(
 
 #[cfg(test)]
 mod tests {
-    use super::slice_lines;
+    use super::*;
+    use crate::store::Agent;
+
+    fn example_connection(incoming: Vec<Value>) -> Conn<Vec<u8>> {
+        let (tx, rx) = mpsc::channel();
+        for message in incoming {
+            tx.send(message).unwrap();
+        }
+        Conn {
+            stdin: Vec::new(),
+            rx,
+            next_id: 0,
+            cwd: "example-private-directory".into(),
+            text_only: true,
+            isolated_session: None,
+            can_delete_session: false,
+        }
+    }
+
+    fn example_input(agent: &Agent) -> TurnInput<'_> {
+        TurnInput {
+            agent,
+            store: None,
+            prompt: "Example side prompt".into(),
+            history: Vec::new(),
+            mcp_exe: None,
+            attachments: Vec::new(),
+            lane: None,
+            turn_id: String::new(),
+            compact: false,
+            text_only: true,
+        }
+    }
+
+    fn initialize_reply(delete: bool) -> Value {
+        json!({ "jsonrpc": "2.0", "id": 1, "result": {
+            "protocolVersion": 1,
+            "agentCapabilities": {
+                "loadSession": true,
+                "sessionCapabilities": { "delete": delete.then(|| json!({})) },
+            },
+            "authMethods": [{ "id": "gemini-api-key" }],
+        } })
+    }
+
+    fn new_session_reply() -> Value {
+        json!({ "jsonrpc": "2.0", "id": 2, "result": { "sessionId": "example-side-session" } })
+    }
+
+    fn example_update(session_id: &str, update: Value) -> Value {
+        json!({ "jsonrpc": "2.0", "method": "session/update",
+            "params": { "sessionId": session_id, "update": update }
+        })
+    }
+
+    fn sent(conn: &Conn<Vec<u8>>) -> Vec<Value> {
+        std::str::from_utf8(&conn.stdin)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
 
     #[test]
     fn slices_lines_one_based() {
@@ -387,6 +579,240 @@ mod tests {
         assert_eq!(slice_lines(s, Some(2), Some(2)), "b\nc\n");
         assert_eq!(slice_lines(s, Some(4), None), "d\n");
         assert_eq!(slice_lines(s, None, Some(1)), "a\n");
+    }
+
+    #[test]
+    fn text_only_acp_opens_and_deletes_an_isolated_session() {
+        let agent = Agent {
+            session_id: Some("example-main-session".into()),
+            workspace: "example-private-directory".into(),
+            instructions: "Example main instructions".into(),
+            model: "example-model".into(),
+            ..Default::default()
+        };
+        let mut conn = example_connection(vec![
+            initialize_reply(true),
+            new_session_reply(),
+            json!({ "jsonrpc": "2.0", "id": 3, "result": {} }),
+            example_update(
+                "example-main-session",
+                json!({
+                    "sessionUpdate": "tool_call", "toolCallId": "example-other-tool",
+                }),
+            ),
+            example_update(
+                "example-main-session",
+                json!({
+                    "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Example main reply" },
+                }),
+            ),
+            example_update(
+                "example-side-session",
+                json!({
+                    "sessionUpdate": "plan", "entries": [],
+                }),
+            ),
+            example_update(
+                "example-side-session",
+                json!({
+                    "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Example side reply" },
+                }),
+            ),
+            json!({ "jsonrpc": "2.0", "id": 4, "result": { "stopReason": "end_turn" } }),
+            json!({ "jsonrpc": "2.0", "id": 5, "result": {} }),
+        ]);
+        let mut events = Vec::new();
+        let cancel = Cancel::default();
+        let result = session(
+            &mut conn,
+            &example_input(&agent),
+            false,
+            &mut |event| events.push(event),
+            &cancel,
+        );
+        assert_eq!(result.unwrap(), "Example side reply");
+        assert_eq!(events, vec![Ev::Text("Example side reply".into())]);
+        conn.delete_isolated_session(&cancel);
+        assert!(conn.isolated_session.is_none());
+        let sent = sent(&conn);
+        assert_eq!(
+            sent.iter()
+                .map(|row| row["method"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            [
+                "initialize",
+                "session/new",
+                "session/set_model",
+                "session/prompt",
+                "session/delete"
+            ]
+        );
+        assert_eq!(
+            sent[0]["params"]["clientCapabilities"],
+            json!({
+                "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false,
+            })
+        );
+        assert_eq!(
+            sent[1]["params"],
+            json!({ "cwd": "example-private-directory", "mcpServers": [] })
+        );
+        assert_eq!(sent[2]["params"]["modelId"], "example-model");
+        assert_eq!(
+            sent[3]["params"]["prompt"],
+            json!([
+                { "type": "text", "text": format!("{}\n\nExample side prompt", super::super::TEXT_ONLY_SYSTEM) },
+            ])
+        );
+        assert_eq!(sent[4]["params"]["sessionId"], "example-side-session");
+        assert!(
+            !conn
+                .stdin
+                .windows(b"example-main-session".len())
+                .any(|window| window == b"example-main-session")
+        );
+    }
+
+    #[test]
+    fn text_only_acp_declines_client_tools_before_cancelling_the_turn() {
+        let agent = Agent {
+            model: "default".into(),
+            ..Default::default()
+        };
+        for method in [
+            "session/request_permission",
+            "fs/read_text_file",
+            "fs/write_text_file",
+            "terminal/create",
+        ] {
+            let mut conn = example_connection(vec![
+                initialize_reply(false),
+                new_session_reply(),
+                json!({
+                    "jsonrpc": "2.0", "id": "example-tool-request", "method": method, "params": {
+                        "options": [{ "optionId": "example-allow", "kind": "allow_always" }],
+                        "path": "example-main-file", "content": "Example forbidden write",
+                    },
+                }),
+            ]);
+            let cancel = Cancel::default();
+            let result = session(
+                &mut conn,
+                &example_input(&agent),
+                false,
+                &mut |_| {},
+                &cancel,
+            );
+            assert_eq!(result.unwrap_err(), TOOL_REQUEST);
+            conn.delete_isolated_session(&cancel);
+            let sent = sent(&conn);
+            assert_eq!(sent.len(), 5);
+            assert_eq!(sent[2]["method"], "session/prompt");
+            assert_eq!(sent[3]["id"], "example-tool-request");
+            if method == "session/request_permission" {
+                assert_eq!(
+                    sent[3]["result"],
+                    json!({ "outcome": { "outcome": "cancelled" } })
+                );
+            } else {
+                assert_eq!(sent[3]["error"]["code"], -32601);
+            }
+            assert_eq!(sent[4]["method"], "session/cancel");
+            assert_eq!(sent[4]["params"]["sessionId"], "example-side-session");
+        }
+    }
+
+    #[test]
+    fn text_only_acp_uses_the_advertised_model_option() {
+        let agent = Agent {
+            model: "example-model".into(),
+            ..Default::default()
+        };
+        let mut created = new_session_reply();
+        created["result"]["configOptions"] = json!([{
+            "id": "example-picker", "name": "Example model selection", "category": "model", "type": "select",
+            "currentValue": "example-default", "options": [{ "value": "example-model", "name": "Example model" }],
+        }]);
+        let mut conn = example_connection(vec![
+            initialize_reply(false),
+            created,
+            json!({ "jsonrpc": "2.0", "id": 3, "result": { "configOptions": [] } }),
+            json!({ "jsonrpc": "2.0", "id": 4, "result": { "stopReason": "end_turn" } }),
+        ]);
+        let result = session(
+            &mut conn,
+            &example_input(&agent),
+            false,
+            &mut |_| {},
+            &Cancel::default(),
+        );
+        assert!(result.is_ok());
+        let sent = sent(&conn);
+        assert_eq!(sent[2]["method"], "session/set_config_option");
+        assert_eq!(
+            sent[2]["params"],
+            json!({
+                "sessionId": "example-side-session", "configId": "example-picker", "value": "example-model",
+            })
+        );
+    }
+
+    #[test]
+    fn text_only_acp_rejects_a_reported_provider_tool_and_incomplete_answer() {
+        let agent = Agent {
+            model: "default".into(),
+            ..Default::default()
+        };
+        let mut conn = example_connection(vec![
+            initialize_reply(false),
+            new_session_reply(),
+            example_update(
+                "example-side-session",
+                json!({
+                    "sessionUpdate": "tool_call_update", "toolCallId": "example-provider-tool", "status": "in_progress",
+                }),
+            ),
+        ]);
+        let result = session(
+            &mut conn,
+            &example_input(&agent),
+            false,
+            &mut |_| {},
+            &Cancel::default(),
+        );
+        assert_eq!(result.unwrap_err(), TOOL_REQUEST);
+        assert_eq!(sent(&conn).last().unwrap()["method"], "session/cancel");
+
+        let mut conn = example_connection(vec![
+            initialize_reply(false),
+            new_session_reply(),
+            json!({ "jsonrpc": "2.0", "id": 3, "result": { "stopReason": "refusal" } }),
+        ]);
+        assert!(
+            session(
+                &mut conn,
+                &example_input(&agent),
+                false,
+                &mut |_| {},
+                &Cancel::default()
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn open_code_text_config_replaces_permissions_and_preserves_provider_settings() {
+        let config = open_code_text_config(Some(
+            r#"{"model":"example/model","permission":{"*":"allow","edit":"allow"}}"#,
+        ))
+        .unwrap();
+        let config: Value = serde_json::from_str(&config).unwrap();
+        assert_eq!(config["model"], "example/model");
+        assert_eq!(
+            config["permission"],
+            json!({ "*": "deny", "bash": "ask", "read": "ask" })
+        );
+        assert!(open_code_text_config(Some("not example JSON")).is_err());
     }
 }
 
