@@ -179,14 +179,16 @@ pub fn handle(backend: &Backend, channel: &str, payload: &Value) -> Option<Resul
 #[tauri::command]
 pub fn close_secondary_window(window: tauri::WebviewWindow) -> Result<(), String> {
     // The command receives its own window from Tauri so it cannot close a different window.
-    let allowed = ["chat-", "email-", "dashboard-"];
-    if !allowed
-        .into_iter()
-        .any(|prefix| window.label().starts_with(prefix))
-    {
+    if !is_secondary(window.label()) {
         return Err("Only secondary windows can close themselves.".into());
     }
     window.close().map_err(|error| error.to_string())
+}
+
+pub fn is_secondary(label: &str) -> bool {
+    ["chat-", "email-", "dashboard-"]
+        .into_iter()
+        .any(|prefix| label.starts_with(prefix))
 }
 
 impl SecondaryWindows {

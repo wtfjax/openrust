@@ -7,7 +7,7 @@ use crate::proc::Cancel;
 use crate::providers::{self, Ev, TurnInput};
 use crate::store::{QueueItem, Store};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -66,6 +66,7 @@ pub struct Runtime {
     pub store: Arc<Store>,
     live: Mutex<HashMap<String, Live>>,
     dispatch: Mutex<()>,
+    stopping: AtomicBool,
     wake: (Mutex<bool>, Condvar),
     version: AtomicU64,
     repaint: Repaint,
@@ -79,6 +80,7 @@ impl Runtime {
             store,
             live: Mutex::new(HashMap::new()),
             dispatch: Mutex::new(()),
+            stopping: AtomicBool::new(false),
             wake: (Mutex::new(false), Condvar::new()),
             version: AtomicU64::new(1),
             repaint,
@@ -179,9 +181,21 @@ impl Runtime {
             })
     }
 
+    pub fn shutdown(&self) {
+        let cancels: Vec<_> = {
+            let live = self.live.lock().unwrap_or_else(|e| e.into_inner());
+            self.stopping.store(true, Ordering::Release);
+            live.values().map(|turn| turn.cancel.clone()).collect()
+        };
+        self.notify();
+        for cancel in cancels {
+            cancel.cancel();
+        }
+    }
+
     fn schedule_loop(self: Arc<Self>) {
         let mut last_data_version = self.store.data_version();
-        loop {
+        while !self.stopping.load(Ordering::Acquire) {
             // Another process (an `openrust mcp` helper) wrote to the database.
             let dv = self.store.data_version();
             if dv != last_data_version {
@@ -306,7 +320,7 @@ impl Runtime {
             });
         }
         for (agent, head) in waiting {
-            if free == 0 {
+            if free == 0 || self.stopping.load(Ordering::Acquire) {
                 break;
             }
             let dispatch = self.dispatch();
@@ -362,7 +376,11 @@ impl Runtime {
         let rt = self.clone();
         let lane = item.agent_id.clone();
         crate::context::cancel_cache_compaction(&lane);
-        self.live.lock().unwrap_or_else(|e| e.into_inner()).insert(
+        let mut live = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        if self.stopping.load(Ordering::Acquire) {
+            return;
+        }
+        live.insert(
             lane.clone(),
             Live {
                 started: Instant::now(),
@@ -377,6 +395,7 @@ impl Runtime {
                 limit: None,
             },
         );
+        drop(live);
         (self.repaint)(RtEvent::TurnStarted { agent_id: lane });
         std::thread::spawn(move || rt.run_item(item));
     }
@@ -396,6 +415,9 @@ impl Runtime {
     }
 
     fn run_item(self: Arc<Self>, item: QueueItem) {
+        if self.stopping.load(Ordering::Acquire) {
+            return;
+        }
         // `id` is the lane: the agent's chat, or one of its tasks with the task's own session.
         let id = item.agent_id.clone();
         let Some((mut agent, task)) = crate::tasks::lane_agent(&self.store, &id) else {
@@ -510,6 +532,9 @@ impl Runtime {
                 crate::context::observe_compaction(&store, &id, &agent.provider, status, compare)
             }
         };
+        if self.stopping.load(Ordering::Acquire) {
+            return;
+        }
         let result = if item.kind == crate::messaging::DISCORD_KIND && cancel.is_cancelled() {
             Ok(String::new())
         } else {

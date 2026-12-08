@@ -1,5 +1,5 @@
 // Windows smoke test. Build the original UI first, then run in PowerShell:
-// $env:TAURI_CONFIG = '{"identifier":"org.openrust.secondarywindows.smoke","app":{"windows":[{"label":"main","visible":false}],"security":{"capabilities":["default",{"identifier":"smoke-main","windows":["main"],"permissions":["core:window:allow-close"]}]}}}'
+// $env:TAURI_CONFIG = '{"identifier":"org.openrust.secondarywindows.smoke","app":{"windows":[{"label":"main","visible":false}],"security":{"capabilities":["default",{"identifier":"smoke-main","windows":["main"],"permissions":["core:window:allow-close","core:window:allow-show","core:window:allow-is-visible"]}]}}}'
 // cargo build --locked
 // node tests/secondary-windows-smoke.mjs target/debug/openrust.exe
 // Remove-Item Env:TAURI_CONFIG
@@ -147,6 +147,19 @@ try {
   assert.equal(nativePages(await pages(), "email").length, 1);
   assert.deepEqual(await evaluate(main, "window.openbot.app.getChatWindows()"), []);
   assert.deepEqual(await evaluate(main, "window.chatWindowEvents"), []);
+
+  const behavior = (keepRunningInBackground) => evaluate(main, `window.__TAURI_INTERNALS__.invoke("openbot_ipc", {
+    channel: "app:set-behavior-preference", args: [{ keepRunningInBackground: ${keepRunningInBackground} }],
+  })`);
+  assert.equal((await behavior(true)).quitGuard, null);
+  await evaluate(main, 'window.__TAURI_INTERNALS__.invoke("plugin:window|show")');
+  const visible = () => evaluate(main, 'window.__TAURI_INTERNALS__.invoke("plugin:window|is_visible")');
+  await until(visible, "the main window to be shown");
+  await evaluate(main, 'window.__TAURI_INTERNALS__.invoke("plugin:window|close")');
+  await until(async () => !(await visible()), "the main window to hide in the background");
+  assert.equal(nativePages(await pages(), "dashboard").length, 1);
+  assert.equal(nativePages(await pages(), "email").length, 1);
+  await behavior(false);
 
   const exited = once(child, "exit", { signal: AbortSignal.timeout(15_000) });
   void evaluate(main, 'window.__TAURI_INTERNALS__.invoke("plugin:window|close")').catch(() => {});

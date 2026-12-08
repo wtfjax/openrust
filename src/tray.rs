@@ -4,6 +4,7 @@
 //! next open only shows the window that is already loaded.
 
 use crate::ipc::Backend;
+use std::sync::{Arc, atomic::Ordering};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager};
@@ -20,40 +21,63 @@ pub fn keep_running(b: &Backend) -> bool {
 pub fn show_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
-        let _ = window.show();
+        if window.show().is_err() {
+            return;
+        }
         let _ = window.set_focus();
         crate::memory::set_low(&window, false);
+        if let Some(backend) = app.try_state::<Arc<Backend>>()
+            && backend
+                .quit
+                .hidden_while_working
+                .swap(false, Ordering::AcqRel)
+        {
+            sync(&backend);
+        }
     }
 }
 
-/// Window close: hide instead when the app keeps running in the background.
-pub fn on_close(window: &tauri::Window, api: &tauri::CloseRequestApi) {
-    let app = window.app_handle();
-    let Some(b) = app.try_state::<std::sync::Arc<Backend>>() else {
+/// A temporary tray keeps the hidden workspace reachable until it is opened again.
+pub fn hide_window(app: &AppHandle, b: &Backend, temporary: bool) {
+    let Some(window) = app.get_webview_window("main") else {
         return;
     };
-    if !keep_running(&b) {
+    if temporary {
+        b.quit.hidden_while_working.store(true, Ordering::Release);
+    }
+    if !sync_now(app, b) || window.hide().is_err() {
+        if temporary {
+            b.quit.hidden_while_working.store(false, Ordering::Release);
+            sync_now(app, b);
+        }
         return;
     }
-    api.prevent_close();
-    let _ = window.hide();
-    if let Some(webview) = app.get_webview_window(window.label()) {
-        crate::memory::set_low(&webview, true);
-    }
+    crate::memory::set_low(&window, true);
 }
 
-/// The tray icon exists while "Keep running in the background" is on.
 pub fn sync(b: &Backend) {
     let Some(app) = b.app.get() else { return };
-    let want = keep_running(b);
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(backend) = handle.try_state::<Arc<Backend>>() {
+            sync_now(&handle, &backend);
+        }
+    });
+}
+
+fn sync_now(app: &AppHandle, b: &Backend) -> bool {
+    let hidden_while_working = b.quit.hidden_while_working.load(Ordering::Acquire);
+    let want = keep_running(b) || hidden_while_working;
     let has = app.tray_by_id(TRAY_ID).is_some();
     if want && !has {
         if let Err(e) = create(app, portuguese(b)) {
             b.log(&format!("tray: {e}"));
+            return false;
         }
     } else if !want && has {
         let _ = app.remove_tray_by_id(TRAY_ID);
     }
+    true
 }
 
 fn create(app: &AppHandle, pt: bool) -> tauri::Result<()> {

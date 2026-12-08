@@ -5,6 +5,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { installQuitShortcut } from "./quit-shortcut";
 
 type Handler = (event: unknown, value: unknown) => void;
 type BackendEvent = { channel: string; value: unknown };
@@ -40,6 +41,10 @@ const eventBridge = webview.listen<BackendEvent>("openbot-ipc", deliver);
 const terminalEvents = webview.label === "main"
   ? webview.listen<BackendEvent>("openrust-terminal", deliver)
   : Promise.resolve();
+
+if (navigator.platform.startsWith("Mac")) {
+  installQuitShortcut(window, (action) => eventBridge.then(() => invoke<boolean>("quit_shortcut", { action })));
+}
 
 // Set __OPENRUST_IPC_DEBUG__ = true in the console to log failed channels
 // (unported channels fail by design and fall back, so it is off by default).

@@ -17,6 +17,7 @@ mod agent_templates;
 mod agent_waits;
 mod app_channels;
 mod app_local;
+mod app_quit;
 mod attachments;
 mod attention;
 mod browser_profiles;
@@ -292,9 +293,13 @@ fn main() {
                 .set(desktop_notifications::disconnected(app.handle().clone()));
             #[cfg(windows)]
             browser_runtime::restore(&handle, &backend.ob);
+            app.manage(backend.clone());
             tray::sync(&backend);
             idle_restart::start(backend.clone());
-            app.manage(backend);
+            #[cfg(target_os = "macos")]
+            if let Err(error) = app_quit::install_mac_menu(app.handle(), &backend) {
+                backend.log(&format!("quit menu: {error}"));
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -314,7 +319,7 @@ fn main() {
             if window.label() == "main"
                 && let tauri::WindowEvent::CloseRequested { api, .. } = event
             {
-                tray::on_close(window, api);
+                app_quit::close_main(window, api);
             }
             // Minimized: WebView2 keeps less memory until the window is back.
             if let tauri::WindowEvent::Resized(_) = event {
@@ -326,7 +331,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             ipc::openbot_ipc,
             ipc::openrust_log,
-            secondary_windows::close_secondary_window
+            secondary_windows::close_secondary_window,
+            app_quit::quit_shortcut
         ])
         .build(tauri::generate_context!())
         .map(|app| {
@@ -338,6 +344,7 @@ fn main() {
                     #[cfg(windows)]
                     backend.ob.terminals.shutdown();
                 }
+                app_quit::app_event(handle, event);
             });
         });
     if let Err(e) = result {

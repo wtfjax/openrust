@@ -239,6 +239,11 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
     if let Some(&(_, getter, event, replace)) = SETTERS.iter().find(|s| s.0 == channel) {
         // "Launch at login" lives in the system, not in the saved value.
         if channel == "app:set-behavior-preference" {
+            if p.get("quitGuard")
+                .is_some_and(|guard| !crate::app_quit::valid_guard(guard))
+            {
+                return Some(Err("Invalid quit guard.".into()));
+            }
             if let Some(on) = p["launchAtLogin"].as_bool() {
                 if let Err(e) = crate::tray::login::set(on) {
                     return Some(Err(e));
@@ -249,6 +254,12 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
         match (replace, &mut value, p) {
             (false, Value::Object(cur), Value::Object(change)) => {
                 for (k, v) in change {
+                    if channel == "app:set-behavior-preference"
+                        && k == "quitGuard"
+                        && !cfg!(target_os = "macos")
+                    {
+                        continue;
+                    }
                     cur.insert(k.clone(), v.clone());
                 }
             }
@@ -266,6 +277,7 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
         if channel == "app:set-behavior-preference" {
             crate::tray::sync(b);
             value["launchAtLogin"] = json!(crate::tray::login::enabled());
+            crate::app_quit::expose_guard(&mut value);
         }
         return Some(Ok(value));
     }
@@ -281,6 +293,7 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
     let mut value = value;
     if channel == "app:get-behavior-preference" {
         value["launchAtLogin"] = json!(crate::tray::login::enabled());
+        crate::app_quit::expose_guard(&mut value);
     }
     Some(Ok(value))
 }

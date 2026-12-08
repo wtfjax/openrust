@@ -46,6 +46,7 @@ opt-level = 2
 
 [target.'cfg(windows)'.dependencies]
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+rfd = { version = "0.15", default-features = false, features = ["common-controls-v6"] }
 webview2-com = "0.39"
 windows-core = "0.62"
 windows-sys = { version = "0.61", features = [
