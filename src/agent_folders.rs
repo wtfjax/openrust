@@ -44,7 +44,7 @@ fn excluded(a: &Agent) -> Vec<String> {
     paths_of(a, "excludedFolders")
 }
 
-fn is_directory(path: &str) -> bool {
+pub(crate) fn is_directory(path: &str) -> bool {
     std::fs::metadata(path).is_ok_and(|m| m.is_dir())
 }
 
@@ -61,7 +61,7 @@ fn plain(path: PathBuf) -> String {
 }
 
 /// realFolder: the real path, else the resolved one.
-fn real_folder(path: &str) -> String {
+pub(crate) fn real_folder(path: &str) -> String {
     match std::fs::canonicalize(path) {
         Ok(p) => plain(p),
         Err(_) => std::path::absolute(path)
@@ -75,7 +75,7 @@ fn separator_at(path: &str, index: usize) -> bool {
 }
 
 /// folderInside.
-fn inside(root: &str, path: &str) -> bool {
+pub(crate) fn inside(root: &str, path: &str) -> bool {
     if path == root {
         return true;
     }
@@ -117,7 +117,7 @@ fn require_agent(b: &Backend, id: &str) -> Result<Agent, String> {
 }
 
 /// isProtectedFolder: a drive root, OpenRust's own folders, or a folder that holds them.
-fn is_protected(path: &str, roots: &[String]) -> bool {
+pub(crate) fn is_protected(path: &str, roots: &[String]) -> bool {
     let openrust = real_folder(&crate::paths::root().to_string_lossy());
     let user_data = real_folder(&crate::paths::root().join(".openrust").to_string_lossy());
     let drive_root = Path::new(path).parent().is_none();
@@ -289,7 +289,7 @@ fn remove_from(
 }
 
 /// A native folder picker over the app's window (pickFolder).
-fn pick_folder(b: &Backend, title: &str, start: Option<&str>) -> Option<String> {
+pub(crate) fn pick_folder(b: &Backend, title: &str, start: Option<&str>) -> Option<String> {
     let mut dialog = rfd::FileDialog::new().set_title(title);
     if let Some(start) = start.filter(|s| is_directory(s)) {
         dialog = dialog.set_directory(start);

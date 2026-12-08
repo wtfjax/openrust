@@ -227,6 +227,7 @@ impl Store {
             "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;",
         )?;
         conn.execute_batch(SCHEMA)?;
+        conn.execute_batch(crate::channels::SCHEMA)?;
         migrate(&conn);
         Ok(Store {
             conn: Mutex::new(conn),
@@ -237,6 +238,7 @@ impl Store {
     pub fn memory() -> Store {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(SCHEMA).unwrap();
+        conn.execute_batch(crate::channels::SCHEMA).unwrap();
         migrate(&conn);
         Store {
             conn: Mutex::new(conn),

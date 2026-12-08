@@ -15,6 +15,8 @@ mod app_channels;
 mod attachments;
 mod attention;
 mod browser_profiles;
+mod channel_memories;
+mod channels;
 mod cli;
 mod context;
 mod conversation_reads;
@@ -153,12 +155,13 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             tray::show_window(app)
         }))
-        // Agent pictures (OpenBot's `openbot-avatar:` protocol).
+        // Agent and channel pictures (OpenBot's `openbot-avatar:` protocol).
         .register_uri_scheme_protocol("openbot-avatar", {
             let store = store.clone();
             move |_ctx, request| {
-                let (status, mime, body) =
-                    agent_duplicate::serve(&store, &request.uri().to_string());
+                let uri = request.uri().to_string();
+                let (status, mime, body) = channels::serve_image(&store, &uri)
+                    .unwrap_or_else(|| agent_duplicate::serve(&store, &uri));
                 let mut response = tauri::http::Response::builder()
                     .status(status)
                     .header("X-Content-Type-Options", "nosniff");

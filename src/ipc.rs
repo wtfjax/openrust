@@ -147,6 +147,10 @@ impl Backend {
             }
             _ => arg.clone(),
         };
+        let server = arg.get("serverId");
+        if let Some(result) = crate::channels::handle(self, channel, &payload, server) {
+            return result;
+        }
         if let Some(result) = self.ob.handle(channel, &payload) {
             return result;
         }
