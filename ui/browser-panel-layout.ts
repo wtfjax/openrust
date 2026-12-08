@@ -36,7 +36,7 @@ export function browserPanelLayout() {
         code = replace(
           code,
           '            <Show when={props.open && props.tabs.length > 0 && !props.teach}>{props.dock}</Show>',
-          '            <div class="openrust-native-browser-page" ref={(node) => (nativePage = node)} />\n' +
+          '            <div class="openrust-native-browser-page" hidden={!props.inlineNativeDock} ref={(node) => (nativePage = node)} />\n' +
           '            <Show when={props.open && props.tabs.length > 0 && !props.teach}>{props.dock}</Show>',
         );
         return { code, map: null };
@@ -50,19 +50,11 @@ export function browserPanelLayout() {
           '      inlineNativeDock={full() && !props.runtime && props.server?.kind === "local"}',
         );
         code = replace(code, 'overlay={!props.runtime && props.server?.kind === "local"}', "overlay={false}");
+        code = replace(code, 'canEnterPip={browserCanDetach()}', 'canEnterPip={props.server?.kind === "remote" && browserCanDetach()}');
         return { code, map: null };
       }
-      if (path.endsWith("/src/renderer/src/features/conversation/conversation-scope.ts")) {
-        // The local panel has no detached window host. Keep the renderer's
-        // existing unavailable-state handling for any previous request.
-        return {
-          code: replace(
-            input,
-            '!props.runtime && (props.server?.kind !== "remote" || serverSupportsCapability(props.server, "browser-view"));',
-            '!props.runtime && props.server?.kind === "remote" && serverSupportsCapability(props.server, "browser-view");',
-          ),
-          map: null,
-        };
+      if (path.endsWith("/src/renderer/src/features/browser/browser-window.tsx")) {
+        return { code: 'import "@openbot-preload";\n' + input, map: null };
       }
       return null;
     },

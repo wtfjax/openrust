@@ -1,5 +1,8 @@
 //! The local browser runs in native WebView2 child views, outside Tauri's IPC and protocols.
 
+#[path = "browser_window.rs"]
+mod window;
+
 use crate::{
     browser_profiles::{self, BrowserDataChange, BrowserSession, BrowserSessionLease},
     ipc::Backend,
@@ -9,7 +12,7 @@ use crate::{
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::cell::{Cell, OnceCell, RefCell};
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::os::windows::fs::MetadataExt;
 use std::path::PathBuf;
@@ -74,10 +77,10 @@ struct Browser {
 
 struct Tab {
     id: String,
-    initial_url: Url,
+    initial_url: RefCell<Url>,
     thread: Option<String>,
     agent: Option<String>,
-    view: OnceCell<WebView>,
+    view: RefCell<Option<Rc<WebView>>>,
     session: BrowserSessionLease,
     ob: Arc<Ob>,
     app: AppHandle,
@@ -86,6 +89,7 @@ struct Tab {
     visible: Cell<bool>,
     focused: Cell<bool>,
     focus_on_visible: Cell<bool>,
+    detached: Cell<bool>,
     pending_restore: Cell<bool>,
     creating_view: Cell<bool>,
     closed: Cell<bool>,
@@ -161,6 +165,7 @@ enum Request {
         delete: bool,
     },
     Display,
+    Window(window::Request),
     Visible {
         visible: bool,
         bounds: Option<Bounds>,
@@ -168,6 +173,7 @@ enum Request {
     },
 }
 
+#[derive(Clone, Copy, PartialEq)]
 enum ViewTarget {
     Main,
     Detached,
@@ -210,6 +216,7 @@ pub fn handle(
     channel: &str,
     payload: &Value,
     server: Option<&Value>,
+    renderer: &str,
 ) -> Option<Result<Value, String>> {
     let request = parse(channel, payload)?;
     Some((|| {
@@ -226,14 +233,15 @@ pub fn handle(
         let (sender, result) = mpsc::channel();
         let id = NEXT_REQUEST.fetch_add(1, Ordering::Relaxed);
         let reply = Reply { id, sender };
-        let window = app.clone();
+        let handle = app.clone();
+        let renderer = renderer.to_owned();
         app.clone()
-            .run_on_main_thread(move || dispatch(app, ob, request, reply))
+            .run_on_main_thread(move || dispatch(app, ob, request, reply, &renderer))
             .map_err(|error| error.to_string())?;
         match result.recv_timeout(Duration::from_secs(60)) {
             Ok(value) => value,
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                let _ = window.run_on_main_thread(move || expire(id));
+                let _ = handle.run_on_main_thread(move || expire(id));
                 Err("Browser operation timed out.".into())
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
@@ -337,7 +345,7 @@ fn parse(channel: &str, payload: &Value) -> Option<Result<Request, String>> {
             delete: true,
         }),
         "browser:get-display-state" => Ok(Request::Display),
-        // coverage-partial: browser:set-visible — painel lateral e expandido no Windows; janela destacada pendente
+        // coverage-partial: browser:set-visible — painel e janela destacada no Windows; PiP flutuante pendente
         "browser:set-visible" => (|| {
             let visible = payload["visible"]
                 .as_bool()
@@ -354,12 +362,25 @@ fn parse(channel: &str, payload: &Value) -> Option<Result<Request, String>> {
                 target,
             })
         })(),
-        _ => return None,
+        _ => return window::parse(channel, payload).map(|request| request.map(Request::Window)),
     })
 }
 
-fn dispatch(app: AppHandle, ob: Arc<Ob>, request: Request, reply: Reply) {
+fn dispatch(app: AppHandle, ob: Arc<Ob>, request: Request, reply: Reply, renderer: &str) {
+    let authorized = match &request {
+        Request::Window(request) => request.authorized(renderer),
+        Request::Visible {
+            visible,
+            target: ViewTarget::Detached,
+            ..
+        } => window::owns(renderer) || (!visible && renderer == "main"),
+        _ => renderer == "main",
+    };
+    if !authorized {
+        return reply.send(Err("Browser IPC is unavailable in this window.".into()));
+    }
     let result = match request {
+        Request::Window(request) => window::dispatch(&app, request),
         Request::Open {
             url,
             thread,
@@ -418,13 +439,15 @@ fn dispatch(app: AppHandle, ob: Arc<Ob>, request: Request, reply: Reply) {
         Request::Display => Ok(display()),
         Request::Visible {
             visible,
+            bounds,
             target: ViewTarget::Detached,
-            ..
         } => {
-            if visible {
-                Err("Browser picture-in-picture is unavailable.".into())
-            } else {
+            if renderer == "main" {
+                // Older renderers send a hide request for the floating window when leaving PiP.
                 Ok(Value::Null)
+            } else {
+                window::set_surface(visible, bounds);
+                sync_view().map(|()| Value::Null)
             }
         }
         Request::Visible {
@@ -439,7 +462,7 @@ fn dispatch(app: AppHandle, ob: Arc<Ob>, request: Request, reply: Reply) {
                     && browser
                         .tabs
                         .iter()
-                        .any(|tab| tab.visible.get() && tab.focused.get());
+                        .any(|tab| tab.visible.get() && tab.focused.get() && !tab.detached.get());
                 browser.visible = visible;
                 browser.bounds = next;
                 (changed, restore_focus)
@@ -488,6 +511,20 @@ fn expire(request_id: u64) {
 
 pub fn close_all() {
     drop(BROWSER.take());
+    window::shutdown();
+}
+
+pub fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
+    window::on_event(window, event);
+}
+
+pub fn main_page_loading(app: &AppHandle) {
+    BROWSER.with_borrow_mut(|browser| {
+        browser.visible = false;
+        browser.bounds = None;
+    });
+    window::main_page_loading(app);
+    let _ = sync_view();
 }
 
 pub fn restore(app: &AppHandle, ob: &Arc<Ob>) {
@@ -593,7 +630,7 @@ fn focus_main_renderer(app: &AppHandle) {
 }
 
 fn sync_view() -> Result<(), String> {
-    let (tabs, active, bounds) = BROWSER.with_borrow(|browser| {
+    let (tabs, active, main_bounds) = BROWSER.with_borrow(|browser| {
         (
             browser.tabs.clone(),
             browser.active.clone(),
@@ -602,6 +639,12 @@ fn sync_view() -> Result<(), String> {
                 .filter(|bounds| browser.visible && bounds.has_area()),
         )
     });
+    let detached = window::is_open();
+    let bounds = if detached {
+        window::surface()
+    } else {
+        main_bounds
+    };
     for tab in tabs
         .iter()
         .filter(|tab| Some(&tab.id) != active.as_ref() || bounds.is_none())
@@ -617,12 +660,23 @@ fn sync_view() -> Result<(), String> {
         let tab = find(&active)?;
         tab.ensure_view()?;
         // Creating a WebView can process another request on the UI thread.
-        if !BROWSER.with_borrow(|browser| {
-            browser.visible
-                && browser.active.as_ref() == Some(&active)
-                && browser.bounds == Some(bounds)
-        }) {
+        if window::is_open() != detached
+            || (detached && window::surface() != Some(bounds))
+            || !BROWSER.with_borrow(|browser| {
+                browser.active.as_ref() == Some(&active)
+                    && (detached || (browser.visible && browser.bounds == Some(bounds)))
+            })
+        {
             return Ok(());
+        }
+        if detached != tab.detached.get() {
+            if detached {
+                let parent = window::hwnd()?;
+                tab.reparent(parent, true)?;
+            } else {
+                let parent = main_hwnd(&tab.app)?;
+                tab.reparent(parent, false)?;
+            }
         }
         tab.wake();
         use wry::dpi::{LogicalPosition, LogicalSize};
@@ -647,6 +701,47 @@ fn sync_view() -> Result<(), String> {
     Ok(())
 }
 
+fn main_hwnd(app: &AppHandle) -> Result<isize, String> {
+    app.get_webview_window("main")
+        .ok_or("Browser window is unavailable.")?
+        .hwnd()
+        .map(|hwnd| hwnd.0 as isize)
+        .map_err(|error| error.to_string())
+}
+
+fn release_detached(app: &AppHandle) -> Result<(), String> {
+    let tabs = BROWSER.with_borrow(|browser| browser.tabs.clone());
+    if !tabs.iter().any(|tab| tab.detached.get()) {
+        return Ok(());
+    }
+    let parent = main_hwnd(app)?;
+    for tab in tabs.iter().filter(|tab| tab.detached.get()) {
+        tab.reparent(parent, false)?;
+    }
+    Ok(())
+}
+
+fn forget_destroyed_views() {
+    let tabs = BROWSER.with_borrow(|browser| browser.tabs.clone());
+    for tab in tabs.iter().filter(|tab| tab.detached.get()) {
+        let url = tab.url();
+        tab.initial_url.replace(url);
+        let page = tab.page.take();
+        let error = "The detached browser window closed.";
+        if let Some(current) = page.current {
+            current.reply.send(Err(error.into()));
+        }
+        for (_, reply) in page.queued {
+            reply.send(Err(error.into()));
+        }
+        tab.visible.set(false);
+        tab.focused.set(false);
+        tab.detached.set(false);
+        tab.pending_restore.set(true);
+        drop(tab.view.take());
+    }
+}
+
 fn open(
     app: AppHandle,
     ob: Arc<Ob>,
@@ -667,7 +762,7 @@ fn open(
     };
     let tab = Tab::new(app, ob, saved, url, session, focus, false);
     tab.ensure_view()
-        .map_err(|error| format!("Unable to open {}: {error}", tab.initial_url))?;
+        .map_err(|error| format!("Unable to open {}: {error}", tab.initial_url.borrow()))?;
     // Wry may pump the event loop while creating a controller.
     check_capacity(tab.thread.as_deref(), tab.agent.as_deref())?;
     let previous = BROWSER.with_borrow_mut(|browser| {
@@ -912,10 +1007,10 @@ impl Tab {
     ) -> Rc<Self> {
         Rc::new(Self {
             id: saved.id,
-            initial_url: url,
+            initial_url: RefCell::new(url),
             thread: saved.owner_thread_id,
             agent: saved.owner_agent_id,
-            view: OnceCell::new(),
+            view: RefCell::new(None),
             session,
             ob,
             app,
@@ -924,18 +1019,36 @@ impl Tab {
             visible: Cell::new(false),
             focused: Cell::new(false),
             focus_on_visible: Cell::new(focus),
+            detached: Cell::new(false),
             pending_restore: Cell::new(restore),
             creating_view: Cell::new(false),
             closed: Cell::new(false),
         })
     }
 
-    fn view(&self) -> &WebView {
-        self.view.get().expect("browser tab has a WebView")
+    fn view(&self) -> Rc<WebView> {
+        self.view
+            .borrow()
+            .clone()
+            .expect("browser tab has a WebView")
+    }
+
+    fn reparent(&self, parent: isize, detached: bool) -> Result<(), String> {
+        if self.visible.get() {
+            self.view()
+                .set_visible(false)
+                .map_err(|error| error.to_string())?;
+            self.visible.set(false);
+        }
+        self.view()
+            .reparent(parent)
+            .map_err(|error| error.to_string())?;
+        self.detached.set(detached);
+        Ok(())
     }
 
     fn ensure_view(self: &Rc<Self>) -> Result<(), String> {
-        if self.view.get().is_some() {
+        if self.view.borrow().is_some() {
             return Ok(());
         }
         if self.creating_view.replace(true) {
@@ -949,9 +1062,8 @@ impl Tab {
             return Err(TAB_NOT_FOUND.into());
         }
         self.bind_events(&view).map_err(|error| error.to_string())?;
-        self.view
-            .set(view)
-            .map_err(|_| "The browser tab already has a WebView.".into())
+        self.view.replace(Some(Rc::new(view)));
+        Ok(())
     }
 
     fn wake(self: &Rc<Self>) {
@@ -962,15 +1074,14 @@ impl Tab {
     }
 
     fn url(&self) -> Url {
-        self.view
-            .get()
-            .and_then(|view| {
-                let source = text_property(|value| unsafe { view.webview().Source(value) });
-                Url::parse(&source)
-                    .ok()
-                    .filter(|url| matches!(url.scheme(), "http" | "https"))
-            })
-            .unwrap_or_else(|| self.initial_url.clone())
+        let view = self.view.borrow().clone();
+        view.and_then(|view| {
+            let source = text_property(|value| unsafe { view.webview().Source(value) });
+            Url::parse(&source)
+                .ok()
+                .filter(|url| matches!(url.scheme(), "http" | "https"))
+        })
+        .unwrap_or_else(|| self.initial_url.borrow().clone())
     }
 
     fn stored(&self) -> StoredTab {
@@ -1003,7 +1114,7 @@ impl Tab {
     }
 
     fn public(&self) -> Value {
-        let view = self.view.get().map(WebViewExtWindows::webview);
+        let view = self.view.borrow().as_ref().map(|view| view.webview());
         let title = view
             .as_ref()
             .map(|view| text_property(|value| unsafe { view.DocumentTitle(value) }))
@@ -1063,7 +1174,10 @@ impl Tab {
         drop(page);
         let view = self.view().webview();
         let start = match action {
-            Action::Open => self.load(&self.initial_url),
+            Action::Open => {
+                let url = self.initial_url.borrow().clone();
+                self.load(&url)
+            }
             Action::Load(url) => self.load(&url),
             Action::Back if read_bool(|value| unsafe { view.CanGoBack(value) }) => {
                 unsafe { view.GoBack() }.map_err(|e| e.to_string())
@@ -1218,9 +1332,10 @@ impl Tab {
         if let Some(Navigation { action, reply, .. }) = current {
             let response = match (action, result) {
                 (Action::Open, Ok(())) => Ok(self.public()),
-                (Action::Open, Err(error)) => {
-                    Err(format!("Unable to open {}: {error}", self.initial_url))
-                }
+                (Action::Open, Err(error)) => Err(format!(
+                    "Unable to open {}: {error}",
+                    self.initial_url.borrow()
+                )),
                 (Action::Load(_), Ok(())) => {
                     if self.visible.get() {
                         let _ = self.view().focus();

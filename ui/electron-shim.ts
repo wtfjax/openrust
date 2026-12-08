@@ -15,6 +15,7 @@ const fakeEvent = { sender: null };
 // Bounds updates and hide requests come from the same renderer but the command
 // workers can run out of order. Keep transitions in the order Solid sent them.
 let browserVisibility = Promise.resolve();
+let browserWindowModel = Promise.resolve();
 
 function deliver({ payload }: { payload: BackendEvent }) {
   const set = listeners.get(payload.channel);
@@ -31,18 +32,22 @@ function deliver({ payload }: { payload: BackendEvent }) {
 }
 
 const webview = getCurrentWebview();
+const detachedBrowser = webview.label.startsWith("browser-window-");
 if (/^(chat|email|dashboard)-/.test(webview.label)) {
   // WebView2 can close the child view without closing its native window.
   window.close = () => {
     void invoke("close_secondary_window").catch((error) => console.warn("[openrust] Could not close the window", error));
   };
 }
-const eventBridge = webview.listen<BackendEvent>("openbot-ipc", deliver);
+if (detachedBrowser) {
+  window.addEventListener("openrust-browser-window-model", (event) => deliver({ payload: (event as CustomEvent).detail }));
+}
+const eventBridge = detachedBrowser ? Promise.resolve() : webview.listen<BackendEvent>("openbot-ipc", deliver);
 const terminalEvents = webview.label === "main"
   ? webview.listen<BackendEvent>("openrust-terminal", deliver)
   : Promise.resolve();
 
-if (navigator.platform.startsWith("Mac")) {
+if (!detachedBrowser && navigator.platform.startsWith("Mac")) {
   installQuitShortcut(window, (action) => eventBridge.then(() => invoke<boolean>("quit_shortcut", { action })));
 }
 
@@ -96,6 +101,11 @@ function invokeBackend(channel: string, args: unknown[]): Promise<unknown> {
   if (channel === "browser:set-visible") {
     const request = browserVisibility.then(send);
     browserVisibility = request.then(() => {}, () => {});
+    return request;
+  }
+  if (channel === "browser:window-model-publish") {
+    const request = browserWindowModel.then(send);
+    browserWindowModel = request.then(() => {}, () => {});
     return request;
   }
   const agentId = (args[0] as { agentId?: unknown } | null | undefined)?.agentId;

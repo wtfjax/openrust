@@ -302,7 +302,15 @@ fn main() {
             }
             Ok(())
         })
+        .on_page_load(|webview, load| {
+            #[cfg(windows)]
+            if webview.label() == "main" && load.event() == tauri::webview::PageLoadEvent::Started {
+                browser_runtime::main_page_loading(webview.app_handle());
+            }
+        })
         .on_window_event(|window, event| {
+            #[cfg(windows)]
+            browser_runtime::on_window_event(window, event);
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 let app = window.app_handle();
                 if let Some(backend) = app.try_state::<Arc<ipc::Backend>>() {

@@ -34,7 +34,8 @@ const server = http.createServer((request, response) => {
       fetch('/storage?path=' + location.pathname + '&value=' + localStorage.getItem('smoke'));
     }
     if (location.pathname === '/first') {
-      const viewport = () => fetch('/viewport?width=' + innerWidth + '&height=' + innerHeight);
+      const documentId = crypto.randomUUID();
+      const viewport = () => fetch('/viewport?width=' + innerWidth + '&height=' + innerHeight + '&document=' + documentId);
       addEventListener('resize', viewport);
       viewport();
     }
@@ -47,8 +48,9 @@ const home = await mkdtemp(join(tmpdir(), "openrust-browser-smoke-"));
 let child;
 let errors = "";
 let exited;
-let socket;
+let debugPort;
 let evaluate;
+const sockets = new Set();
 
 async function until(check, name, timeout = 12_000) {
   const deadline = Date.now() + timeout;
@@ -60,11 +62,17 @@ async function until(check, name, timeout = 12_000) {
   throw new Error(`Timed out waiting for ${name}`);
 }
 
+function viewportHit(start, width, height) {
+  return hits.slice(start).filter(({ pathname }) => pathname === "/viewport")
+    .map(({ url }) => new URL(url, origin).searchParams)
+    .find((params) => params.get("width") === String(width) && params.get("height") === String(height));
+}
+
 async function startApp() {
   const portProbe = http.createServer();
   portProbe.listen(0, "127.0.0.1");
   await once(portProbe, "listening");
-  const debugPort = portProbe.address().port;
+  debugPort = portProbe.address().port;
   await new Promise((resolve) => portProbe.close(resolve));
   child = spawn(executable, [], {
     env: {
@@ -77,14 +85,26 @@ async function startApp() {
   });
   child.stderr.on("data", (data) => { errors = (errors + data).slice(-4000); });
   exited = once(child, "exit");
+  evaluate = await connectTarget((url) => /tauri\.localhost\/?(?:index\.html)?$/.test(url), "the isolated app webview");
+  await until(() => evaluate("Boolean(window.openbot?.browser?.onDisplayState)"), "the original preload", 30_000);
+  await evaluate("window.browserRuntimeEvents = []; window.openbot.browser.onDisplayState(state => window.browserRuntimeEvents.push(state)); true");
+}
+
+async function listTargets() {
+  const response = await fetch(`http://127.0.0.1:${debugPort}/json/list`);
+  return (await response.json()).filter(({ type }) => type === "page");
+}
+
+async function connectTarget(matches, name) {
   const target = await until(async () => {
     if (child.exitCode !== null) throw new Error("The isolated OpenRust process exited");
     try {
-      const response = await fetch(`http://127.0.0.1:${debugPort}/json/list`);
-      return (await response.json()).find(({ url, type }) => type === "page" && /tauri\.localhost/.test(url));
+      return (await listTargets()).find(({ url }) => matches(url));
     } catch { return undefined; }
-  }, "the isolated app webview", 45_000);
-  socket = new WebSocket(target.webSocketDebuggerUrl);
+  }, name, 45_000);
+  const socket = new WebSocket(target.webSocketDebuggerUrl);
+  sockets.add(socket);
+  socket.addEventListener("close", () => sockets.delete(socket));
   await once(socket, "open");
   let next = 0;
   const callbacks = new Map();
@@ -92,7 +112,7 @@ async function startApp() {
     const reply = JSON.parse(data);
     callbacks.get(reply.id)?.(reply);
   });
-  evaluate = async (expression) => {
+  return async (expression) => {
     const id = ++next;
     const reply = await new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
@@ -111,20 +131,18 @@ async function startApp() {
     }
     return reply.result.result.value;
   };
-  await until(() => evaluate("Boolean(window.openbot?.browser?.onDisplayState)"), "the original preload", 30_000);
-  await evaluate("window.browserRuntimeEvents = []; window.openbot.browser.onDisplayState(state => window.browserRuntimeEvents.push(state)); true");
 }
 
 async function stopApp() {
-  socket?.close();
+  for (const socket of sockets) socket.close();
+  sockets.clear();
   if (child?.exitCode === null) child.kill();
   await exited;
-  socket = undefined;
   child = undefined;
 }
 
-async function ipc(channel, ...args) {
-  const response = await evaluate(
+async function invokeIn(renderer, channel, ...args) {
+  const response = await renderer(
     `window.__TAURI_INTERNALS__.invoke('openbot_ipc', ${JSON.stringify({ channel, args })})`
       + ".then(value => ({ value }), error => ({ error: String(error) }))",
   );
@@ -132,6 +150,7 @@ async function ipc(channel, ...args) {
   return response.value;
 }
 
+const ipc = (channel, ...args) => invokeIn(evaluate, channel, ...args);
 const browser = (channel, ...args) => ipc(`browser:${channel}`, ...args);
 const admin = (channel, payload) => ipc(`agent:admin:${channel}`, { serverId: "local", payload });
 
@@ -199,9 +218,9 @@ try {
   const expanded = { x: 2, y: 70, width: 904, height: 625 };
   await browser("set-visible", { visible: true, target: "main", bounds: sidebar });
   assert.equal((await getFirst()).environment.viewport.width, 640);
-  await until(() => hits.find(({ url }) => url === "/viewport?width=640&height=480"), "the native sidebar size");
+  const inlinePage = await until(() => viewportHit(0, 640, 480), "the native sidebar size");
   await browser("set-visible", { visible: true, target: "main", bounds: expanded });
-  await until(() => hits.find(({ url }) => url === "/viewport?width=904&height=625"), "the resized native page area");
+  await until(() => viewportHit(0, 904, 625), "the resized native page area");
   await browser("set-visible", { visible: false, target: "picture-in-picture" });
   await assert.rejects(browser("set-visible", { visible: true, target: "picture-in-picture" }), /unavailable/);
   await assert.rejects(browser("set-visible", { visible: true, bounds: { ...sidebar, height: "480" } }), /Invalid browser bound: height/);
@@ -216,6 +235,47 @@ try {
   assert.equal((await getFirst()).url, `${origin}/first`);
   assert.equal((await getFirst()).environment.viewport.height, sidebar.height);
   assert.equal(hits.filter(({ pathname }) => pathname === "/first").length, 1);
+
+  const beforeDetach = hits.length;
+  await evaluate("window.browserWindowEvents = []; window.openbot.browser.onWindowEvent(event => window.browserWindowEvents.push(event)); true");
+  await assert.rejects(browser("window-action", { type: "activate", tabId: first.id }), /unavailable/);
+  const windowBounds = await browser("window-open", { x: 40, y: 50, width: 780, height: 580 });
+  assert(windowBounds.width >= 480 && windowBounds.height >= 360);
+  assert.deepEqual(await browser("window-open"), windowBounds);
+  await browser("window-focus");
+  const isDetached = (url) => /tauri\.localhost\/browser-window\.html$/.test(url);
+  const detached = await connectTarget(isDetached, "the upstream browser window renderer");
+  await until(() => detached("Boolean(window.openbot?.browser?.getWindowModel)"), "the detached browser preload");
+  await detached("window.windowModels = []; window.openbot.browser.onWindowModel(model => window.windowModels.push(model)); true");
+  await assert.rejects(invokeIn(detached, "browser:window-close"), /unavailable/);
+  await assert.rejects(invokeIn(detached, "browser:set-visible", { visible: true, target: "main", bounds: sidebar }), /unavailable/);
+  await assert.rejects(invokeIn(detached, "agent:list", { serverId: "local", payload: null }), /unavailable/);
+  const model = {
+    tabs: await browser("list-tabs"), activeTabId: first.id, details: [], history: [],
+    canReopen: false, canCloseTabs: true, liveViewTabId: null, liveViewClipboard: false, shortcuts: "pc",
+  };
+  await browser("window-model-publish", model);
+  await until(() => detached(`window.windowModels.some(model => model.activeTabId === ${JSON.stringify(first.id)})`), "the window-scoped model event");
+  assert.equal(await detached("window.openbot.browser.getWindowModel().then(model => model.activeTabId)"), first.id);
+  const detachedPage = await until(async () => {
+    const { width, height } = (await getFirst()).environment.viewport;
+    return width !== sidebar.width && viewportHit(beforeDetach, width, height);
+  }, "the detached renderer's native page bounds");
+  assert.equal(detachedPage.get("document"), inlinePage.get("document"));
+  await invokeIn(detached, "browser:window-action", { type: "activate", tabId: first.id });
+  await until(() => evaluate("window.browserWindowEvents.some(event => event.type === 'action' && event.action.type === 'activate')"), "the main-window action event");
+  const beforeDock = hits.length;
+  await detached("setTimeout(() => void window.openbot.browser.dockWindow(), 50); true");
+  await until(() => evaluate("window.browserWindowEvents.some(event => event.type === 'dock')"), "the dock event");
+  await until(async () => !(await listTargets()).some(({ url }) => isDetached(url)), "the docked window to close");
+  await browser("set-visible", { visible: true, target: "main", bounds: sidebar });
+  assert.equal((await getFirst()).environment.viewport.width, sidebar.width);
+  const dockedPage = await until(() => viewportHit(beforeDock, sidebar.width, sidebar.height), "the docked native page bounds");
+  assert.equal(dockedPage.get("document"), inlinePage.get("document"));
+  await browser("window-open", windowBounds);
+  await connectTarget(isDetached, "the reopened detached renderer");
+  await browser("window-close");
+  await until(async () => !(await listTargets()).some(({ url }) => isDetached(url)), "the detached window to close on request");
   await browser("set-visible", { visible: false });
 
   const navigate = (target) => browser("navigate", { tabId: first.id, ...target });

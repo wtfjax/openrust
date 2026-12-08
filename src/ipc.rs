@@ -124,7 +124,7 @@ impl Backend {
         }
     }
 
-    pub fn handle(&self, channel: &str, args: Vec<Value>) -> Result<Value, String> {
+    pub fn handle(&self, channel: &str, args: Vec<Value>, renderer: &str) -> Result<Value, String> {
         let first = self
             .seen
             .lock()
@@ -138,7 +138,7 @@ impl Backend {
         let arg = args.into_iter().next().unwrap_or(Value::Null);
         // A handler that panics answers with an error instead of leaving the interface waiting.
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.dispatch(channel, arg.clone())
+            self.dispatch(channel, arg.clone(), renderer)
         }))
         .unwrap_or_else(|_| Err(format!("OpenRust could not finish {channel}.")));
         if first || result.is_err() {
@@ -156,6 +156,7 @@ impl Backend {
                 )
                 || (channel == "agent:channels:command"
                     && arg.get("payload").unwrap_or(&arg)["type"] == "send")
+                || channel.starts_with("browser:window-")
             {
                 let outcome = if result.is_ok() { "" } else { " -> ERR" };
                 self.log(&format!("[ipc] {channel} [redacted]{outcome}"));
@@ -170,7 +171,7 @@ impl Backend {
         result
     }
 
-    fn dispatch(&self, channel: &str, arg: Value) -> Result<Value, String> {
+    fn dispatch(&self, channel: &str, arg: Value, renderer: &str) -> Result<Value, String> {
         // Scoped requests arrive as { serverId, payload }; OpenRust is a single local server.
         let payload = match &arg {
             Value::Object(o)
@@ -181,6 +182,11 @@ impl Backend {
             _ => arg.clone(),
         };
         let server = arg.get("serverId");
+        #[cfg(windows)]
+        if renderer.starts_with("browser-window-") {
+            return crate::browser_runtime::handle(self, channel, &payload, server, renderer)
+                .unwrap_or_else(|| Err("IPC is unavailable in this window.".into()));
+        }
         if let Some(result) = crate::maintenance::handle(self, channel) {
             return result;
         }
@@ -312,7 +318,9 @@ impl Backend {
             return result;
         }
         #[cfg(windows)]
-        if let Some(result) = crate::browser_runtime::handle(self, channel, &payload, server) {
+        if let Some(result) =
+            crate::browser_runtime::handle(self, channel, &payload, server, renderer)
+        {
             return result;
         }
         if let Some(result) = crate::browser_profiles::handle(&self.ob, channel, &payload) {
@@ -396,7 +404,8 @@ pub async fn openbot_ipc(
         .await
         .map_err(|error| error.to_string())?;
     }
-    tauri::async_runtime::spawn_blocking(move || backend.handle(&channel, args))
+    let renderer = webview.label().to_owned();
+    tauri::async_runtime::spawn_blocking(move || backend.handle(&channel, args, &renderer))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -427,7 +436,15 @@ fn terminal_webview_allowed(webview: &tauri::Webview) -> bool {
 }
 
 #[tauri::command]
-pub fn openrust_log(state: tauri::State<'_, Arc<Backend>>, level: String, text: String) {
+pub fn openrust_log(
+    state: tauri::State<'_, Arc<Backend>>,
+    webview: tauri::Webview,
+    level: String,
+    text: String,
+) {
+    if webview.label() != "main" {
+        return;
+    }
     state.log(&format!(
         "[renderer:{level}] {}",
         crate::providers::short(&text, 600)

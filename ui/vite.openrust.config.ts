@@ -143,10 +143,12 @@ export default defineConfig({
     target: "es2022",
     chunkSizeWarningLimit: 10_000,
     rolldownOptions: {
-      input: { index: resolve(__dirname, "src/renderer/index.html") },
-      // Everything the interface needs at startup goes into one file: the
-      // webview then makes a handful of requests instead of ~500.
-      output: { codeSplitting: { groups: [{ name: "app", tags: ["$initial"] }] } },
+      input: {
+        index: resolve(__dirname, "src/renderer/index.html"),
+        browserWindow: resolve(__dirname, "src/renderer/browser-window.html"),
+      },
+      // Bundle the startup graph without loading the main interface in the detached window.
+      output: { codeSplitting: { groups: [{ name: "app", tags: ["$initial"], entriesAware: true }] } },
     },
   },
 });

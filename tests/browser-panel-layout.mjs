@@ -7,8 +7,8 @@ const upstream = resolve(import.meta.dir, "../upstream");
 const plugin = browserPanelLayout();
 const files = [
   ["packages/ui/src/features/browser/BrowserFullView.tsx", /props\.onSurface\(shown \? \(inline \? nativePage : surfaceElement\)/],
-  ["src/renderer/src/features/conversation/BrowserFullViewAdapter.tsx", /inlineNativeDock=.+kind === "local".+[\s\S]+overlay=\{false\}/],
-  ["src/renderer/src/features/conversation/conversation-scope.ts", /const browserCanDetach = \(\) =>\s*!props\.runtime && props\.server\?\.kind === "remote"/],
+  ["src/renderer/src/features/conversation/BrowserFullViewAdapter.tsx", /canEnterPip=\{props\.server\?\.kind === "remote" && browserCanDetach\(\)\}[\s\S]+canOpenWindow=\{browserCanDetach\(\)\}[\s\S]+inlineNativeDock=.+kind === "local".+[\s\S]+overlay=\{false\}/],
+  ["src/renderer/src/features/browser/browser-window.tsx", /^import "@openbot-preload";/],
 ];
 
 for (const [relative, expected] of files) {
