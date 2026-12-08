@@ -273,6 +273,14 @@ pub fn run_turn(input: &TurnInput, sink: &mut dyn FnMut(Ev), cancel: &Cancel) ->
 }
 
 fn run_provider(input: &TurnInput, sink: &mut dyn FnMut(Ev), cancel: &Cancel) -> TurnResult {
+    if let Some(store) = input.store
+        && let Some(selection) = crate::custom_providers::selection(store, input.agent)?
+    {
+        return openai::run_custom(input, &selection, sink, cancel);
+    }
+    if input.agent.provider == "pi" {
+        return Err("Choose an available custom endpoint model for Pi.".into());
+    }
     let d = def(&input.agent.provider);
     let key = crate::provider_admin::launch_key(input.store, &input.agent.provider);
     let redact = |text: String| match key.as_deref() {

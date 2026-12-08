@@ -147,8 +147,9 @@ pub fn launch_key(store: Option<&Store>, provider: &str) -> Option<String> {
 
 pub fn status(store: &Store, detected: &crate::detect::Shared) -> Value {
     let mut status = crate::status::status(detected);
+    let models = crate::custom_providers::model_choices(store);
     if let Some(rows) = status["providers"].as_array_mut() {
-        for row in rows {
+        for row in rows.iter_mut() {
             if row["state"] == "available"
                 && row["id"]
                     .as_str()
@@ -157,6 +158,27 @@ pub fn status(store: &Store, detected: &crate::detect::Shared) -> Value {
                 row["apiKeyInUse"] = json!(true);
             }
         }
+        for provider in ["opencode", "pi"] {
+            if !models.iter().any(|model| model["provider"] == provider) {
+                continue;
+            }
+            if let Some(row) = rows.iter_mut().find(|row| row["id"] == provider) {
+                if row["state"] != "available" {
+                    row["state"] = json!("available");
+                    row["message"] = Value::Null;
+                }
+            } else {
+                rows.push(json!({
+                    "id": provider, "displayName": "Pi", "state": "available",
+                    "version": null, "message": null, "email": null,
+                }));
+            }
+        }
+    }
+    if !models.is_empty() && status["phase"] == "blocked" {
+        status["phase"] = json!("ready");
+        status["capabilities"]["chat"] = json!("ready");
+        status["message"] = Value::Null;
     }
     status
 }
@@ -207,6 +229,9 @@ pub fn handle(
     scope: &Value,
     p: &Value,
 ) -> Option<Result<Value, String>> {
+    if let Some(result) = crate::custom_providers::handle(b, channel, scope, p) {
+        return Some(result);
+    }
     let local = || -> Result<(), String> {
         if scope
             .get("serverId")

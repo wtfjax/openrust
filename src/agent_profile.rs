@@ -117,7 +117,7 @@ fn new_agent(b: &Backend) -> Result<Agent, String> {
     let setup = crate::prefs::setup_state(&b.store);
     let provider = setup["preferredProvider"].as_str().unwrap_or("claude");
     let hidden = crate::model_visibility::hidden(&b.store);
-    let choices = crate::status::models(&b.detected);
+    let choices = crate::status::models_with_custom(&b.detected, &b.store);
     let models = choices
         .as_array()
         .into_iter()

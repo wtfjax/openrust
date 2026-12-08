@@ -175,3 +175,11 @@ pub fn models(shared: &Shared) -> Value {
     }
     Value::Array(out)
 }
+
+pub fn models_with_custom(shared: &Shared, store: &crate::store::Store) -> Value {
+    let mut result = models(shared);
+    if let Some(models) = result.as_array_mut() {
+        models.extend(crate::custom_providers::model_choices(store));
+    }
+    result
+}

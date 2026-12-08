@@ -233,7 +233,7 @@ fn platform() -> &'static str {
 
 /// Every model the installed providers offer, before the picker hides any.
 fn all_models(b: &crate::ipc::Backend) -> Vec<Value> {
-    match crate::status::models(&b.detected) {
+    match crate::status::models_with_custom(&b.detected, &b.store) {
         Value::Array(models) => models,
         _ => vec![],
     }

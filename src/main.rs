@@ -24,6 +24,7 @@ mod channels;
 mod cli;
 mod context;
 mod conversation_reads;
+mod custom_providers;
 mod detect;
 mod external_links;
 mod host_settings;

@@ -124,6 +124,7 @@ impl Backend {
         .unwrap_or_else(|_| Err(format!("OpenRust could not finish {channel}.")));
         if first || result.is_err() {
             if crate::provider_admin::contains_secret(channel)
+                || crate::custom_providers::contains_secret(channel)
                 || crate::message_links::contains_secret(channel)
                 || channel.starts_with("servers:mcp:")
             {

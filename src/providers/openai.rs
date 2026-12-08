@@ -50,14 +50,119 @@ pub fn run(
     let resp = req
         .send(body.to_string().as_bytes())
         .map_err(|e| format!("Falha ao chamar {base}: {e}"))?;
-    let reader = std::io::BufReader::new(resp.into_body().into_reader());
+    read_stream(resp.into_body(), sink, cancel, false)
+}
+
+pub(crate) fn run_custom(
+    input: &TurnInput,
+    selection: &crate::custom_providers::Selection,
+    sink: &mut dyn FnMut(Ev),
+    cancel: &Cancel,
+) -> TurnResult {
+    if cancel.is_cancelled() {
+        return Err("Cancelado.".into());
+    }
+    let mut endpoint =
+        url::Url::parse(&selection.base_url).map_err(|_| "The base URL is not a URL.")?;
+    endpoint.set_fragment(None);
+    endpoint
+        .path_segments_mut()
+        .map_err(|_| "The base URL is not a URL.")?
+        .pop_if_empty()
+        .push("chat")
+        .push("completions");
+    let mut body =
+        json!({"model": selection.model, "stream": true, "messages": build_messages(input)});
+    if let Some(max) = selection.max_output {
+        body["max_tokens"] = json!(max);
+    }
+    if let Some(effort) = &selection.reasoning_effort {
+        body["reasoning_effort"] = json!(effort);
+    }
+    let client: ureq::Agent = ureq::Agent::config_builder()
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .timeout_connect(Some(std::time::Duration::from_secs(15)))
+        .timeout_recv_body(Some(std::time::Duration::from_secs(180)))
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .provider(ureq::tls::TlsProvider::NativeTls)
+                .build(),
+        )
+        .build()
+        .into();
+    let mut request = client.post(endpoint.as_str());
+    if !selection
+        .credentials
+        .headers
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+    {
+        request = request.header("Content-Type", "application/json");
+    }
+    if let Some(key) = &selection.credentials.api_key
+        && !selection
+            .credentials
+            .headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+    {
+        request = request.header("Authorization", format!("Bearer {key}"));
+    }
+    for (name, value) in &selection.credentials.headers {
+        request = request.header(name.as_str(), value.as_str());
+    }
+    let response = request
+        .send(body.to_string().as_bytes())
+        .map_err(|_| "The custom endpoint request failed.")?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "The custom endpoint returned HTTP {}.",
+            response.status().as_u16()
+        ));
+    }
+    // Do not propagate remote error bodies, which may include request credentials.
+    let secrets = selection
+        .credentials
+        .api_key
+        .iter()
+        .chain(selection.credentials.headers.iter().map(|(_, value)| value))
+        .filter(|secret| secret.len() >= 8)
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    let redact = |text: String| {
+        secrets
+            .iter()
+            .fold(text, |text, secret| text.replace(secret, "[redacted]"))
+    };
+    let mut guarded_sink = |event| {
+        sink(match event {
+            Ev::Text(text) => Ev::Text(redact(text)),
+            Ev::Thought(text) => Ev::Thought(redact(text)),
+            other => other,
+        })
+    };
+    read_stream(response.into_body(), &mut guarded_sink, cancel, true).map(redact)
+}
+
+fn read_stream(
+    body: ureq::Body,
+    sink: &mut dyn FnMut(Ev),
+    cancel: &Cancel,
+    custom: bool,
+) -> TurnResult {
+    let reader = std::io::BufReader::new(body.into_reader());
     let mut text = String::new();
     let mut in_think = false;
     for line in reader.lines() {
         if cancel.is_cancelled() {
             return Err("Cancelado.".into());
         }
-        let Ok(line) = line else { break };
+        let line = match line {
+            Ok(line) => line,
+            Err(_) if custom => return Err("The custom endpoint response was interrupted.".into()),
+            Err(_) => break,
+        };
         let Some(data) = line.strip_prefix("data:") else {
             continue;
         };
@@ -69,6 +174,9 @@ pub fn run(
             continue;
         };
         if let Some(err) = v.get("error") {
+            if custom {
+                return Err("The custom endpoint rejected this request.".into());
+            }
             return Err(err["message"]
                 .as_str()
                 .unwrap_or("erro do endpoint")
@@ -138,4 +246,100 @@ pub fn list_models(base: &str, timeout_ms: u64) -> Option<Vec<String>> {
             .filter_map(|m| m["id"].as_str().map(String::from))
             .collect(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::custom_providers::{Credentials, Selection};
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn custom_endpoint_sends_configured_model_and_streams_reply() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let fixture = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(8);
+            let (socket, _) = loop {
+                match listener.accept() {
+                    Ok(socket) => break socket,
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::WouldBlock
+                            && Instant::now() < deadline =>
+                    {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(error) => panic!("The fixture got no request: {error}"),
+                }
+            };
+            socket.set_nonblocking(false).unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut stream = std::io::BufReader::new(socket);
+            let mut path = String::new();
+            stream.read_line(&mut path).unwrap();
+            assert_eq!(
+                path.trim_end(),
+                "POST /v1/chat/completions?fixture=1 HTTP/1.1"
+            );
+            let mut length = None;
+            let mut identity = false;
+            let mut authorization = false;
+            loop {
+                let mut line = String::new();
+                assert!(stream.read_line(&mut line).unwrap() != 0);
+                if line == "\r\n" {
+                    break;
+                }
+                let (name, value) = line.trim_end().split_once(':').unwrap();
+                match name.to_ascii_lowercase().as_str() {
+                    "content-length" => length = Some(value.trim().parse::<usize>().unwrap()),
+                    "x-fixture" => identity = value.trim() == "fixture-header",
+                    "authorization" => authorization = value.trim() == "Bearer fixture-key",
+                    _ => {}
+                }
+            }
+            assert!(identity && authorization);
+            let mut body = vec![0; length.unwrap()];
+            stream.read_exact(&mut body).unwrap();
+            let body: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(body["model"], "one@2026");
+            assert_eq!(body["max_tokens"], 512);
+            assert_eq!(body["reasoning_effort"], "low");
+            let body = "data: {\"choices\":[{\"delta\":{\"content\":\"local reply\"}}]}\n\ndata: [DONE]\n\n";
+            write!(stream.get_mut(), "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        });
+        let agent = crate::store::Agent {
+            provider: "pi".into(),
+            ..Default::default()
+        };
+        let input = TurnInput {
+            agent: &agent,
+            store: None,
+            prompt: "Hello".into(),
+            history: vec![],
+            mcp_exe: None,
+            attachments: vec![],
+            lane: None,
+            turn_id: String::new(),
+            compact: false,
+        };
+        let settings = Selection {
+            base_url: format!("http://{address}/v1?fixture=1"),
+            model: "one@2026".into(),
+            max_output: Some(512),
+            reasoning_effort: Some("low".into()),
+            credentials: Credentials {
+                api_key: Some("fixture-key".into()),
+                headers: vec![("X-Fixture".into(), "fixture-header".into())],
+            },
+        };
+        let result = run_custom(&input, &settings, &mut |_| {}, &Cancel::default());
+        fixture.join().unwrap();
+        assert_eq!(result.unwrap(), "local reply");
+    }
 }
