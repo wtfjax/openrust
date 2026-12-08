@@ -31,7 +31,21 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
         }
         "app:list-external-link-browsers" => Ok(browsers()),
         "agent:get-status" => Ok(crate::status::status(&b.detected)),
-        "agent:list-models" => Ok(crate::status::models(&b.detected)),
+        "agent:list-models" => Ok(Value::Array(crate::model_visibility::picker(
+            &b.store,
+            all_models(b),
+            crate::store::now_ms() as f64,
+        ))),
+        "host-admin:get-model-visibility" | "host-admin:set-model-visibility" => {
+            let result = crate::model_visibility::handle(&b.store, &all_models(b), channel, p)?;
+            if channel.starts_with("host-admin:set") && result.is_ok() {
+                // notifyProviderSettingsChanged: the pickers read the models again.
+                b.ob.event(
+                    json!({ "type": "status", "status": crate::status::status(&b.detected) }),
+                );
+            }
+            result
+        }
         "app:get-sent-message-stats" => Ok(json!({ "firstSentAt": Value::Null, "sentCount": 0 })),
 
         // OpenBot's cloud services (accounts, credits, hosted and team servers,
@@ -225,4 +239,12 @@ fn open_url(url: &str) -> Result<Value, String> {
     #[cfg(all(unix, not(target_os = "macos")))]
     let r = std::process::Command::new("xdg-open").arg(url).spawn();
     r.map(|_| Value::Null).map_err(|e| e.to_string())
+}
+
+/// Every model the installed providers offer, before the picker hides any.
+fn all_models(b: &crate::ipc::Backend) -> Vec<Value> {
+    match crate::status::models(&b.detected) {
+        Value::Array(models) => models,
+        _ => vec![],
+    }
 }

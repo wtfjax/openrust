@@ -116,7 +116,11 @@ impl Backend {
             }
         }
         let arg = args.into_iter().next().unwrap_or(Value::Null);
-        let result = self.dispatch(channel, arg.clone());
+        // A handler that panics answers with an error instead of leaving the interface waiting.
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.dispatch(channel, arg.clone())
+        }))
+        .unwrap_or_else(|_| Err(format!("OpenRust could not finish {channel}.")));
         if first || result.is_err() {
             let shown = crate::providers::short(&arg.to_string(), 160);
             match &result {

@@ -25,6 +25,7 @@ mod mcp;
 mod memories;
 mod memory;
 mod message_marks;
+mod model_visibility;
 mod notification_rules;
 mod ob;
 mod paths;

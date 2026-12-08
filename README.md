@@ -145,11 +145,11 @@ openrust agents
 
 | | |
 |---|---|
-| Canais IPC do OpenBot respondidos em Rust | **340 de 1004 (34%)** |
+| Canais IPC do OpenBot respondidos em Rust | **342 de 1004 (34%)** |
 | Fase atual | **Fase 2 de 4: portar o backend, canal por canal** |
 | Interface | 100% a original do OpenBot (SolidJS), sem telas inventadas |
 | Backend em Node/Electron restante | nenhum: o que não foi portado cai num backend de pré-visualização vazio, só para a tela abrir |
-| Testes automáticos | 91 testes em Rust (`cargo test`), mais unidades conferidas com o rust-anything ([docs/PORTED.md](docs/PORTED.md)) |
+| Testes automáticos | 94 testes em Rust (`cargo test`), mais unidades conferidas com o rust-anything ([docs/PORTED.md](docs/PORTED.md)) |
 | Plataforma testada | Windows 11 (WebView2). Linux e macOS compilam pelo Tauri, mas ainda não foram testados |
 
 ### As fases do projeto
@@ -185,7 +185,7 @@ openrust agents
 | `events`, `routine-feed`, `routine-results` | 19 | 0 | completos |
 | `storage` | 6 | 7 | uso, disco, apagar, limpar, abrir |
 | `servers` | 7 | 48 | só o servidor "Local"; faltam servidores MCP configuráveis e servidores de equipe |
-| `host-admin` | 36 | 18 | personalidade, fuso, memória, limites de turnos e de agentes, aprendizado, cache e compactação do Claude, variáveis dos provedores, créditos de mídia, alertas da máquina, acesso e auditoria; faltam identidade, atualização, voz, sinal e quais modelos aparecem |
+| `host-admin` | 38 | 16 | personalidade, fuso, memória, limites de turnos e de agentes, aprendizado, cache e compactação do Claude, variáveis dos provedores, quais modelos aparecem, créditos de mídia, alertas da máquina, acesso e auditoria; faltam identidade, atualização, voz e sinal |
 | `provider-admin` | 1 | 43 | contas e pools de provedores não começados |
 | `messaging` (Slack, Discord, Telegram, WhatsApp…) | 4 | 60 | não começado (Fase 3) |
 | `browser`, `browser-dock` (navegador embutido) | 4 | 42 | não começado (Fase 3) |
@@ -217,7 +217,7 @@ A lista canal por canal, com cada canal que falta, está em [docs/COVERAGE.md](d
 | Skills e Loja | catálogo real do OpenBot (29 agentes, 41 skills, 259 apps), instalar agentes e skills | `marketplace.rs`, `skills.rs` |
 | Notificações | regras do OpenBot: tipos de aviso padrão, exceções por servidor e por agente (nível, dispositivos, silenciar), ligadas aos níveis antigos da barra lateral nos dois sentidos | `notification_rules.rs`, `sidebar.rs` |
 | Perfis do navegador | perfis com nome e cor, proxies (socks5, http, https, com senha guardada pelo cofre do Windows), proxy por perfil, e qual navegador cada agente usa (compartilhado, sessão própria ou um perfil) | `browser_profiles.rs` |
-| Configurações do servidor | tópicos ao mesmo tempo no servidor inteiro (com a mesma fila justa do OpenBot: mensagem de pessoa primeiro, depois a mais antiga), tópicos por agente, quantos agentes o servidor pode ter, revisão de memórias, aprendizado de habilidades, aprender com a navegação, conteúdo remoto nos chats, cache de prompt de 1 hora, configuração própria do Claude Code, tamanho de compactação por provedor, variáveis de ambiente do Claude e do Codex (valores sensíveis cifrados pelo cofre do Windows; `OPENAI_BASE_URL` leva o Codex a outro endereço), créditos de mídia e alertas da máquina | `host_settings.rs`, `server_admin.rs` |
+| Configurações do servidor | tópicos ao mesmo tempo no servidor inteiro (com a mesma fila justa do OpenBot: mensagem de pessoa primeiro, depois a mais antiga), tópicos por agente, quantos agentes o servidor pode ter, revisão de memórias, aprendizado de habilidades, aprender com a navegação, conteúdo remoto nos chats, cache de prompt de 1 hora, configuração própria do Claude Code, tamanho de compactação por provedor, variáveis de ambiente do Claude e do Codex (valores sensíveis cifrados pelo cofre do Windows; `OPENAI_BASE_URL` leva o Codex a outro endereço), créditos de mídia, alertas da máquina e quais modelos aparecem no seletor (a escolha padrão do OpenBot pelo catálogo models.dev do OpenCode, modelos ocultos, "novo", "antigo" e "mantido") | `host_settings.rs`, `server_admin.rs`, `model_visibility.rs` |
 | Configurações | preferências do app e de cada agente, padrões, personalidade, fuso, pastas extras e excluídas | `prefs.rs`, `agent_admin.rs`, `agent_folders.rs` |
 | App | bandeja, iniciar ao entrar, uma instância, GPU opcional, sem telemetria | `tray.rs`, `main.rs`, `app_channels.rs` |
 
@@ -232,8 +232,8 @@ Em ordem de prioridade:
    - esperas (`agent:cancel-wait`), links entre mensagens, aprovações de mídia e de créditos.
 2. **Falhas de provedor**: trocar de modelo também quando o provedor falha por outro motivo (login recusado,
    saldo gasto) e distribuir agentes entre várias contas do mesmo provedor (`provider-admin:*`).
-3. **Administração**: o resto de `host-admin:*` (identidade do servidor, atualização, voz, sinal, quais modelos
-   aparecem para cada provedor) e todo o `provider-admin:*` (contas e pools).
+3. **Administração**: o resto de `host-admin:*` (identidade do servidor, atualização, voz, sinal) e todo o
+   `provider-admin:*` (contas e pools).
 4. **Servidores MCP configuráveis** (`servers:mcp:*`) e manter o `codex app-server` e o processo ACP abertos
    entre turnos (hoje cada turno abre um processo novo).
 5. **Integrações (Fase 3)**: mensageiros, e-mail, navegador embutido, Computer Use, voz, cofre de senhas e
