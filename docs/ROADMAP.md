@@ -15,6 +15,7 @@ mas o recurso não faz nada de verdade. A lista desses canais aparece em `~/Open
 | Área | Canais | Onde |
 |---|---|---|
 | Agentes | `agent:list`, `create`, `update`, `delete` | `ob.rs` |
+| Perfil revisado, vozes e avisos de crédito | `agent:save-profile` grava o perfil revisado e a seção da barra lateral. Na criação, a primeira mensagem e o recibo do pedido entram na mesma transação. Reenviar o mesmo pedido conserva o agente salvo. `agent:set-voices` aplica ou limpa as preferências de voz por agente. `agent:read-credits-ask-muted` e `set-credits-ask-muted` consultam e atualizam o ajuste local de avisos. Salvar um perfil existente, atribuir a seção, repetir o pedido e alterar as preferências foram verificados pela WebView de teste. A geração de perfis, os serviços de voz e os créditos da nuvem continuam pendentes. | `agent_profile.rs`, `agent_settings.rs`, `server_admin.rs` |
 | Conversa | `agent:read-conversation`, `read-conversation-page`, `list-conversation-reads`, `mark-conversation-read`, `clear-context`, `delete-history` | `ob.rs` |
 | Fila e turnos | `agent:send-message`, `list-queue`, `cancel-queued-message`, `interrupt`; eventos `turn-started`, `turn-progress`, `turn-completed`, `conversation`, `queue-changed`, `agents-changed` | `ob.rs`, `runtime.rs` |
 | Provedores | `agent:get-status` (detecção real), `agent:list-models`; evento `status` | `status.rs`, `detect.rs` |

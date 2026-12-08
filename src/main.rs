@@ -9,6 +9,7 @@ mod agent_admin;
 mod agent_duplicate;
 mod agent_folders;
 mod agent_instructions;
+mod agent_profile;
 mod agent_settings;
 mod app_channels;
 mod attachments;

@@ -9,6 +9,7 @@
 use crate::ob::Ob;
 use crate::store::Agent;
 use serde_json::{Map, Value, json};
+use std::collections::HashSet;
 
 const GONE: &str = "The selected agent no longer exists.";
 const UNAVAILABLE: &str = "This setting is not available in the current provider session.";
@@ -75,8 +76,67 @@ fn agent_of(ob: &Ob, id: &str) -> Result<Agent, String> {
     ob.store.agent(id).ok_or_else(|| GONE.to_string())
 }
 
+/// `parseAgentVoiceChanges`: validate the entire batch before updating any agent.
+fn voice_updates(p: &Value) -> Result<Vec<Value>, String> {
+    const INVALID: &str = "Invalid agent voices.";
+    const LIVE: &[&str] = &[
+        "juniper", "maple", "spruce", "ember", "vale", "breeze", "arbor", "sol", "cove", "aube",
+        "bubbie", "haetsal", "hanul", "himari", "leher", "miko", "neer", "porto", "rindo", "rio",
+        "rivage", "selva", "sonna", "tinta", "viola",
+    ];
+    const SPOKEN: &[&str] = &["F1", "F2", "F3", "F4", "F5", "M1", "M2", "M3", "M4", "M5"];
+    let entries = p["agents"]
+        .as_array()
+        .filter(|entries| entries.len() <= 1000 && only_keys(p, &["agents"]))
+        .ok_or(INVALID)?;
+    let mut seen = HashSet::with_capacity(entries.len());
+    entries
+        .iter()
+        .map(|entry| {
+            if !only_keys(entry, &["agentId", "live", "spoken"])
+                || !nonempty(&entry["agentId"], 128)
+            {
+                return Err(INVALID.into());
+            }
+            let id = entry["agentId"].as_str().unwrap_or_default();
+            if !seen.insert(id) {
+                return Err(INVALID.into());
+            }
+            let mut update = Map::new();
+            for (key, field, voices) in [
+                ("live", "liveVoice", LIVE),
+                ("spoken", "spokenVoice", SPOKEN),
+            ] {
+                if let Some(value) = entry.get(key).filter(|v| !crate::js::is_undefined(v)) {
+                    if !value.is_null() && !value.as_str().is_some_and(|v| voices.contains(&v)) {
+                        return Err(INVALID.into());
+                    }
+                    update.insert(field.into(), value.clone());
+                }
+            }
+            if update.is_empty() {
+                return Err(INVALID.into());
+            }
+            update.insert("agentId".into(), json!(id));
+            Ok(Value::Object(update))
+        })
+        .collect()
+}
+
+fn set_voices(ob: &Ob, p: &Value) -> Result<Value, String> {
+    for update in voice_updates(p)? {
+        let id = update["agentId"].as_str().unwrap_or_default();
+        if ob.store.agent(id).is_none() {
+            return Err(format!("Unknown agent: {id}"));
+        }
+        ob.update_agent(&update, false)?;
+    }
+    Ok(Value::Null)
+}
+
 pub fn handle(ob: &Ob, channel: &str, p: &Value) -> Option<Result<Value, String>> {
     Some(match channel {
+        "agent:set-voices" => set_voices(ob, p),
         "agent:session-settings:read" => (|| {
             let id = p
                 .as_str()
@@ -137,6 +197,29 @@ pub fn handle(ob: &Ob, channel: &str, p: &Value) -> Option<Result<Value, String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn voice_updates_distinguish_missing_and_reset_fields() {
+        assert_eq!(
+            voice_updates(&json!({ "agents": [
+                { "agentId": "a", "live": "sonna" },
+                { "agentId": "b", "live": null, "spoken": "F3" }
+            ] }))
+            .unwrap(),
+            vec![
+                json!({ "agentId": "a", "liveVoice": "sonna" }),
+                json!({ "agentId": "b", "liveVoice": null, "spokenVoice": "F3" }),
+            ]
+        );
+        for invalid in [
+            json!({ "agents": [{ "agentId": "a" }] }),
+            json!({ "agents": [{ "agentId": "a", "spoken": "f3" }] }),
+            json!({ "agents": [{ "agentId": "a", "live": null, "unknown": true }] }),
+            json!({ "agents": [{ "agentId": "a", "live": null }, { "agentId": "a", "spoken": null }] }),
+        ] {
+            assert_eq!(voice_updates(&invalid), Err("Invalid agent voices.".into()));
+        }
+    }
 
     #[test]
     fn identity_and_snapshot() {

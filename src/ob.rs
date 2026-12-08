@@ -136,7 +136,8 @@ impl Ob {
             "threadId": public_thread(a),
             "workspacePath": a.workspace,
             "preview": preview,
-            "updatedAt": last.as_ref().map(|l| iso(l.created_at)),
+            "updatedAt": last.as_ref().map(|l| l.created_at)
+                .max(m.get("profileUpdatedAt").and_then(Value::as_i64)).map(iso),
             "avatarSeed": str_of(&m, "avatarSeed").filter(|s| valid_seed(s)).map(String::from).unwrap_or_else(|| a.id.clone()),
             "avatarHue": m.get("avatarHue").cloned().unwrap_or(Value::Null),
             "avatarUrl": crate::agent_duplicate::avatar_url(&a.id, &m),

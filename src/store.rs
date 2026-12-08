@@ -276,15 +276,16 @@ impl Store {
     }
 
     pub fn agent(&self, id: &str) -> Option<Agent> {
-        self.db()
-            .query_row(
-                &format!("SELECT {AGENT_COLS} FROM agents WHERE id=?1"),
-                [id],
-                row_agent,
-            )
-            .optional()
-            .ok()
-            .flatten()
+        Self::agent_in(&self.db(), id).ok().flatten()
+    }
+
+    pub(crate) fn agent_in(db: &Connection, id: &str) -> rusqlite::Result<Option<Agent>> {
+        db.query_row(
+            &format!("SELECT {AGENT_COLS} FROM agents WHERE id=?1"),
+            [id],
+            row_agent,
+        )
+        .optional()
     }
 
     pub fn agent_by_name(&self, name: &str) -> Option<Agent> {
@@ -295,7 +296,10 @@ impl Store {
     }
 
     pub fn insert_agent(&self, a: &Agent) -> rusqlite::Result<()> {
-        let db = self.db();
+        Self::insert_agent_in(&self.db(), a)
+    }
+
+    pub(crate) fn insert_agent_in(db: &Connection, a: &Agent) -> rusqlite::Result<()> {
         let pos: i64 = db
             .query_row("SELECT COALESCE(MAX(position),0)+1 FROM agents", [], |r| {
                 r.get(0)
@@ -416,11 +420,22 @@ impl Store {
 
     pub fn enqueue(&self, agent_id: &str, author: &str, kind: &str, content: &str) -> i64 {
         let db = self.db();
-        let _ = db.execute(
+        Self::enqueue_in(&db, agent_id, author, kind, content)
+            .unwrap_or_else(|_| db.last_insert_rowid())
+    }
+
+    pub(crate) fn enqueue_in(
+        db: &Connection,
+        agent_id: &str,
+        author: &str,
+        kind: &str,
+        content: &str,
+    ) -> rusqlite::Result<i64> {
+        db.execute(
             "INSERT INTO queue (agent_id, author, kind, content, created_at) VALUES (?1,?2,?3,?4,?5)",
             params![agent_id, author, kind, content, now_ms()],
-        );
-        db.last_insert_rowid()
+        )?;
+        Ok(db.last_insert_rowid())
     }
 
     pub fn queue(&self, agent_id: &str) -> Vec<QueueItem> {
@@ -521,11 +536,16 @@ impl Store {
     }
 
     pub fn set_setting(&self, key: &str, value: &str) {
-        let _ = self.db().execute(
+        let _ = Self::set_setting_in(&self.db(), key, value);
+    }
+
+    pub(crate) fn set_setting_in(db: &Connection, key: &str, value: &str) -> rusqlite::Result<()> {
+        db.execute(
             "INSERT INTO settings (key, value) VALUES (?1, ?2)
              ON CONFLICT(key) DO UPDATE SET value=excluded.value",
             params![key, value],
-        );
+        )?;
+        Ok(())
     }
 
     pub fn delete_setting(&self, key: &str) {

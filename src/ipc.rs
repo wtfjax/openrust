@@ -165,6 +165,9 @@ impl Backend {
         if let Some(result) = crate::agent_settings::handle(&self.ob, channel, &payload) {
             return result;
         }
+        if let Some(result) = crate::agent_profile::handle(self, channel, &payload) {
+            return result;
+        }
         if let Some(result) = crate::agent_instructions::handle(&self.store, channel, &payload) {
             return result;
         }

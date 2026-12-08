@@ -24,29 +24,34 @@ function rustSources(dir: string): string {
 }
 const rust = rustSources(join(root, "src"));
 const literals = new Set([...rust.matchAll(/"([a-z0-9][a-z0-9:._-]*)"/g)].map((m) => m[1]));
+// Some IPC requests multiplex several operations. A native handler can cover only a subset.
+const partial = new Map(
+  [...rust.matchAll(/^\s*\/\/ coverage-partial: ([a-z0-9][a-z0-9:._-]*) — (.+)$/gm)].map((m) => [m[1], m[2]]),
+);
 const defaults = Object.keys(JSON.parse(readFileSync(join(root, "ui/defaults.json"), "utf8")));
 for (const key of defaults) literals.add(key);
+const isPorted = (name: string) => literals.has(name) && !partial.has(name);
 
 const area = (name: string) => name.split(":")[0];
 const byArea = new Map<string, { done: string[]; missing: string[] }>();
 for (const { name } of channels) {
   const a = byArea.get(area(name)) ?? { done: [], missing: [] };
-  (literals.has(name) ? a.done : a.missing).push(name);
+  (isPorted(name) ? a.done : a.missing).push(name);
   byArea.set(area(name), a);
 }
 const total = channels.length;
-const done = channels.filter((c) => literals.has(c.name)).length;
+const done = channels.filter((c) => isPorted(c.name)).length;
 const rows = [...byArea.entries()].sort((a, b) => b[1].missing.length - a[1].missing.length);
 
 let md = `# Cobertura do port\n\nGerado por \`bun ui/coverage.ts\`. Conta os canais IPC do contrato do OpenBot\n`;
-md += `(\`packages/contracts/src/ipc-endpoints.ts\`) que o backend em Rust responde.\n\n`;
+md += `(\`packages/contracts/src/ipc-endpoints.ts\`) que o backend em Rust responde. A contagem é estática e exclui os canais marcados como parciais no código.\n\n`;
 md += `**${done} de ${total} canais (${Math.round((done / total) * 100)}%).**\n\n`;
 md += `| Área | Em Rust | Faltam |\n|---|---:|---:|\n`;
 for (const [name, a] of rows) md += `| \`${name}\` | ${a.done.length} | ${a.missing.length} |\n`;
 md += `\n## Canais que faltam\n`;
 for (const [name, a] of rows) {
   if (a.missing.length === 0) continue;
-  md += `\n### ${name}\n\n${a.missing.map((c) => `- \`${c}\``).join("\n")}\n`;
+  md += `\n### ${name}\n\n${a.missing.map((c) => `- \`${c}\`${partial.has(c) ? ` · parcial: ${partial.get(c)}` : ""}`).join("\n")}\n`;
 }
 writeFileSync(join(root, "docs/COVERAGE.md"), md);
 console.log(`${done}/${total} channels in Rust; ${rows.filter(([, a]) => a.missing.length).length} areas with gaps`);

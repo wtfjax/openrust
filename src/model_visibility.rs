@@ -498,7 +498,7 @@ fn default_shown(ids: &[String], r: &Releases) -> Vec<String> {
 // ---- saved choices --------------------------------------------------------------------------
 
 /// decodeHidden: the models hidden for each provider.
-fn hidden(store: &Store) -> HashMap<String, HashSet<String>> {
+pub(crate) fn hidden(store: &Store) -> HashMap<String, HashSet<String>> {
     let Some(v) = store
         .setting(KEY)
         .and_then(|s| serde_json::from_str::<Value>(&s).ok())

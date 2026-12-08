@@ -6,7 +6,7 @@
 //! channels yet, so the chats the sidebar orders are the agents.
 
 use crate::ob::Ob;
-use crate::store::now_ms;
+use crate::store::{Store, now_ms};
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
@@ -735,11 +735,19 @@ fn from_stored(v: &Value) -> Option<Layout> {
 }
 
 /// The version-2 file body.
-fn save(ob: &Ob, layout: &Layout) {
+fn setting_body(layout: &Layout) -> String {
     let body: Map<String, Value> = std::iter::once(("version".to_string(), json!(2)))
         .chain(layout.to_json().as_object().cloned().unwrap_or_default())
         .collect();
-    ob.store.set_setting(KEY, &Value::Object(body).to_string());
+    Value::Object(body).to_string()
+}
+
+fn save(ob: &Ob, layout: &Layout) {
+    ob.store.set_setting(KEY, &setting_body(layout));
+}
+
+pub(crate) fn save_in(db: &rusqlite::Connection, layout: &Layout) -> rusqlite::Result<()> {
+    Store::set_setting_in(db, KEY, &setting_body(layout))
 }
 
 fn commit(ob: &Ob, next: &Layout) {
@@ -780,6 +788,31 @@ pub fn mutate(ob: &Ob, action: &Action) -> Result<Value, String> {
         }
         None => Ok(current.to_json()),
     }
+}
+
+/// Holds the layout steady while the reviewed profile, assignment and receipt commit together.
+pub(crate) fn with_profile_assignment<T>(
+    ob: &Ob,
+    agent: &str,
+    section: Option<&str>,
+    operation: impl FnOnce(Option<&Layout>) -> Result<T, String>,
+) -> Result<(T, Value), String> {
+    let _queue = OPERATIONS.lock().unwrap_or_else(|e| e.into_inner());
+    let current = load(ob);
+    let next = apply(
+        &current,
+        &Action::Assign {
+            agent: agent.into(),
+            section: section.map(String::from),
+        },
+        &[agent.into()],
+    )?;
+    let result = operation(next.as_ref())?;
+    let layout = next.as_ref().unwrap_or(&current).to_json();
+    if next.is_some() {
+        ob.event(json!({ "type": "sidebar-layout-changed", "layout": layout }));
+    }
+    Ok((result, layout))
 }
 
 /// SidebarLayoutStore.removeAgent, when an agent is deleted.

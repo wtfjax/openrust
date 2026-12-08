@@ -5,6 +5,7 @@
 
 use crate::store::Store;
 use serde_json::{Value, json};
+use std::sync::Mutex;
 
 const ENVIRONMENT: &str = "provider-environment";
 const MEDIA_CREDITS: &str = "media-approval-credits";
@@ -21,6 +22,7 @@ const CODEX_ADDRESS: &str = "OPENAI_BASE_URL";
 const CODEX_PROVIDER: &str = "openbot_environment";
 
 const MEDIA_CREDITS_MAX: i64 = 100_000;
+static MEDIA_CREDITS_WRITES: Mutex<()> = Mutex::new(());
 const ALERT_LEVEL_MIN: i64 = 50;
 const ALERT_LEVEL_MAX: i64 = 99;
 
@@ -321,6 +323,9 @@ fn media_credits(store: &Store) -> Value {
 fn set_media_credits(store: &Store, p: &Value) -> Result<Value, String> {
     const INVALID: &str = "Invalid media approval credits.";
     let o = p.as_object().ok_or(INVALID)?;
+    let _guard = MEDIA_CREDITS_WRITES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let mut next = media_credits(store);
     for (key, valid) in [
         ("agents", Value::is_boolean as fn(&Value) -> bool),
@@ -386,6 +391,17 @@ pub fn handle(store: &Store, channel: &str, p: &Value) -> Option<Result<Value, S
         "host-admin:set-provider-environment" => set_environment(store, p),
         "host-admin:get-media-approval-credits" => Ok(media_credits(store)),
         "host-admin:set-media-approval-credits" => set_media_credits(store, p),
+        // CreditAsks for the machine's own person (setMuted(null, …) / mutedFor(null)): muting the
+        // credits ask turns off askWhenBlocked.
+        "agent:read-credits-ask-muted" => {
+            Ok(json!({ "muted": media_credits(store)["askWhenBlocked"] != true }))
+        }
+        "agent:set-credits-ask-muted" => match p["muted"].as_bool() {
+            Some(muted) => {
+                set_media_credits(store, &json!({ "askWhenBlocked": !muted })).map(|_| Value::Null)
+            }
+            None => Err("Invalid credits ask setting.".into()),
+        },
         "host-admin:get-machine-alerts" => Ok(alerts(store)),
         "host-admin:set-machine-alerts" => set_alerts(store, p),
         // localAccessServerId: OpenRust has no team server.
@@ -486,5 +502,32 @@ mod tests {
         let mut member = ok;
         member["responsibleMemberId"] = json!("m1");
         assert_eq!(set_alerts(&s, &member), Err(ALERT_MEMBER_INVALID.into()));
+    }
+
+    #[test]
+    fn credit_ask_muting_updates_the_local_media_preference() {
+        let s = Store::memory();
+        let read = || handle(&s, "agent:read-credits-ask-muted", &Value::Null);
+        let set = |muted| {
+            handle(
+                &s,
+                "agent:set-credits-ask-muted",
+                &json!({ "muted": muted }),
+            )
+        };
+
+        assert_eq!(read(), Some(Ok(json!({ "muted": false }))));
+        assert_eq!(set(json!(true)), Some(Ok(Value::Null)));
+        assert_eq!(media_credits(&s)["askWhenBlocked"], false);
+        assert_eq!(read(), Some(Ok(json!({ "muted": true }))));
+        assert_eq!(
+            set(json!("false")),
+            Some(Err("Invalid credits ask setting.".into()))
+        );
+        assert_eq!(read(), Some(Ok(json!({ "muted": true }))));
+
+        set_media_credits(&s, &json!({ "askWhenBlocked": true, "credits": 30 })).unwrap();
+        assert_eq!(read(), Some(Ok(json!({ "muted": false }))));
+        assert_eq!(media_credits(&s)["credits"], 30);
     }
 }

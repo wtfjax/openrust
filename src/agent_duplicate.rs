@@ -113,7 +113,7 @@ fn avatar_path(agent: &str, version: &str, mime: &str) -> PathBuf {
 }
 
 /// resolveAvatar.
-fn resolve(agent: &Agent) -> Option<(PathBuf, String, String)> {
+pub(crate) fn resolve(agent: &Agent) -> Option<(PathBuf, String, String)> {
     let (version, mime) = avatar_of(&crate::ob::meta(agent))?;
     Some((avatar_path(&agent.id, &version, &mime), mime, version))
 }
