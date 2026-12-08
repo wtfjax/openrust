@@ -93,6 +93,7 @@ mod usage_limits;
 mod workflow_answers;
 mod workflow_exports;
 mod workflow_folders;
+mod workflow_github;
 mod workflow_graph;
 mod workflow_runs;
 mod workflow_webhook_http;

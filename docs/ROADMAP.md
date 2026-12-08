@@ -85,6 +85,7 @@ mas o recurso não faz nada de verdade. A lista desses canais aparece em `~/Open
 | Histórico de canais | Envio de texto, respostas encadeadas, histórico paginado e exclusão por canal. Limpar o contexto preserva o histórico. Sessões de agentes, tarefas e escopos remotos seguem pendentes no lote. | `channels/history.rs` |
 | Exportação de fluxos | Arquivos de fluxo em formato portátil v1 e retenção local de imagem, áudio e vídeo. | `workflow_exports.rs` |
 | Webhooks de fluxos no Windows | `workflows:rotate-webhook-secret` cria ou troca a chave protegida pelo DPAPI. O receptor em `127.0.0.1` valida a assinatura OpenBot HMAC-SHA256 com a chave atual, conserva o endereço na rotação e encaminha eventos autenticados ao fluxo. A entrada pública por relay e assinaturas Standard Webhooks seguem pendentes. | `workflow_webhooks.rs`, `workflow_webhook_http.rs`, `workflow_runs.rs` |
+| Opções de repositório no Windows | `workflows:github-options` consulta etiquetas e responsáveis com a senha da credencial genérica `OpenRust/workflow-github` no Gerenciador de Credenciais do Windows. A senha deve ser um token com acesso de leitura ao repositório. O conector GitHub App, o catálogo e os servidores remotos seguem pendentes. | `workflow_github.rs` |
 
 ## Próximos passos
 
