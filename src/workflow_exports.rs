@@ -4,7 +4,7 @@ use crate::{attachments, ipc::Backend, store::Store, workflow_graph, workspace_f
 use base64::{engine::general_purpose::STANDARD, write::EncoderWriter};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;

@@ -36,7 +36,7 @@ pub(super) fn page(
         .map_err(db_error)?;
     let mut messages = statement
         .query_map(
-            params![id, before.unwrap_or(i64::MAX), PAGE_SIZE + 1],
+            params![id, before.unwrap_or(i64::MAX), PAGE_SIZE as i64 + 1],
             |row| row.get(0),
         )
         .map_err(db_error)?
