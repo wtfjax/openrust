@@ -816,6 +816,7 @@ mod tests {
             lane: None,
             turn_id: String::new(),
             compact: false,
+            text_only: false,
         }
     }
 

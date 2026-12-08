@@ -1735,6 +1735,7 @@ fn generate(
         lane: None,
         turn_id: String::new(),
         compact: false,
+        text_only: false,
     };
     crate::providers::run_turn(&input, &mut |_| {}, cancel).map_err(|e| {
         let e = js_trim(&e).to_string();

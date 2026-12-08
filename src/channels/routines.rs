@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 const GONE: &str = "This routine no longer exists.";
 const MAX_ROUTINES: i64 = 64;
-const MAX_RUNS: u64 = 100;
+const MAX_RUNS: i64 = 100;
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -368,7 +368,7 @@ fn test_run(store: &Store, channel_id: &str, id: &str, now: i64) -> Result<Value
     Ok(run)
 }
 
-fn list_runs(store: &Store, channel_id: &str, id: &str, limit: u64) -> Result<Value, String> {
+fn list_runs(store: &Store, channel_id: &str, id: &str, limit: i64) -> Result<Value, String> {
     documents(
         store,
         channel_id,
@@ -378,7 +378,7 @@ fn list_runs(store: &Store, channel_id: &str, id: &str, limit: u64) -> Result<Va
     )
 }
 
-fn limit(payload: &Value) -> Result<u64, String> {
+fn limit(payload: &Value) -> Result<i64, String> {
     let value = &payload["limit"];
     if value.is_null() {
         return Ok(50);
@@ -386,7 +386,7 @@ fn limit(payload: &Value) -> Result<u64, String> {
     value
         .as_f64()
         .filter(|number| number.fract() == 0.0 && (1.0..=MAX_RUNS as f64).contains(number))
-        .map(|number| number as u64)
+        .map(|number| number as i64)
         .ok_or_else(|| "Invalid routine history limit.".into())
 }
 

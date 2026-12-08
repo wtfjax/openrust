@@ -87,6 +87,7 @@ pub fn ask(args: &[String]) -> i32 {
         lane: None,
         turn_id: String::new(),
         compact: false,
+        text_only: false,
     };
     let mut out = std::io::stdout();
     let mut last_session = None;

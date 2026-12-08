@@ -3,7 +3,6 @@
 #[cfg(windows)]
 mod conpty;
 
-use serde_json::Value;
 
 pub fn is_request(channel: &str) -> bool {
     matches!(
