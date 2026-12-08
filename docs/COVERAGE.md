@@ -3,18 +3,18 @@
 Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 (`packages/contracts/src/ipc-endpoints.ts`) que o backend em Rust responde. A contagem é estática e exclui os canais marcados como parciais no código.
 
-**400 de 1004 canais (40%).**
+**412 de 1004 canais (41%).**
 
 | Área | Em Rust | Faltam |
 |---|---:|---:|
-| `messaging` | 3 | 61 |
+| `messaging` | 4 | 60 |
 | `servers` | 13 | 42 |
 | `provider-admin` | 3 | 41 |
 | `agent` | 168 | 36 |
 | `voice` | 0 | 34 |
-| `auth` | 5 | 30 |
-| `app` | 47 | 27 |
 | `browser` | 12 | 27 |
+| `app` | 48 | 26 |
+| `auth` | 9 | 26 |
 | `email` | 2 | 25 |
 | `host` | 3 | 18 |
 | `vault` | 0 | 17 |
@@ -26,9 +26,9 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 | `onepassword-connector` | 1 | 11 |
 | `password-managers` | 1 | 10 |
 | `hosted-servers` | 1 | 9 |
-| `update` | 3 | 9 |
 | `agent-import` | 0 | 9 |
 | `billing` | 0 | 8 |
+| `update` | 4 | 8 |
 | `crm` | 2 | 8 |
 | `instance-transfer` | 0 | 8 |
 | `browser-dock` | 0 | 7 |
@@ -39,17 +39,17 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 | `bitwarden-connector` | 1 | 6 |
 | `agent-templates` | 1 | 6 |
 | `skills` | 11 | 5 |
-| `provider-detection` | 0 | 5 |
 | `link-account` | 0 | 5 |
 | `hosted-sites` | 0 | 5 |
 | `license` | 0 | 5 |
-| `workflows` | 27 | 5 |
 | `custom-agents` | 1 | 4 |
 | `notifications` | 2 | 4 |
 | `custom-providers` | 1 | 3 |
 | `credits` | 3 | 3 |
 | `local-servers` | 0 | 3 |
+| `workflows` | 29 | 3 |
 | `background-processes` | 0 | 2 |
+| `provider-detection` | 3 | 2 |
 | `marketplace-agents` | 5 | 2 |
 | `shared` | 0 | 2 |
 | `storage` | 11 | 2 |
@@ -77,7 +77,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `messaging:connect-discord-guild`
 - `messaging:disconnect-discord-guild` · parcial: remove a credencial local, sem desvincular pelo relay do OpenBot.
 - `messaging:reconnect-discord-guild` · parcial: reinicia a sessão local sem renovar o vínculo pelo relay.
-- `messaging:add-discord-orchestrator`
 - `messaging:list-discord-roles` · parcial: consulta direta com bot configurado localmente, sem relay.
 - `messaging:get-telegram-overview` · parcial: estado vazio, sem integração local.
 - `messaging:connect-telegram-chat`
@@ -107,7 +106,7 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `messaging:host-disconnect` · parcial: somente Discord local, sem relay.
 - `messaging:host-reconnect` · parcial: somente Discord local, sem relay.
 - `messaging:host-set-enabled` · parcial: somente Discord local, sem relay.
-- `messaging:host-add-orchestrator`
+- `messaging:host-add-orchestrator` · parcial: cria um agente dedicado apenas para Discord no host local.
 - `messaging:host-get-discord-access` · parcial: somente servidor local.
 - `messaging:host-list-discord-roles` · parcial: somente servidor local, sem relay.
 - `messaging:host-set-discord-access` · parcial: somente servidor local.
@@ -221,16 +220,16 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 ### agent
 
 - `agent:get-analytics`
-- `agent:channels:list` · parcial: lista persistida, sem mensagens, tarefas ou threads de execução
-- `agent:channels:read` · parcial: abre as configurações do canal, sem histórico ou tarefas
-- `agent:channels:command` · parcial: salva, arquiva e restaura; falta a execução de conversas e tarefas
-- `agent:channels:delete-message`
-- `agent:channels:clear-context`
-- `agent:channels:delete-history`
+- `agent:channels:list` · parcial: inclui prévia e não lidas locais; faltam tarefas e sessões de agentes
+- `agent:channels:read` · parcial: pagina o histórico local; faltam tarefas e sessões de agentes
+- `agent:channels:command` · parcial: inclui mensagens de texto e leitura; faltam anexos e execução de tarefas
+- `agent:channels:delete-message` · parcial: remove do histórico local; faltam cópias em threads de agentes e servidores remotos
+- `agent:channels:clear-context` · parcial: marca o início do novo contexto local; falta encerrar as sessões dos agentes
+- `agent:channels:delete-history` · parcial: apaga o histórico local; faltam históricos das threads de agentes e servidores remotos
 - `agent:channels:compact-context`
 - `agent:channels:compact-availability`
-- `agent:generate-profile` · parcial: sessão local isolada com Claude, Codex e HTTP; ACP e servidores remotos pendentes
-- `agent:ask-side-question` · parcial: chat e tarefas locais com Claude, Codex e HTTP; ACP e servidores remotos pendentes
+- `agent:generate-profile` · parcial: sessão local isolada com Claude, Codex, HTTP e ACP. Pendem servidores remotos e controle sobre ferramentas internas de clientes ACP.
+- `agent:ask-side-question` · parcial: chat e tarefas locais com Claude, Codex, HTTP e ACP. Pendem servidores remotos e controle sobre ferramentas internas de clientes ACP.
 - `agent:save-skill-suggestion`
 - `agent:paste-message-link` · parcial: o encaminhamento de login do servidor de equipe fica desligado.
 - `agent:cancel-message-link` · parcial: o encaminhamento de login do servidor de equipe fica desligado.
@@ -294,47 +293,43 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `voice:stop-live`
 - `voice:live-event`
 
-### auth
+### browser
 
-- `auth:request-email-code`
-- `auth:verify-email-code`
-- `auth:update-name`
-- `auth:update-avatar`
-- `auth:update-chat-color`
-- `auth:create-mobile-connect`
-- `auth:cancel-mobile-connect`
-- `auth:get-mobile-connect-link`
-- `auth:create-mobile-connect-link`
-- `auth:revoke-mobile-connect-link`
-- `auth:list-mobile-connected-devices`
-- `auth:list-account-sessions`
-- `auth:revoke-account-session`
-- `auth:revoke-mobile-connected-device`
-- `auth:open-company-sign-in`
-- `auth:company-sign-in:get`
-- `auth:company-sign-in:test`
-- `auth:company-sign-in:cancel-test`
-- `auth:company-sign-in:set-enabled`
-- `auth:company-sign-in:remove`
-- `auth:company-sign-in:create-scim-token`
-- `auth:company-sign-in:revoke-scim-token`
-- `auth:accept-owner-transfer`
-- `auth:decline-owner-transfer`
-- `auth:answer-extension-sign-in-request`
-- `auth:deny-extension-sign-in-request`
-- `auth:unsnooze-extension-sign-in`
-- `auth:event`
-- `auth:owner-transfers-changed`
-- `auth:extension-sign-in-requests-changed`
+- `browser:take-control`
+- `browser:release-control`
+- `browser:answer-permission`
+- `browser:teach-start`
+- `browser:teach-stop`
+- `browser:set-visible` · parcial: painel lateral e expandido no Windows; janela destacada pendente
+- `browser:start-live-view`
+- `browser:stop-live-view`
+- `browser:live-view-event`
+- `browser:picture-in-picture-open`
+- `browser:picture-in-picture-dock`
+- `browser:picture-in-picture-hide`
+- `browser:picture-in-picture-event`
+- `browser:window-open`
+- `browser:window-close`
+- `browser:window-focus`
+- `browser:window-dock`
+- `browser:window-model-publish`
+- `browser:window-model-get`
+- `browser:window-action`
+- `browser:window-model-event`
+- `browser:window-event`
+- `browser:local-sign-in-open`
+- `browser:local-sign-in-finish`
+- `browser:http-sign-in-answer`
+- `browser:element-notes-change`
+- `browser:element-notes-take`
 
 ### app
 
 - `app:get-remote-network-route`
 - `app:set-remote-network-route`
-- `app:open-update-settings`
 - `app:open-chat-window` · parcial: abre conversas do servidor local; faltam os servidores remotos.
-- `app:open-email-window`
-- `app:open-dashboard-window`
+- `app:open-email-window` · parcial: abre a interface local; faltam os servidores remotos e o backend de e-mail.
+- `app:open-dashboard-window` · parcial: abre o painel do servidor local; faltam os servidores remotos.
 - `app:quit-shortcut-hint`
 - `app:set-provider-on`
 - `app:connect-provider`
@@ -357,35 +352,34 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `app:set-live-voice-account`
 - `app:sign-out-provider`
 
-### browser
+### auth
 
-- `browser:take-control`
-- `browser:release-control`
-- `browser:answer-permission`
-- `browser:teach-start`
-- `browser:teach-stop`
-- `browser:set-visible` · parcial: janela principal no Windows; picture-in-picture pendente
-- `browser:start-live-view`
-- `browser:stop-live-view`
-- `browser:live-view-event`
-- `browser:picture-in-picture-open`
-- `browser:picture-in-picture-dock`
-- `browser:picture-in-picture-hide`
-- `browser:picture-in-picture-event`
-- `browser:window-open`
-- `browser:window-close`
-- `browser:window-focus`
-- `browser:window-dock`
-- `browser:window-model-publish`
-- `browser:window-model-get`
-- `browser:window-action`
-- `browser:window-model-event`
-- `browser:window-event`
-- `browser:local-sign-in-open`
-- `browser:local-sign-in-finish`
-- `browser:http-sign-in-answer`
-- `browser:element-notes-change`
-- `browser:element-notes-take`
+- `auth:request-email-code`
+- `auth:verify-email-code`
+- `auth:create-mobile-connect`
+- `auth:cancel-mobile-connect`
+- `auth:get-mobile-connect-link`
+- `auth:create-mobile-connect-link`
+- `auth:revoke-mobile-connect-link`
+- `auth:list-mobile-connected-devices`
+- `auth:list-account-sessions`
+- `auth:revoke-account-session`
+- `auth:revoke-mobile-connected-device`
+- `auth:open-company-sign-in`
+- `auth:company-sign-in:get`
+- `auth:company-sign-in:test`
+- `auth:company-sign-in:cancel-test`
+- `auth:company-sign-in:set-enabled`
+- `auth:company-sign-in:remove`
+- `auth:company-sign-in:create-scim-token`
+- `auth:company-sign-in:revoke-scim-token`
+- `auth:accept-owner-transfer`
+- `auth:decline-owner-transfer`
+- `auth:answer-extension-sign-in-request`
+- `auth:deny-extension-sign-in-request`
+- `auth:unsnooze-extension-sign-in`
+- `auth:owner-transfers-changed`
+- `auth:extension-sign-in-requests-changed`
 
 ### email
 
@@ -578,18 +572,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `hosted-servers:restart`
 - `hosted-servers:create-server-claim`
 
-### update
-
-- `update:get-status` · parcial: estado da consulta de versões, sem fluxo de instalação.
-- `update:check` · parcial: consulta a versão estável publicada no GitHub, sem instalador integrado.
-- `update:download`
-- `update:install`
-- `update:cancel-scheduled-restart`
-- `update:restart-when-idle`
-- `update:cancel-idle-restart`
-- `update:restart-now`
-- `update:event` · parcial: emite mudanças da consulta, sem eventos de instalação.
-
 ### agent-import
 
 - `agent-import:choose`
@@ -612,6 +594,17 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `billing:request-plan-move`
 - `billing:get-details`
 - `billing:set-details`
+
+### update
+
+- `update:get-status` · parcial: estado da consulta de versões, sem fluxo de instalação.
+- `update:check` · parcial: consulta a versão estável publicada no GitHub, sem instalador integrado.
+- `update:download`
+- `update:install`
+- `update:cancel-scheduled-restart` · parcial: preserva o estado quando não há instalação agendada.
+- `update:restart-when-idle` · parcial: reabre o OpenRust em repouso, sem instalar versões publicadas.
+- `update:restart-now` · parcial: adianta apenas a reabertura do app já agendada.
+- `update:event` · parcial: emite mudanças da consulta, sem eventos de instalação.
 
 ### crm
 
@@ -709,14 +702,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `skills:choose-package`
 - `skills:submit`
 
-### provider-detection
-
-- `provider-detection:scan-model-servers`
-- `provider-detection:discover-models`
-- `provider-detection:get-settings`
-- `provider-detection:set-settings`
-- `provider-detection:scan-agents`
-
 ### link-account
 
 - `link-account:status`
@@ -740,14 +725,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `license:set-users`
 - `license:change-plan`
 - `license:set-renewal`
-
-### workflows
-
-- `workflows:export-file`
-- `workflows:rotate-webhook-secret`
-- `workflows:github-options`
-- `workflows:github-run-last-event`
-- `workflows:keep-picture`
 
 ### custom-agents
 
@@ -781,10 +758,21 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `local-servers:restart`
 - `local-servers:delete`
 
+### workflows
+
+- `workflows:rotate-webhook-secret`
+- `workflows:github-options`
+- `workflows:github-run-last-event`
+
 ### background-processes
 
 - `background-processes:list`
 - `background-processes:stop`
+
+### provider-detection
+
+- `provider-detection:scan-model-servers`
+- `provider-detection:discover-models`
 
 ### marketplace-agents
 

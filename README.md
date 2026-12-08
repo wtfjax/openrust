@@ -147,7 +147,7 @@ openrust agents
 
 | | |
 |---|---|
-| Canais IPC do OpenBot respondidos em Rust | **400 de 1004 (40%)** |
+| Canais IPC do OpenBot respondidos em Rust | **412 de 1004 (41%)** |
 | Fase atual | **Fase 2 de 4: portar o backend, canal por canal** |
 | Interface | 100% a original do OpenBot (SolidJS), sem telas inventadas |
 | Backend em Node/Electron restante | nenhum: o que não foi portado cai num backend de pré-visualização vazio, só para a tela abrir |
@@ -182,15 +182,15 @@ openrust agents
 | Área | Em Rust | Faltam | Situação |
 |---|---:|---:|---|
 | `agent` (agentes, conversa, fila, tarefas, rotinas, memórias, pastas, perguntas, anexos, notificações, perfis de navegador…) | 168 | 36 | conversa, esperas por rotinas, compactação, configuração de canais e limpeza de perfis no Windows; faltam execução em canais compartilhados, modelos de agente e voz |
-| `app` | 47 | 27 | informações, preferência de navegador externo, configuração inicial, status e lista de janelas de conversa; faltam ajustes avançados |
-| `workflows` | 27 | 5 | armazenamento, versões, pastas e o motor de execução completos |
+| `app` | 48 | 26 | informações, navegador externo, configuração inicial, status, janelas locais e acesso aos ajustes de versão; faltam ajustes avançados |
+| `workflows` | 29 | 3 | armazenamento, versões, pastas, execução, exportação portátil e retenção de mídia |
 | `skills` | 11 | 5 | instalar, remover, ligar/desligar, catálogo |
 | `events`, `routine-feed`, `routine-results` | 19 | 0 | completos |
 | `storage` | 11 | 2 | uso, disco, métricas da máquina, abrir a pasta do agente, biblioteca, painel de cartões local e limpeza |
 | `servers` | 13 | 42 | servidor local e MCP configurável; faltam OAuth e outras integrações |
 | `host-admin` | 38 | 16 | personalidade, fuso, memória, limites de turnos e de agentes, aprendizado, cache e compactação, variáveis dos provedores, modelos, créditos de mídia, alertas da máquina, acesso e auditoria; falta completar identidade remota, atualização, voz e sinal |
 | `provider-admin` | 3 | 41 | detecção local, chave por provedor e listagem de provedores personalizados; faltam contas, pools e administração remota |
-| `messaging` (Slack, Discord, Telegram, WhatsApp…) | 3 | 61 | configuração local de cargos, pausa do bot e recebimento de menções autorizadas no Discord; faltam respostas, vínculo pela interface e os demais mensageiros |
+| `messaging` (Slack, Discord, Telegram, WhatsApp…) | 4 | 60 | cargos, pausa do bot, agente dedicado e respostas a menções autorizadas no Discord local; faltam vínculo pela interface e os demais mensageiros |
 | `browser`, `browser-dock` (navegador embutido) | 12 | 34 | navegação, prévia e restauração de abas, perfis e limpeza no Windows; faltam proxies, automação e janelas separadas |
 | `voice` | 0 | 34 | não começado (Fase 3) |
 | `email` | 2 | 25 | não começado (Fase 3) |

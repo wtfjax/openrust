@@ -73,13 +73,16 @@ mas o recurso não faz nada de verdade. A lista desses canais aparece em `~/Open
 | Cargos do Discord | `messaging:get-discord-access` e `messaging:set-discord-access` leem e salvam os cargos permitidos. O comando `openrust discord-configure <id>` verifica o bot e o servidor diretamente no Discord e recebe o token pela entrada padrão. A visão geral, a consulta de cargos, a desconexão e os equivalentes `host-*` funcionam para a configuração local. O bot local pode ser pausado e só encaminha menções autorizadas pelos cargos e fluxos configurados. Faltam vínculo pela interface, servidores remotos, anexos, respostas e envio de resultados. | `messaging.rs` |
 | Links externos | Links HTTP(S) da interface e do chat respeitam o navegador externo selecionado. `app:choose-external-link-app` abre o seletor nativo. Se o aplicativo escolhido falhar ao iniciar, o app abre o navegador padrão e emite `app:external-link-fallback`. O encaminhamento de login de servidor de equipe fica desativado. | `external_links.rs`, `message_links.rs` |
 
-| Janelas de conversa | A lista e o evento refletem as janelas abertas. Abrir conversa local cria, restaura ou foca a janela existente. Falta abrir conversas remotas. | `chat_windows.rs` |
+| Janelas locais | Conversas, Dashboard e e-mail podem abrir em janelas secundárias que podem ser restauradas ou fechadas separadamente. A lista e o evento de conversas refletem as janelas abertas. Servidores remotos e o backend de e-mail seguem pendentes. | `secondary_windows.rs` |
 | Identidade local | Nome, logotipo e aparência são gravados juntos e atualizados na interface. O comando administrativo atende ao servidor local. | `host_identity.rs` |
 | Exportação | Backup no formato ZIP do OpenBot v4 e exportação parcial de diagnósticos locais em JSON. | `maintenance.rs` |
-| Dashboard | Cartões locais salvos no SQLite, com alterações pelo painel e pela ferramenta MCP. Faltam janela própria, comandos de atualização e servidor remoto. | `dashboard.rs`, `dashboard_tool.rs` |
+| Dashboard | Cartões locais salvos no SQLite, com alterações pelo painel e pela ferramenta MCP. A atualização por comando usa o espaço de trabalho do agente dono e requer acesso total e aprovação automática. Falta servidor remoto. | `dashboard.rs`, `dashboard_tool.rs`, `dashboard_refresh.rs` |
 | Terminal no Windows | Entrada, redimensionamento, saída e encerramento por agente em um pseudoterminal do Windows. | `terminal.rs` |
-| Consultas de versão | A consulta identifica a versão estável publicada no GitHub. O estado e o evento mostram a consulta, com a instalação ainda pendente. | `updates.rs` |
-| Perfil e pergunta lateral | Pedidos isolados aos provedores locais Claude, Codex e HTTP. Faltam ACP e execução remota. | `agent_side_requests.rs` |
+| Versões e reinício local | A consulta identifica a versão estável publicada no GitHub. O app abre os ajustes de versão e pode agendar a reabertura do binário local após o trabalho em curso. Falta instalar versões publicadas. | `updates.rs`, `idle_restart.rs` |
+| Perfil e pergunta lateral | Pedidos isolados aos provedores locais Claude, Codex, HTTP e ACP. Falta execução remota. | `agent_side_requests.rs` |
+| Perfil local e detecção | Nome, avatar e cor da conversa são persistidos localmente. A detecção de agentes usa as preferências e as instalações encontradas no sistema. | `local_profile.rs`, `provider_detection.rs` |
+| Histórico de canais | Envio de texto, respostas encadeadas, histórico paginado e exclusão por canal. Limpar o contexto preserva o histórico. Sessões de agentes, tarefas e escopos remotos seguem pendentes no lote. | `channels/history.rs` |
+| Exportação de fluxos | Arquivos de fluxo em formato portátil v1 e retenção local de imagem, áudio e vídeo. | `workflow_exports.rs` |
 
 ## Próximos passos
 
