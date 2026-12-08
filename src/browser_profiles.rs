@@ -2,8 +2,7 @@
 //! browser-proxy-store.ts, contracts/ipc-browser-profiles.ts and ipc-browser-proxies.ts):
 //! the `agent:admin:*-browser-*` channels. Profiles keep their own sign-ins and can go
 //! through a proxy; each agent uses the shared browser, its own session, or a profile.
-//! OpenRust has no embedded browser yet, so no profile has open tabs and clearing data
-//! has nothing to close.
+//! WebView2 uses a separate data directory for each browser session on Windows.
 
 use crate::ob::{Ob, iso};
 use crate::store::{Agent, now_ms};
@@ -424,6 +423,112 @@ fn agent_profile(agent: &Agent) -> Value {
     }
 }
 
+#[cfg(windows)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum BrowserSession {
+    Shared,
+    Agent(String),
+    Profile(String),
+}
+
+#[cfg(windows)]
+impl BrowserSession {
+    pub(crate) fn directory(&self) -> std::path::PathBuf {
+        use sha2::{Digest, Sha256};
+        let directories = crate::paths::root()
+            .join(".openrust")
+            .join("browser-sessions");
+        match self {
+            Self::Shared => directories.join("shared"),
+            Self::Agent(id) => directories
+                .join("agents")
+                .join(&format!("{:x}", Sha256::digest(id))[..32]),
+            Self::Profile(id) => directories.join("profiles").join(id),
+        }
+    }
+}
+
+#[cfg(windows)]
+static ACTIVE_SESSIONS: LazyLock<Mutex<std::collections::HashMap<BrowserSession, usize>>> =
+    LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
+
+#[cfg(windows)]
+pub(crate) struct BrowserSessionLease(pub(crate) BrowserSession);
+
+#[cfg(windows)]
+impl Drop for BrowserSessionLease {
+    fn drop(&mut self) {
+        let mut active = ACTIVE_SESSIONS
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(count) = active.get_mut(&self.0) {
+            *count -= 1;
+            if *count == 0 {
+                active.remove(&self.0);
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn session_tab_count(session: &BrowserSession) -> usize {
+    ACTIVE_SESSIONS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(session)
+        .copied()
+        .unwrap_or(0)
+}
+
+#[cfg(windows)]
+pub(crate) fn browser_session(
+    ob: &Ob,
+    agent_id: Option<&str>,
+) -> Result<BrowserSessionLease, String> {
+    let _change = CHANGES.lock().unwrap_or_else(|error| error.into_inner());
+    let session = resolve_browser_session(ob, agent_id)?;
+    *ACTIVE_SESSIONS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .entry(session.clone())
+        .or_default() += 1;
+    Ok(BrowserSessionLease(session))
+}
+
+#[cfg(windows)]
+fn resolve_browser_session(ob: &Ob, agent_id: Option<&str>) -> Result<BrowserSession, String> {
+    let Some(agent) = agent_id.and_then(|id| ob.store.agent(id)) else {
+        return Ok(BrowserSession::Shared);
+    };
+    let preference = agent_profile(&agent);
+    if let Some(id) = preference["profileId"].as_str() {
+        if !is_hex_id(&preference["profileId"]) || profile(ob, id).is_none() {
+            return Err("The browser profile of this agent no longer exists. Choose another profile in the agent settings.".into());
+        }
+        if assignments(ob)
+            .iter()
+            .any(|(profile_id, _)| profile_id == id)
+        {
+            return Err("Browser profile proxies are unavailable in the local browser.".into());
+        }
+        return Ok(BrowserSession::Profile(id.to_owned()));
+    }
+    if preference["kind"] == "agent" {
+        return Ok(BrowserSession::Agent(agent.id));
+    }
+    Ok(BrowserSession::Shared)
+}
+
+#[cfg(windows)]
+pub(crate) fn tab_profile(ob: &Ob, tab_id: &str, session: &BrowserSession) -> Option<Value> {
+    match session {
+        BrowserSession::Shared => None,
+        BrowserSession::Agent(_) => Some(json!({"tabId": tab_id, "name": null, "hue": null})),
+        BrowserSession::Profile(id) => profile(ob, id)
+            .map(|profile| json!({"tabId": tab_id, "name": profile.name, "hue": profile.hue})),
+    }
+}
+
 /// AgentStore.update for `ownBrowserSession` / `browserProfileId`.
 fn set_agent_profile(ob: &Ob, mut agent: Agent, profile: &Value) -> Result<Agent, String> {
     let mut m = meta(&agent);
@@ -457,7 +562,11 @@ fn summary(p: &Profile, agents: &[Agent]) -> Value {
         .filter(|a| agent_profile_id(a).as_deref() == Some(p.id.as_str()))
         .map(|a| a.id.as_str())
         .collect();
-    json!({"id": p.id, "name": p.name, "hue": p.hue, "agentIds": agent_ids, "tabCount": 0})
+    #[cfg(windows)]
+    let tab_count = session_tab_count(&BrowserSession::Profile(p.id.clone()));
+    #[cfg(not(windows))]
+    let tab_count = 0;
+    json!({"id": p.id, "name": p.name, "hue": p.hue, "agentIds": agent_ids, "tabCount": tab_count})
 }
 
 fn proxy_summary(p: &Proxy, assigned: &[(String, String)]) -> Value {
@@ -572,6 +681,7 @@ fn update(ob: &Ob, p: &Value) -> Result<Value, String> {
 }
 
 fn clear(ob: &Ob, p: &Value) -> Result<Value, String> {
+    let _change = CHANGES.lock().unwrap_or_else(|error| error.into_inner());
     let o = p
         .as_object()
         .filter(|o| o.len() == 1)
@@ -582,16 +692,19 @@ fn clear(ob: &Ob, p: &Value) -> Result<Value, String> {
         .and_then(Value::as_str)
     {
         require_profile(ob, id)?;
+        #[cfg(windows)]
+        require_clear_session(&BrowserSession::Profile(id.to_owned()))?;
     } else if let Some(id) = o
         .get("agentId")
         .filter(|v| is_identifier(v))
         .and_then(Value::as_str)
     {
         require_agent(ob, id)?;
+        #[cfg(windows)]
+        require_clear_session(&BrowserSession::Agent(id.to_owned()))?;
     } else {
         return Err("Invalid browser data target.".into());
     }
-    // No embedded browser yet: no tabs to close and no stored site data.
     changed(ob);
     Ok(Value::Null)
 }
@@ -600,6 +713,8 @@ fn delete(ob: &Ob, p: &Value) -> Result<Value, String> {
     let id = p.as_str().filter(|_| is_hex_id(p)).ok_or(INVALID_PROFILE)?;
     let _c = CHANGES.lock().unwrap_or_else(|e| e.into_inner());
     require_profile(ob, id)?;
+    #[cfg(windows)]
+    require_clear_session(&BrowserSession::Profile(id.to_owned()))?;
     for agent in ob
         .store
         .agents()
@@ -617,6 +732,17 @@ fn delete(ob: &Ob, p: &Value) -> Result<Value, String> {
     drop(db);
     changed(ob);
     Ok(Value::Null)
+}
+
+#[cfg(windows)]
+fn require_clear_session(session: &BrowserSession) -> Result<(), String> {
+    if session_tab_count(session) != 0 {
+        return Err("A tab still uses this browser session. Try again.".into());
+    }
+    if session.directory().exists() {
+        return Err("Clearing stored browser data is unavailable in the local browser.".into());
+    }
+    Ok(())
 }
 
 /// requireString(value, "agentId").
@@ -804,6 +930,10 @@ fn set_profile_proxy(ob: &Ob, p: &Value) -> Result<Value, String> {
         .find(|(profile, _)| profile == profile_id)
         .map(|(_, proxy)| proxy);
     if current.as_deref() != proxy_id {
+        #[cfg(windows)]
+        if session_tab_count(&BrowserSession::Profile(profile_id.to_owned())) != 0 {
+            return Err("A tab still uses this browser session. Try again.".into());
+        }
         let db = ob.store.db();
         match proxy_id {
             None => {
@@ -826,6 +956,9 @@ fn set_profile_proxy(ob: &Ob, p: &Value) -> Result<Value, String> {
 }
 
 pub fn handle(ob: &Ob, channel: &str, p: &Value) -> Option<Result<Value, String>> {
+    // coverage-partial: agent:admin:clear-browser-data — sessões WebView2 com dados ainda não podem ser apagadas
+    // coverage-partial: agent:admin:delete-browser-profile — perfis WebView2 com dados ainda não podem ser apagados
+    // coverage-partial: agent:admin:set-browser-profile-proxy — persiste a configuração; sai com erro se houver abas no perfil
     Some(match channel {
         "agent:admin:list-browser-profiles" => Ok(list(ob)),
         "agent:admin:create-browser-profile" => create(ob, p),
@@ -845,6 +978,7 @@ pub fn handle(ob: &Ob, channel: &str, p: &Value) -> Option<Result<Value, String>
         "agent:admin:set-browser-computer-sharing" => {
             Err("Agent settings are not supported by this connection.".into())
         }
+        #[cfg(not(windows))]
         "agent:admin:list-browser-tab-profiles" => Ok(json!([])),
         _ => return None,
     })

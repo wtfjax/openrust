@@ -247,6 +247,10 @@ impl Backend {
         if let Some(result) = crate::host_settings::handle(&self.ob, channel, &payload) {
             return result;
         }
+        #[cfg(windows)]
+        if let Some(result) = crate::browser_runtime::handle(self, channel, &payload, server) {
+            return result;
+        }
         if let Some(result) = crate::browser_profiles::handle(&self.ob, channel, &payload) {
             return result;
         }

@@ -16,6 +16,8 @@ mod app_local;
 mod attachments;
 mod attention;
 mod browser_profiles;
+#[cfg(windows)]
+mod browser_runtime;
 mod channel_memories;
 mod channels;
 mod cli;
@@ -242,6 +244,10 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            #[cfg(windows)]
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                browser_runtime::close_all();
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 tray::on_close(window, api);
             }
