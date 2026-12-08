@@ -142,7 +142,7 @@ impl Drop for Server {
 
 impl Server {
     fn start(input: &TurnInput, api_key: Option<&str>) -> Result<Server, String> {
-        let exe = super::resolve_exe(super::def("codex"))?;
+        let exe = super::resolve_turn_exe(input.store, super::def("codex"))?;
         let mut cmd = proc::piped(proc::command(&exe));
         // The server's Codex variables, and OPENAI_BASE_URL as a model provider (codexVariableOverrides).
         let variables = crate::host_settings::provider_variables("codex");

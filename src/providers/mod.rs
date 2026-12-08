@@ -462,6 +462,16 @@ pub fn resolve_exe(d: &ProviderDef) -> Result<PathBuf, String> {
     ))
 }
 
+/// Per-turn path resolution keeps a running process on its original executable.
+pub fn resolve_turn_exe(store: Option<&Store>, provider: &ProviderDef) -> Result<PathBuf, String> {
+    if let Some(configured) =
+        store.and_then(|store| crate::installed_cli::configured_executable(store, provider))
+    {
+        return configured;
+    }
+    resolve_exe(provider)
+}
+
 /// Reads JSON lines from a reader, calling `f` for each parsed value.
 pub fn for_each_json_line(
     reader: impl std::io::Read,

@@ -66,7 +66,7 @@ impl Backend {
         crate::routine_feed::start(ob.clone());
         // Detect installed agent CLIs in the background; tell the renderer when done.
         let on_detect = ob.clone();
-        let detected = crate::detect::spawn(move |shared| {
+        let detected = crate::detect::spawn(store.clone(), move |shared| {
             on_detect.event(serde_json::json!({
                 "type": "status",
                 "status": crate::provider_admin::status(&on_detect.store, shared),

@@ -6,6 +6,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
 import { lazyLanguageCatalogs } from "./packages/i18n/src/vite-plugin";
 import { browserPanelLayout } from "../ui/browser-panel-layout";
+import { addInstalledCliLabels, patchInstalledCliSettings } from "../ui/installed-cli-settings";
 
 const ui = resolve(__dirname, "../ui");
 
@@ -102,12 +103,17 @@ function openRustName() {
         return earlyAccess()`;
         return { code: code.replace(idleMessage, releaseMessage), map: null };
       }
+      if (path.endsWith("/features/settings/ProviderSettingsPage.tsx")) {
+        return { code: patchInstalledCliSettings(code), map: null };
+      }
       if (!path.includes("/packages/i18n/src/messages/")) return null;
       // OpenRust has no analytics service: say so where OpenBot describes its own.
       const noAnalytics = path.includes("/messages/pt/")
         ? "O OpenRust não envia dados de uso para nenhum serviço. Esta opção não tem efeito."
         : "OpenRust sends no usage data to any service. This option has no effect.";
-      const renamed = code
+      const locale = path.match(/\/messages\/(en|pt)\/provider\.ts$/)?.[1];
+      const localized = locale ? addInstalledCliLabels(code, locale === "pt") : code;
+      const renamed = localized
         .replace(
           /("settings\.analytics\.(?:description|webDescription)":\s*)"(?:[^"\\]|\\.)*"/g,
           `$1${JSON.stringify(noAnalytics)}`,

@@ -226,13 +226,16 @@ mod tests {
 
     #[test]
     fn hides_disabled_models_and_restores_them_from_local_detection() {
-        let store = Store::memory();
-        let detection = Detector::with_snapshot(vec![Detected {
-            id: "codex",
-            available: true,
-            version: Some("codex 1.2.3".into()),
-            ..Default::default()
-        }]);
+        let store = std::sync::Arc::new(Store::memory());
+        let detection = Detector::with_snapshot(
+            store.clone(),
+            vec![Detected {
+                id: "codex",
+                available: true,
+                version: Some("codex 1.2.3".into()),
+                ..Default::default()
+            }],
+        );
         assert!(set(&store, "codex", false, false, false).unwrap());
         let status = crate::status::status(&store, &detection);
         assert_eq!(status["phase"], "blocked");

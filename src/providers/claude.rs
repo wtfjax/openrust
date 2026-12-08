@@ -15,7 +15,9 @@ pub fn run(
     sink: &mut dyn FnMut(Ev),
     cancel: &Cancel,
 ) -> TurnResult {
+    let exe = super::resolve_turn_exe(input.store, super::def("claude"))?;
     let first = attempt(
+        &exe,
         input,
         api_key,
         input.agent.session_id.as_deref(),
@@ -32,7 +34,7 @@ pub fn run(
             sink(Ev::Note(
                 "Sessão anterior não encontrada; iniciando uma nova.".into(),
             ));
-            attempt(input, api_key, None, sink, cancel)
+            attempt(&exe, input, api_key, None, sink, cancel)
         }
         other => other,
     }
@@ -54,15 +56,15 @@ fn long_cache_write_from_usage(usage: &Value) -> Option<bool> {
 }
 
 fn attempt(
+    exe: &Path,
     input: &TurnInput,
     api_key: Option<&str>,
     resume: Option<&str>,
     sink: &mut dyn FnMut(Ev),
     cancel: &Cancel,
 ) -> TurnResult {
-    let exe = super::resolve_exe(super::def("claude"))?;
     let agent = input.agent;
-    let mut cmd = proc::command(&exe);
+    let mut cmd = proc::command(exe);
     cmd.current_dir(&agent.workspace).args([
         "-p",
         "--input-format",

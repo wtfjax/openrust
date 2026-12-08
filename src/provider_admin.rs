@@ -252,6 +252,7 @@ pub fn handle(
     };
     let result = match channel {
         "app:refresh-agent-providers" => refresh(b, p),
+        "app:choose-installed-cli" => local().and_then(|()| crate::installed_cli::choose(b, p)),
         "provider-admin:get-api-key-state" | "app:get-provider-api-key-state" => provider_id(p)
             .and_then(|provider| {
                 local()?;

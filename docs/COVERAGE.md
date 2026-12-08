@@ -3,7 +3,7 @@
 Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 (`packages/contracts/src/ipc-endpoints.ts`) que o backend em Rust responde. A contagem é estática e exclui os canais marcados como parciais no código.
 
-**429 de 1004 canais (43%).**
+**428 de 1004 canais (43%).**
 
 | Área | Em Rust | Faltam |
 |---|---:|---:|
@@ -31,9 +31,9 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 | `update` | 4 | 8 |
 | `crm` | 2 | 8 |
 | `instance-transfer` | 0 | 8 |
+| `provider-runtimes` | 0 | 7 |
 | `computer-use` | 0 | 7 |
 | `remote-desktop` | 1 | 7 |
-| `provider-runtimes` | 1 | 6 |
 | `acp-registry` | 0 | 6 |
 | `bitwarden-connector` | 1 | 6 |
 | `skills` | 11 | 5 |
@@ -329,13 +329,13 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `app:open-chat-window` · parcial: abre conversas do servidor local; faltam os servidores remotos.
 - `app:open-email-window` · parcial: abre a interface local; faltam os servidores remotos e o backend de e-mail.
 - `app:open-dashboard-window` · parcial: abre o painel do servidor local; faltam os servidores remotos.
-- `app:set-provider-on`
+- `app:set-provider-on` · parcial: preferência local para provedores nativos, sem inicialização de clientes gerenciados.
 - `app:connect-provider`
 - `app:connect-provider-mainland-china`
 - `app:cancel-provider-sign-in`
 - `app:restart-provider`
 - `app:cancel-provider-restart`
-- `app:choose-installed-cli`
+- `app:choose-installed-cli` · parcial: seleciona CLIs locais compatíveis; não distribui versões gerenciadas.
 - `app:update-provider-cli`
 - `app:set-provider-api-key` · parcial: usa o mesmo armazenamento local de chaves do servidor.
 - `app:clear-provider-api-key` · parcial: remove a credencial do OpenRust; a conta global da CLI permanece intacta.
@@ -618,6 +618,16 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `instance-transfer:copy`
 - `instance-transfer:upload-progress`
 
+### provider-runtimes
+
+- `provider-runtimes:get-status` · parcial: catálogo fixado e estado consultivo, sem runtimes gerenciados.
+- `provider-runtimes:download` · parcial: operação indisponível, sem simulação pelo renderer.
+- `provider-runtimes:cancel` · parcial: operação indisponível, sem simulação pelo renderer.
+- `provider-runtimes:measure-download` · parcial: mede versões removíveis no armazenamento local do OpenRust.
+- `provider-runtimes:remove-download` · parcial: operação indisponível, sem simulação pelo renderer.
+- `provider-runtimes:check-for-updates` · parcial: confere apenas os metadados do Codex.
+- `provider-runtimes:event` · parcial: publica atualizações do catálogo, sem transferências.
+
 ### computer-use
 
 - `computer-use:get-state`
@@ -637,15 +647,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `remote-desktop:select-display`
 - `remote-desktop:disconnect`
 - `remote-desktop:event`
-
-### provider-runtimes
-
-- `provider-runtimes:download`
-- `provider-runtimes:cancel`
-- `provider-runtimes:measure-download`
-- `provider-runtimes:remove-download`
-- `provider-runtimes:check-for-updates`
-- `provider-runtimes:event`
 
 ### acp-registry
 

@@ -105,7 +105,7 @@ fn find<'a>(list: &'a [Detected], id: &str) -> Option<&'a Detected> {
 }
 
 pub fn status(store: &Store, shared: &Shared) -> Value {
-    let list = shared.snapshot();
+    let (scanned, list) = shared.effective_snapshot();
     let off = crate::provider_use::off_providers(store);
     let providers: Vec<Value> = RUNNABLE
         .iter()
@@ -113,11 +113,12 @@ pub fn status(store: &Store, shared: &Shared) -> Value {
             if off.contains(*id) {
                 return json!({ "id": id, "state": "not-started", "version": null, "message": null, "off": true });
             }
-            let d = list.as_deref().and_then(|l| find(l, id));
+            let d = find(&list, id);
             let def = crate::providers::def(id);
-            let (state, message) = match (&list, d) {
-                (None, _) => ("checking", Value::Null),
-                (Some(_), Some(d)) if d.available => ("available", Value::Null),
+            let (state, message) = match d {
+                Some(d) if d.available => ("available", Value::Null),
+                Some(d) if d.error.is_some() => ("not-installed", json!(d.error)),
+                None if !scanned => ("checking", Value::Null),
                 _ => (
                     "not-installed",
                     json!(format!("Instale com: {}", def.install_hint)),
@@ -134,36 +135,28 @@ pub fn status(store: &Store, shared: &Shared) -> Value {
             })
         })
         .collect();
-    let any = list.as_ref().is_some_and(|l| {
-        l.iter().any(|d| {
-            d.available && RUNNABLE.contains(&d.id) && d.id != "acp" && !off.contains(d.id)
-        })
-    });
-    let installed_off = list
-        .as_ref()
-        .is_some_and(|l| l.iter().any(|d| d.available && off.contains(d.id)));
-    let cli = list
-        .as_deref()
-        .and_then(|l| {
-            ["claude", "codex"]
-                .into_iter()
-                .filter(|id| !off.contains(*id))
-                .find_map(|id| find(l, id))
-        })
+    let any = list
+        .iter()
+        .any(|d| d.available && RUNNABLE.contains(&d.id) && d.id != "acp" && !off.contains(d.id));
+    let installed_off = list.iter().any(|d| d.available && off.contains(d.id));
+    let cli = ["claude", "codex"]
+        .into_iter()
+        .filter(|id| !off.contains(*id))
+        .find_map(|id| find(&list, id))
         .and_then(version_number);
     json!({
-        "phase": if list.is_none() { "starting" } else if any { "ready" } else { "blocked" },
+        "phase": if !scanned { "starting" } else if any { "ready" } else { "blocked" },
         "cliVersion": cli,
         "auth": { "kind": "unknown" },
         "providers": providers,
-        "capabilities": { "chat": if any || list.is_none() { "ready" } else if installed_off { "unavailable" } else { "setup-required" }, "browser": "unavailable", "computerUse": "unavailable" },
-        "message": if list.is_some() && !any && !installed_off { json!("Nenhum agente de IA instalado (Claude Code, Codex, Gemini CLI…).") } else { Value::Null },
+        "capabilities": { "chat": if any || !scanned { "ready" } else if installed_off { "unavailable" } else { "setup-required" }, "browser": "unavailable", "computerUse": "unavailable" },
+        "message": if scanned && !any && !installed_off { json!("Nenhum agente de IA instalado (Claude Code, Codex, Gemini CLI…).") } else { Value::Null },
         "fullAccess": true,
     })
 }
 
 pub fn models(store: &Store, shared: &Shared) -> Value {
-    let list = shared.snapshot().unwrap_or_default();
+    let (_, list) = shared.effective_snapshot();
     let off = crate::provider_use::off_providers(store);
     let mut out = Vec::new();
     for id in RUNNABLE {

@@ -1,6 +1,7 @@
 //! Background detection of installed agent CLIs and local model servers.
 
 use crate::providers::{Kind, PROVIDERS};
+use crate::store::Store;
 use std::process::Stdio;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -13,10 +14,11 @@ pub struct Detected {
     /// Models offered by a local OpenAI-compatible server.
     pub models: Vec<String>,
     pub available: bool,
+    pub error: Option<String>,
 }
 
-#[derive(Default)]
 pub struct Detector {
+    store: Arc<Store>,
     snapshot: Mutex<Option<Vec<Detected>>>,
     in_progress: Mutex<bool>,
     completed: Condvar,
@@ -25,11 +27,20 @@ pub struct Detector {
 pub type Shared = Arc<Detector>;
 
 impl Detector {
+    pub(crate) fn new(store: Arc<Store>) -> Self {
+        Self {
+            store,
+            snapshot: Mutex::new(None),
+            in_progress: Mutex::new(false),
+            completed: Condvar::new(),
+        }
+    }
+
     #[cfg(test)]
-    pub(crate) fn with_snapshot(found: Vec<Detected>) -> Shared {
+    pub(crate) fn with_snapshot(store: Arc<Store>, found: Vec<Detected>) -> Shared {
         Arc::new(Self {
             snapshot: Mutex::new(Some(found)),
-            ..Self::default()
+            ..Self::new(store)
         })
     }
 
@@ -50,6 +61,59 @@ impl Detector {
                 .is_none()
     }
 
+    /// Overlay the current settings on the automatic scan. Picker changes never start a CLI.
+    pub fn effective_snapshot(&self) -> (bool, Vec<Detected>) {
+        let scan = self.snapshot();
+        let completed = scan.is_some();
+        let mut found = scan.unwrap_or_default();
+        for &id in crate::installed_cli::SUPPORTED {
+            let provider = crate::providers::def(id);
+            let Some(choice) = crate::installed_cli::configured_executable(&self.store, provider)
+            else {
+                continue;
+            };
+            let prior = found.iter_mut().find(|item| item.id == id);
+            let mut selected = Detected {
+                id,
+                ..Default::default()
+            };
+            match choice {
+                Ok(path) => {
+                    let path = path.to_string_lossy().into_owned();
+                    selected.version = prior
+                        .as_ref()
+                        .filter(|auto| auto.path.as_deref() == Some(path.as_str()))
+                        .and_then(|auto| auto.version.clone());
+                    selected.path = Some(path);
+                    selected.available = true;
+                }
+                Err(error) => selected.error = Some(error),
+            }
+            if let Some(prior) = prior {
+                *prior = selected;
+            } else {
+                found.push(selected);
+            }
+        }
+        (completed, found)
+    }
+
+    /// Reapply PATH discovery for one CLI without running its version command.
+    pub fn refresh_automatic_cli(&self, provider: &'static crate::providers::ProviderDef) {
+        let mut detected = probe_cli(provider, true);
+        let mut snapshot = self.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(found) = snapshot.as_mut() {
+            if let Some(previous) = found.iter_mut().find(|item| item.id == provider.id) {
+                if previous.path == detected.path {
+                    detected.version = previous.version.take();
+                }
+                *previous = detected;
+            } else {
+                found.push(detected);
+            }
+        }
+    }
+
     /// Shares a concurrent scan instead of starting a second set of CLI processes.
     pub fn refresh(&self) {
         let mut scanning = self.in_progress.lock().unwrap_or_else(|e| e.into_inner());
@@ -67,8 +131,10 @@ impl Detector {
         let handles: Vec<_> = PROVIDERS
             .iter()
             .filter_map(|definition| {
+                let skip_version =
+                    crate::installed_cli::saved_path(&self.store, definition.id).is_some();
                 std::thread::Builder::new()
-                    .spawn(move || probe(definition))
+                    .spawn(move || probe(definition, skip_version))
                     .ok()
             })
             .collect();
@@ -84,8 +150,8 @@ impl Detector {
 }
 
 /// Starts detection on worker threads; the UI never waits for it.
-pub fn spawn(on_done: impl Fn(&Shared) + Send + 'static) -> Shared {
-    let shared: Shared = Arc::new(Detector::default());
+pub fn spawn(store: Arc<Store>, on_done: impl Fn(&Shared) + Send + 'static) -> Shared {
+    let shared: Shared = Arc::new(Detector::new(store));
     let out = shared.clone();
     std::thread::spawn(move || {
         out.refresh();
@@ -94,7 +160,7 @@ pub fn spawn(on_done: impl Fn(&Shared) + Send + 'static) -> Shared {
     shared
 }
 
-fn probe(d: &'static crate::providers::ProviderDef) -> Detected {
+fn probe(d: &'static crate::providers::ProviderDef, skip_version: bool) -> Detected {
     let mut r = Detected {
         id: d.id,
         ..Default::default()
@@ -111,15 +177,24 @@ fn probe(d: &'static crate::providers::ProviderDef) -> Detected {
             }
         }
         _ if d.id == "acp" => r.available = true,
-        _ => {
-            if let Ok(path) = crate::providers::resolve_exe(d) {
-                r.available = true;
-                r.version = version(&path);
-                r.path = Some(path.to_string_lossy().into_owned());
-            }
-        }
+        _ => return probe_cli(d, skip_version),
     }
     r
+}
+
+fn probe_cli(d: &'static crate::providers::ProviderDef, skip_version: bool) -> Detected {
+    let mut found = Detected {
+        id: d.id,
+        ..Default::default()
+    };
+    if let Ok(path) = crate::providers::resolve_exe(d) {
+        found.available = true;
+        if !skip_version {
+            found.version = version(&path);
+        }
+        found.path = Some(path.to_string_lossy().into_owned());
+    }
+    found
 }
 
 fn version(path: &std::path::Path) -> Option<String> {

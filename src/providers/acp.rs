@@ -214,7 +214,7 @@ fn command_line(
         Ok((path, args.to_vec()))
     } else {
         Ok((
-            super::resolve_exe(d)?,
+            super::resolve_turn_exe(input.store, d)?,
             d.args.iter().map(|s| s.to_string()).collect(),
         ))
     }

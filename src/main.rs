@@ -41,6 +41,7 @@ mod external_links;
 mod host_identity;
 mod host_settings;
 mod idle_restart;
+mod installed_cli;
 mod ipc;
 mod js;
 mod library_folders;
