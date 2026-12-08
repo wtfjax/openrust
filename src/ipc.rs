@@ -129,6 +129,10 @@ impl Backend {
                 || crate::custom_providers::contains_secret(channel)
                 || crate::message_links::contains_secret(channel)
                 || channel.starts_with("servers:mcp:")
+                || matches!(
+                    channel,
+                    "host:update-identity" | "host-admin:update-identity"
+                )
             {
                 let outcome = if result.is_ok() { "" } else { " -> ERR" };
                 self.log(&format!("[ipc] {channel} [redacted]{outcome}"));
@@ -254,6 +258,9 @@ impl Backend {
             return result;
         }
         if let Some(result) = crate::host_settings::handle(&self.ob, channel, &payload) {
+            return result;
+        }
+        if let Some(result) = crate::host_identity::handle(&self.ob, channel, &arg) {
             return result;
         }
         #[cfg(windows)]

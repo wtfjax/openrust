@@ -8,6 +8,41 @@ import { lazyLanguageCatalogs } from "./packages/i18n/src/vite-plugin";
 
 const ui = resolve(__dirname, "../ui");
 
+// The local editor uses the identity channels even before hosting is configured.
+function localServerIdentity() {
+  return {
+    name: "openrust-local-server-identity",
+    enforce: "pre" as const,
+    transform(code: string, id: string) {
+      const path = id.replaceAll("\\", "/");
+      const replace = (original: RegExp, replacement: string) => {
+        if (!original.test(code)) throw new Error(`OpenRust's local identity editor does not match ${path}`);
+        code = code.replace(original, replacement);
+      };
+      if (path.endsWith("/features/servers/server-settings.tsx")) {
+        replace(
+          /hostStatus\(\)\.configured\s*\? await serversPort\(\)\.host\.updateIdentity\(input\)\s*:\s*await serversPort\(\)\.host\.configure\(input\)/,
+          "await serversPort().host.updateIdentity(input)",
+        );
+        return { code, map: null };
+      }
+      if (path.endsWith("/features/servers/ServerGeneralSection.tsx")) {
+        replace(/\blocal, configured, published\b/, "local, published");
+        replace(/actionsAvailable\(\) &&\s*\(!local\(\) \|\| configured\(\)\);/, "actionsAvailable();");
+        return { code, map: null };
+      }
+      if (path.endsWith("/features/servers/ServerSettingsModal.tsx")) {
+        replace(
+          /props\.server\.kind === "local" && !props\.hostStatus\?\.configured \? "" : props\.server\.name/,
+          'props.server.kind === "local" ? (props.hostStatus?.serverName ?? "") : props.server.name',
+        );
+        return { code, map: null };
+      }
+      return null;
+    },
+  };
+}
+
 // Interface texts say "OpenRust" instead of "OpenBot" (translation catalogs only;
 // identifiers, storage keys and links are untouched).
 function openRustName() {
@@ -44,6 +79,7 @@ export default defineConfig({
   base: "./",
   define: { __OPENBOT_PERF_PROBES__: "false" },
   plugins: [
+    localServerIdentity(),
     solidPlugin({ performanceTracks: false, observe: false }),
     tailwindcss({ optimize: false }),
     lazyLanguageCatalogs(),

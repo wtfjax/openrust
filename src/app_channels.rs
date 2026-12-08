@@ -75,14 +75,6 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
             Ok(json!([]))
         }
         "servers:take-pending-invite" => Ok(Value::Null),
-        "host:get-status" => Ok(json!({
-            "phase": "unconfigured", "configured": false, "enabledOnLaunch": false,
-            "serverId": Value::Null, "serverName": Value::Null, "logoUrl": Value::Null, "appearance": Value::Null,
-            "apiUrl": Value::Null, "apiOnline": false, "remoteDesktopReady": false,
-            "remoteDesktopScreenRecordingDenied": false, "remoteDesktopNeedsX11Session": false,
-            "remoteDesktopUnattended": false, "remoteDesktopActiveSessions": 0, "remoteDesktopMaxSessions": 0,
-            "message": Value::Null,
-        })),
         "app:provider-usage-resets" => Ok(crate::usage::usage_resets(
             &b.store,
             &b.detected,

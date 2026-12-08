@@ -16,7 +16,7 @@ use std::sync::Mutex;
 
 /// INPUT_LIMITS.agentName, AVATAR_IMAGE_LIMITS.storedBytes.
 const NAME_LIMIT: usize = 80;
-const AVATAR_BYTES: usize = 512 * 1024;
+pub(crate) const AVATAR_BYTES: usize = 512 * 1024;
 
 const WAIT: &str = "Wait for the agent to finish and clear its queue before duplicating it.";
 const BUSY: &str = "This agent is already being duplicated.";

@@ -339,9 +339,7 @@ fn mute_state(ob: &Ob) -> (bool, Value) {
     }
 }
 
-/// `servers:list`: OpenBot always lists this computer as the "local" server
-/// (remote-server-summaries.ts).
-pub fn servers(ob: &Ob) -> Value {
+pub(crate) fn local_summary(ob: &Ob, identity: &crate::host_identity::Identity) -> Value {
     let (muted, until) = mute_state(ob);
     let (level, _) = stored_levels(ob);
     let level = if level.is_null() {
@@ -353,12 +351,19 @@ pub fn servers(ob: &Ob) -> Value {
     } else {
         level.as_str().unwrap_or("all").to_string()
     };
-    json!([{
-        "id": "local", "notificationsMuted": muted, "notificationsMutedUntil": until,
-        "notificationLevel": level, "name": "Local", "kind": "local", "state": "online",
-        "apiUrl": null, "remoteDesktopAvailable": false, "logoUrl": null,
+    json!({
+        "id": crate::ob::LOCAL_SERVER, "notificationsMuted": muted, "notificationsMutedUntil": until,
+        "notificationLevel": level, "name": identity.name.as_deref().unwrap_or("Local"),
+        "kind": "local", "state": "online", "appearance": identity.appearance,
+        "apiUrl": null, "remoteDesktopAvailable": false, "logoUrl": identity.logo_url(),
         "role": null, "active": true, "compatibility": null, "issue": null,
-    }])
+    })
+}
+
+/// `servers:list`: OpenBot always lists this computer as the "local" server
+/// (remote-server-summaries.ts).
+pub fn servers(ob: &Ob) -> Value {
+    json!([local_summary(ob, &crate::host_identity::local(&ob.store))])
 }
 
 fn local_server(p: &Value) -> Result<(), String> {
