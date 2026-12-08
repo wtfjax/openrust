@@ -745,6 +745,10 @@ pub fn forget_agent(ob: &Ob, agent_id: &str) {
 
 // ---- snapshot -----------------------------------------------------------------------------------
 
+pub fn has_detached_questions() -> bool {
+    state().prompts.values().any(|prompt| prompt.detached)
+}
+
 /// runtimeAttention: `(attentionComplete, pendingPrompts, pendingApprovals)`.
 pub fn runtime_attention() -> (bool, Vec<Value>, Vec<Value>) {
     let s = state();

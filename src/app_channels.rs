@@ -25,6 +25,17 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
         "update:check" => Ok(b
             .updates
             .check(|status| b.ob.emit_channel("update:event", status))),
+        // coverage-partial: update:restart-when-idle — reabre o OpenRust em repouso, sem instalar versões publicadas.
+        "update:restart-when-idle" => b
+            .updates
+            .schedule_relaunch(p, |status| b.ob.emit_channel("update:event", status)),
+        "update:cancel-idle-restart" => b
+            .updates
+            .cancel_relaunch(|status| b.ob.emit_channel("update:event", status)),
+        // coverage-partial: update:restart-now — adianta apenas a reabertura do app já agendada.
+        "update:restart-now" => crate::idle_restart::attempt(b, true),
+        // coverage-partial: update:cancel-scheduled-restart — preserva o estado quando não há instalação agendada.
+        "update:cancel-scheduled-restart" => Ok(b.updates.status()),
         "app:open-url" => crate::external_links::open(b, p.as_str().unwrap_or("")),
         "app:open-external" => {
             crate::external_links::open(b, p["url"].as_str().or(p.as_str()).unwrap_or(""))

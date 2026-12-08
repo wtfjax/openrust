@@ -163,6 +163,22 @@ impl Runtime {
             .collect()
     }
 
+    pub fn has_queued_work(&self) -> bool {
+        let pending = self.store.pending_counts();
+        !pending.is_empty()
+            && self.store.agents().iter().any(|agent| {
+                !agent.paused
+                    && crate::agent_duplicate::may_drain(&agent.id)
+                    && (crate::usage_limits::may_drain(agent)
+                        || crate::usage_limits::may_try(agent))
+                    && (pending.contains_key(&agent.id)
+                        || (crate::tasks::limit(agent) > 0
+                            && crate::tasks::open(&self.store, &agent.id)
+                                .iter()
+                                .any(|task| pending.contains_key(&task.id))))
+            })
+    }
+
     fn schedule_loop(self: Arc<Self>) {
         let mut last_data_version = self.store.data_version();
         loop {

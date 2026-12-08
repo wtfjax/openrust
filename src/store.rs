@@ -83,6 +83,7 @@ pub struct QueueItem {
 
 pub struct Store {
     conn: Mutex<Connection>,
+    restart_gate: Mutex<bool>,
 }
 
 const SCHEMA: &str = r#"
@@ -233,6 +234,7 @@ impl Store {
         migrate(&conn);
         Ok(Store {
             conn: Mutex::new(conn),
+            restart_gate: Mutex::new(false),
         })
     }
 
@@ -246,11 +248,21 @@ impl Store {
         migrate(&conn);
         Store {
             conn: Mutex::new(conn),
+            restart_gate: Mutex::new(false),
         }
     }
 
     pub(crate) fn db(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.conn.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(crate) fn restart_gate(&self) -> std::sync::MutexGuard<'_, bool> {
+        self.restart_gate.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(crate) fn admit_work(&self) -> Option<std::sync::MutexGuard<'_, bool>> {
+        let gate = self.restart_gate();
+        (!*gate).then_some(gate)
     }
 
     /// Changes whenever *another* connection commits (e.g. an `openrust mcp` helper).
@@ -515,6 +527,7 @@ impl Store {
 
     /// Atomically claims the oldest pending item of an agent (FIFO).
     pub fn claim_next(&self, agent_id: &str) -> Option<QueueItem> {
+        let _admission = self.admit_work()?;
         let db = self.db();
         let item = Self::next_pending(&db, agent_id)?;
         let changed = db

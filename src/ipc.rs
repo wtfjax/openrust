@@ -7,6 +7,7 @@ use crate::runtime::Runtime;
 use crate::store::Store;
 use serde_json::Value;
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -19,6 +20,7 @@ pub struct Backend {
     pub chat_windows: crate::chat_windows::ChatWindows,
     pub updates: crate::updates::Updates,
     pub side_runs: crate::agent_side_requests::Runs,
+    pub workspace_ready: AtomicBool,
     seen: Mutex<HashSet<String>>,
     log: Mutex<Option<std::fs::File>>,
     bench: Mutex<Option<Instant>>,
@@ -76,6 +78,7 @@ impl Backend {
             chat_windows: crate::chat_windows::ChatWindows::default(),
             updates: crate::updates::Updates::default(),
             side_runs: Default::default(),
+            workspace_ready: AtomicBool::new(false),
             seen: Mutex::new(HashSet::new()),
             log: Mutex::new(log),
             bench: Mutex::new(bench),
@@ -86,6 +89,7 @@ impl Backend {
 
     /// First renderer timing report = the interface is up (used by --bench-startup).
     pub fn renderer_ready(&self) {
+        self.workspace_ready.store(true, Ordering::Release);
         if let Some(hook) = self
             .on_ready
             .lock()

@@ -2031,6 +2031,10 @@ fn begin(
     }
     let revision = detail["revision"].as_i64().unwrap_or(0);
     let now = now_ms();
+    let admission = ob
+        .store
+        .admit_work()
+        .ok_or(crate::idle_restart::ALREADY_RESTARTING)?;
     let (run, created) = start_run(
         &ob.store.db(),
         &NewRun {
@@ -2071,6 +2075,7 @@ fn begin(
             Ok(())
         },
     )?;
+    drop(admission);
     if created {
         changed(ob, &workflow_id);
         advance(ob, &run.id);
@@ -2246,6 +2251,10 @@ fn run_step(ob: &Ob, workflow_id: &str, node: &str, request_id: &str) -> Res<Val
     let inputs = solo_inputs(g, id, &answered);
     let (settings, record) = step_record(g, node, &answered);
     let input = step_input(ob, node, workflow_id, &inputs, g, &answered);
+    let admission = ob
+        .store
+        .admit_work()
+        .ok_or(crate::idle_restart::ALREADY_RESTARTING)?;
     let step = add_step(
         &ob.store.db(),
         NewStep {
@@ -2263,6 +2272,7 @@ fn run_step(ob: &Ob, workflow_id: &str, node: &str, request_id: &str) -> Res<Val
         },
         now_ms(),
     )?;
+    drop(admission);
     changed(ob, workflow_id);
     if step.status == "running" && step.delivery_id.is_none() && !is_working(&step.id) {
         execute(ob, &step, node, None);
@@ -2389,6 +2399,10 @@ fn retry_step(ob: &Ob, step_id: &str, request_id: &str) -> Res<Value> {
         Some(n) => answers::with_run_answer_spec(n, ran_node.as_ref()),
         None => ran_node.clone().ok_or(NODE_MISSING)?,
     };
+    let admission = ob
+        .store
+        .admit_work()
+        .ok_or(crate::idle_restart::ALREADY_RESTARTING)?;
     if let Some(run) = &run {
         if reopen_run(&ob.store.db(), &run.id, now_ms()) {
             changed(ob, &run.workflow_id);
@@ -2431,6 +2445,7 @@ fn retry_step(ob: &Ob, step_id: &str, request_id: &str) -> Res<Value> {
         },
         now_ms(),
     )?;
+    drop(admission);
     changed(ob, &failed_step.workflow_id);
     if step.status == "running" && step.delivery_id.is_none() && !is_working(&step.id) {
         execute(ob, &step, &node, run.as_ref());

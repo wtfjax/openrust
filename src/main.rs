@@ -36,6 +36,7 @@ mod detect;
 mod external_links;
 mod host_identity;
 mod host_settings;
+mod idle_restart;
 mod ipc;
 mod js;
 mod library_folders;
@@ -284,6 +285,7 @@ fn main() {
             #[cfg(windows)]
             browser_runtime::restore(&handle, &backend.ob);
             tray::sync(&backend);
+            idle_restart::start(backend.clone());
             app.manage(backend);
             Ok(())
         })

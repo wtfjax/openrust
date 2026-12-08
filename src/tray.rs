@@ -58,19 +58,26 @@ pub fn sync(b: &Backend) {
 
 fn create(app: &AppHandle, pt: bool) -> tauri::Result<()> {
     // OpenBot's own labels (menu.trayOpen / menu.trayQuit / menu.trayTooltip).
-    let (open_label, settings_label, quit_label) = if pt {
-        ("Abrir o OpenRust", "Configurações", "Sair do OpenRust")
+    let (open_label, settings_label, updates_label, quit_label) = if pt {
+        (
+            "Abrir o OpenRust",
+            "Configurações",
+            "Atualizações",
+            "Sair do OpenRust",
+        )
     } else {
-        ("Open OpenRust", "Settings", "Quit OpenRust")
+        ("Open OpenRust", "Settings", "Updates", "Quit OpenRust")
     };
     let open = MenuItem::with_id(app, "open", open_label, true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", settings_label, true, None::<&str>)?;
+    let updates = MenuItem::with_id(app, "updates", updates_label, true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", quit_label, true, None::<&str>)?;
     let menu = Menu::with_items(
         app,
         &[
             &open,
             &settings,
+            &updates,
             &PredefinedMenuItem::separator(app)?,
             &quit,
         ],
@@ -81,14 +88,8 @@ fn create(app: &AppHandle, pt: bool) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => show_window(app),
-            "settings" => {
-                show_window(app);
-                if let Some(backend) = app.try_state::<std::sync::Arc<Backend>>() {
-                    backend
-                        .ob
-                        .emit_channel("app:open-settings", serde_json::Value::Null);
-                }
-            }
+            "settings" => open_settings(app, "app:open-settings"),
+            "updates" => open_settings(app, "app:open-update-settings"),
             "quit" => app.exit(0),
             _ => {}
         })
@@ -107,6 +108,13 @@ fn create(app: &AppHandle, pt: bool) -> tauri::Result<()> {
     }
     tray.build(app)?;
     Ok(())
+}
+
+fn open_settings(app: &AppHandle, channel: &str) {
+    show_window(app);
+    if let Some(backend) = app.try_state::<std::sync::Arc<Backend>>() {
+        backend.ob.emit_channel(channel, serde_json::Value::Null);
+    }
 }
 
 fn portuguese(b: &Backend) -> bool {

@@ -324,6 +324,10 @@ pub fn is_compacting(lane: &str) -> bool {
     state().compacting.contains(lane)
 }
 
+pub fn any_compacting() -> bool {
+    !state().compacting.is_empty()
+}
+
 /// The meter of one lane in the provider session it runs now, as `AgentContextState` fields.
 fn display_for(store: &Store, lane: &str, session: Option<&str>, provider: &str) -> Option<Value> {
     let session = session?;
@@ -447,6 +451,9 @@ impl Compaction {
             return Err(COMPACT_UNAVAILABLE);
         }
         let size = crate::host_settings::compaction_size(store, &agent.provider);
+        let _admission = store
+            .admit_work()
+            .ok_or(crate::idle_restart::ALREADY_RESTARTING)?;
         let mut s = state();
         if let Trigger::Size { input_characters } = trigger {
             if !s.display.get(lane).is_some_and(|d| {
@@ -470,7 +477,6 @@ impl Compaction {
             task,
         })
     }
-
     pub(crate) fn cache_due(
         store: &Store,
         lane: &str,

@@ -1,34 +1,121 @@
-//! Read-only checks for stable OpenRust releases.
+//! Desktop update status, stable release checks and pending relaunches.
 
 use chrono::{SecondsFormat, Utc};
 use semver::Version;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
 const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 const LATEST_RELEASE: &str = "https://api.github.com/repos/wtfjax/openrust/releases/latest";
 
 pub struct Updates {
-    status: Mutex<Value>,
+    state: Mutex<State>,
+    restart_requested: Condvar,
+}
+
+struct State {
+    release: Value,
+    waiting_for: Option<Vec<&'static str>>,
+    restarting: bool,
+}
+
+impl State {
+    fn snapshot(&self) -> Value {
+        let mut status = self.release.clone();
+        if let Some(reasons) = &self.waiting_for {
+            status["idleRestart"] = json!({ "target": "relaunch", "waitingFor": reasons });
+        }
+        status
+    }
 }
 
 impl Default for Updates {
     fn default() -> Self {
         Self {
-            status: Mutex::new(status("idle", None, None, None)),
+            state: Mutex::new(State {
+                release: status("idle", None, None, None),
+                waiting_for: None,
+                restarting: false,
+            }),
+            restart_requested: Condvar::new(),
         }
     }
 }
 
 impl Updates {
-    fn lock(&self) -> MutexGuard<'_, Value> {
-        self.status.lock().unwrap_or_else(|e| e.into_inner())
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub fn status(&self) -> Value {
-        self.lock().clone()
+        self.lock().snapshot()
+    }
+
+    pub fn schedule_relaunch(&self, target: &Value, emit: impl Fn(Value)) -> Result<Value, String> {
+        match target.as_str() {
+            Some("relaunch") => {}
+            Some("update") => return Err("No OpenRust update is ready to install.".into()),
+            _ => return Err("A restart target is required.".into()),
+        }
+        let mut state = self.lock();
+        if state.restarting {
+            return Err(crate::idle_restart::ALREADY_RESTARTING.into());
+        }
+        if state.waiting_for.is_none() {
+            state.waiting_for = Some(Vec::new());
+            emit(state.snapshot());
+            self.restart_requested.notify_one();
+        }
+        Ok(state.snapshot())
+    }
+
+    pub fn cancel_relaunch(&self, emit: impl Fn(Value)) -> Result<Value, String> {
+        let mut state = self.lock();
+        if state.restarting {
+            return Err(crate::idle_restart::ALREADY_RESTARTING.into());
+        }
+        if state.waiting_for.take().is_some() {
+            emit(state.snapshot());
+        }
+        Ok(state.snapshot())
+    }
+
+    pub fn wait_for_relaunch(&self) {
+        drop(
+            self.restart_requested
+                .wait_while(self.lock(), |state| {
+                    state.waiting_for.is_none() || state.restarting
+                })
+                .unwrap_or_else(|e| e.into_inner()),
+        );
+    }
+
+    pub fn advance_relaunch(
+        &self,
+        immediately: bool,
+        readiness: impl FnOnce() -> Vec<&'static str>,
+        emit: impl Fn(Value),
+    ) -> Result<(Value, bool), String> {
+        let mut state = self.lock();
+        if state.restarting && immediately {
+            return Err(crate::idle_restart::ALREADY_RESTARTING.into());
+        }
+        if state.restarting || state.waiting_for.is_none() {
+            return Ok((state.snapshot(), false));
+        }
+        let mut reasons = if immediately { Vec::new() } else { readiness() };
+        if !immediately && state.release["phase"] == "checking" {
+            reasons.push("update-operation");
+        }
+        let restart = reasons.is_empty();
+        if restart || state.waiting_for.as_ref() != Some(&reasons) {
+            state.waiting_for = Some(reasons);
+            state.restarting = restart;
+            emit(state.snapshot());
+        }
+        Ok((state.snapshot(), restart))
     }
 
     pub fn check(&self, emit: impl Fn(Value)) -> Value {
@@ -38,12 +125,12 @@ impl Updates {
     fn check_with(&self, endpoint: &str, current: &str, emit: impl Fn(Value)) -> Value {
         {
             let mut state = self.lock();
-            if state["phase"] == "checking" {
-                return state.clone();
+            if state.restarting || state.release["phase"] == "checking" {
+                return state.snapshot();
             }
-            let previous_check = state["checkedAt"].as_str();
-            *state = status("checking", previous_check, None, None);
-            emit(state.clone());
+            let previous_check = state.release["checkedAt"].as_str();
+            state.release = status("checking", previous_check, None, None);
+            emit(state.snapshot());
         }
 
         let result = fetch_latest(endpoint).and_then(|latest| {
@@ -71,9 +158,9 @@ impl Updates {
         };
 
         let mut state = self.lock();
-        *state = next;
-        emit(state.clone());
-        state.clone()
+        state.release = next;
+        emit(state.snapshot());
+        state.snapshot()
     }
 }
 
@@ -257,5 +344,78 @@ mod tests {
         assert_eq!(status["errorCode"], Value::Null);
         assert_eq!(status["latestReleaseVersion"], Value::Null);
         assert!(status["message"].as_str().unwrap().contains("No stable"));
+    }
+
+    #[test]
+    fn relaunch_waits_for_work_and_can_be_cancelled_without_changing_release_status() {
+        let updates = Updates::default();
+        let (events, receive) = channel();
+        let emit = |state| events.send(state).unwrap();
+        let before = updates.status();
+        let request = updates.schedule_relaunch(&json!("relaunch"), emit).unwrap();
+        assert_eq!(request["idleRestart"]["target"], "relaunch");
+        assert_eq!(receive.try_recv().unwrap(), request);
+        let (busy, restart) = updates
+            .advance_relaunch(false, || vec!["agent-turn", "queued-delivery"], emit)
+            .unwrap();
+        assert!(!restart);
+        assert_eq!(
+            busy["idleRestart"]["waitingFor"],
+            json!(["agent-turn", "queued-delivery"])
+        );
+        assert_eq!(receive.try_recv().unwrap(), busy);
+        assert_eq!(updates.cancel_relaunch(emit).unwrap(), before);
+        assert_eq!(receive.try_recv().unwrap(), before);
+        assert!(!updates.advance_relaunch(false, Vec::new, emit).unwrap().1);
+        assert!(receive.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_release_check_and_an_unsupported_install_keep_the_same_pending_relaunch() {
+        let updates = Updates::default();
+        let scheduled = updates
+            .schedule_relaunch(&json!("relaunch"), |_| {})
+            .unwrap();
+        let (url, server) = fixture(404, "{}");
+        let checked = updates.check_with(&url, CURRENT_VERSION, |snapshot| {
+            assert_eq!(snapshot["idleRestart"], scheduled["idleRestart"]);
+        });
+        server.join().unwrap();
+        assert!(updates.schedule_relaunch(&json!("update"), |_| {}).is_err());
+        assert_eq!(updates.status(), checked);
+        assert_eq!(checked["availableVersion"], Value::Null);
+    }
+
+    #[test]
+    fn explicit_restart_now_only_advances_a_pending_relaunch() {
+        let updates = Updates::default();
+        let readiness = || panic!("an explicit restart skips waiting");
+        assert!(!updates.advance_relaunch(true, readiness, |_| {}).unwrap().1);
+        updates
+            .schedule_relaunch(&json!("relaunch"), |_| {})
+            .unwrap();
+        assert!(updates.advance_relaunch(true, readiness, |_| {}).unwrap().1);
+        assert!(updates.advance_relaunch(true, readiness, |_| {}).is_err());
+        assert!(updates.cancel_relaunch(|_| {}).is_err());
+    }
+
+    #[test]
+    fn idle_transition_hands_off_relaunch_once() {
+        let updates = Updates::default();
+        updates
+            .schedule_relaunch(&json!("relaunch"), |_| {})
+            .unwrap();
+        let (waiting, restart) = updates
+            .advance_relaunch(false, || vec!["workflow-run"], |_| {})
+            .unwrap();
+        assert!(!restart);
+        assert_eq!(
+            waiting["idleRestart"]["waitingFor"],
+            json!(["workflow-run"])
+        );
+        let (ready, restart) = updates.advance_relaunch(false, Vec::new, |_| {}).unwrap();
+        assert!(restart);
+        assert_eq!(ready["idleRestart"]["waitingFor"], json!([]));
+        assert!(!updates.advance_relaunch(false, Vec::new, |_| {}).unwrap().1);
     }
 }
