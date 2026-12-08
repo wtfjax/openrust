@@ -16,6 +16,7 @@ iana-time-zone = "0.1"
 rfd = { version = "0.15", default-features = false }
 regex = { version = "1.13.2", default-features = false, features = ["std", "unicode"] }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
+semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1.0.156", features = ["preserve_order"] }
 sha2 = "0.10"

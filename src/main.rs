@@ -74,6 +74,7 @@ mod tasks;
 mod timezone;
 mod tray;
 mod turn_state;
+mod updates;
 mod usage;
 mod usage_limits;
 mod workflow_answers;

@@ -58,6 +58,38 @@ function openRustName() {
     },
     transform(code: string, id: string) {
       const path = id.replaceAll("\\", "/");
+      if (path.endsWith("/src/preload/app-decoding.ts")) {
+        const updateField = "    ...(requiredVersion === undefined ? {} : { requiredVersion }),";
+        if (!code.includes(updateField)) throw new Error("OpenBot's update status decoder changed");
+        return {
+          code: code.replace(
+            updateField,
+            updateField +
+              '\n    ...(typeof status.latestReleaseVersion === "string" ? { latestReleaseVersion: status.latestReleaseVersion } : {}),',
+          ),
+          map: null,
+        };
+      }
+      if (path.endsWith("/packages/ui/src/features/settings/stores/updates-store.ts")) {
+        const idleMessage = 'case "idle":\n        return earlyAccess()';
+        if (!code.includes(idleMessage)) throw new Error("OpenBot's update status renderer changed");
+        // Keep the existing check action available for published releases that OpenRust can only report.
+        const releaseMessage = `case "idle":
+        if (props.updateStatus.checkedAt) {
+          const status = props.updateStatus as UpdateStatus & { latestReleaseVersion?: string | null };
+          const portuguese = currentText().locale().startsWith("pt");
+          if (status.latestReleaseVersion) {
+            return portuguese
+              ? \`OpenRust v\${status.latestReleaseVersion} foi publicado. A instalação pelo app está indisponível.\`
+              : \`OpenRust v\${status.latestReleaseVersion} was published. Installation in the app is unavailable.\`;
+          }
+          return portuguese
+            ? "Nenhuma versão estável do OpenRust foi publicada."
+            : "No stable OpenRust release has been published.";
+        }
+        return earlyAccess()`;
+        return { code: code.replace(idleMessage, releaseMessage), map: null };
+      }
       if (!path.includes("/packages/i18n/src/messages/")) return null;
       // OpenRust has no analytics service: say so where OpenBot describes its own.
       const noAnalytics = path.includes("/messages/pt/")

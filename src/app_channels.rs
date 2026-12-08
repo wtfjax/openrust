@@ -13,16 +13,13 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
             "variant": "production",
             "dynamicIslandUnavailable": true,
         })),
-        // OpenRust has no auto-updater: report "idle" so no update banner shows.
-        "update:get-status" | "update:check" => Ok(json!({
-            "phase": "idle",
-            "currentVersion": env!("CARGO_PKG_VERSION"),
-            "availableVersion": Value::Null,
-            "progress": Value::Null,
-            "checkedAt": Value::Null,
-            "message": Value::Null,
-            "errorCode": Value::Null,
-        })),
+        // coverage-partial: update:get-status — estado da consulta de versões, sem fluxo de instalação.
+        // coverage-partial: update:check — consulta a versão estável publicada no GitHub, sem instalador integrado.
+        // coverage-partial: update:event — emite mudanças da consulta, sem eventos de instalação.
+        "update:get-status" => Ok(b.updates.status()),
+        "update:check" => Ok(b
+            .updates
+            .check(|status| b.ob.emit_channel("update:event", status))),
         "app:open-url" => crate::external_links::open(b, p.as_str().unwrap_or("")),
         "app:open-external" => {
             crate::external_links::open(b, p["url"].as_str().or(p.as_str()).unwrap_or(""))
