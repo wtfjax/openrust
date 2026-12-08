@@ -83,9 +83,7 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
         "hosted-servers:list" => {
             Ok(json!({ "available": false, "servers": [], "maxServers": Value::Null }))
         }
-        "remote-desktop:list" | "custom-agents:list" | "agent:list-installed-skills" => {
-            Ok(json!([]))
-        }
+        "remote-desktop:list" | "agent:list-installed-skills" => Ok(json!([])),
         "servers:take-pending-invite" => Ok(Value::Null),
         "app:provider-usage-resets" => Ok(crate::usage::usage_resets(
             &b.store,

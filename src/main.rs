@@ -28,6 +28,7 @@ mod channels;
 mod cli;
 mod context;
 mod conversation_reads;
+mod custom_agents;
 mod custom_providers;
 mod dashboard;
 mod dashboard_chart;

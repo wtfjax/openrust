@@ -21,6 +21,8 @@ pub struct Backend {
     pub secondary_windows: crate::secondary_windows::SecondaryWindows,
     pub updates: crate::updates::Updates,
     pub side_runs: crate::agent_side_requests::Runs,
+    pub(crate) custom_agent_usage: crate::custom_agents::UsageCache,
+    pub(crate) custom_agent_models: Mutex<crate::custom_agents::DiscoveryDrafts>,
     pub workspace_ready: AtomicBool,
     agent_import: crate::agent_import::PreviewSession,
     pub quit: crate::app_quit::QuitState,
@@ -84,6 +86,8 @@ impl Backend {
             secondary_windows: crate::secondary_windows::SecondaryWindows::default(),
             updates: crate::updates::Updates::default(),
             side_runs: Default::default(),
+            custom_agent_usage: Default::default(),
+            custom_agent_models: Default::default(),
             workspace_ready: AtomicBool::new(false),
             agent_import: crate::agent_import::PreviewSession::default(),
             quit: crate::app_quit::QuitState::default(),
@@ -147,6 +151,7 @@ impl Backend {
         if first || result.is_err() {
             if crate::provider_admin::contains_secret(channel)
                 || crate::custom_providers::contains_secret(channel)
+                || crate::custom_agents::handles(channel)
                 || crate::message_links::contains_secret(channel)
                 || crate::agent_side_requests::handles(channel)
                 || channel.starts_with("servers:mcp:")
@@ -192,6 +197,9 @@ impl Backend {
         if renderer.starts_with("browser-window-") || renderer.starts_with("browser-dock-") {
             return crate::browser_runtime::handle(self, channel, &payload, server, renderer)
                 .unwrap_or_else(|| Err("IPC is unavailable in this window.".into()));
+        }
+        if let Some(result) = crate::custom_agents::handle(self, channel, &payload, server) {
+            return result;
         }
         if let Some(result) = crate::maintenance::handle(self, channel) {
             return result;

@@ -162,6 +162,20 @@ fn set_notification_preference(store: &Store, input: &Value) -> Result<Value, St
 
 const SETUP_STATE: &str = "app:get-setup-state";
 
+pub(crate) fn persisted_setup(db: &rusqlite::Connection) -> rusqlite::Result<Value> {
+    use rusqlite::OptionalExtension;
+    let raw: Option<String> = db
+        .query_row(
+            "SELECT value FROM settings WHERE key=?1",
+            [key(SETUP_STATE)],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(raw
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or(Value::Null))
+}
+
 pub fn setup_state(store: &crate::store::Store) -> Value {
     current_in(store, SETUP_STATE).unwrap_or(Value::Null)
 }

@@ -84,10 +84,10 @@ impl Runs {
     }
 }
 
-struct TempDir(PathBuf);
+pub(crate) struct TempDir(pub(crate) PathBuf);
 
 impl TempDir {
-    fn new() -> std::io::Result<Self> {
+    pub(crate) fn new() -> std::io::Result<Self> {
         let path = std::env::temp_dir().join(format!("openrust-profile-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&path)?;
         Ok(Self(path))
@@ -297,7 +297,7 @@ fn generate_profile(b: &Backend, input: &Value) -> Result<Value, String> {
         .acquire("Profile generation is busy. Try again shortly.")?;
     let (mut agent, model) = match existing {
         Some(agent) => {
-            let options = crate::status::models(&b.detected);
+            let options = crate::status::models_with_custom(&b.detected, &b.store);
             let model = options
                 .as_array()
                 .into_iter()
@@ -317,7 +317,7 @@ fn generate_profile(b: &Backend, input: &Value) -> Result<Value, String> {
             (agent, model)
         }
     };
-    require_text_provider(&agent)?;
+    require_text_provider(&b.store, &agent)?;
     if model["reasoningEffortConfigurable"] != false {
         let mut meta = crate::ob::meta(&agent);
         let supported = model["supportedReasoningEfforts"].as_array();
@@ -479,7 +479,7 @@ fn ask_question(b: &Backend, input: &Value) -> Result<Value, String> {
     let slot = b
         .side_runs
         .acquire("Too many side questions are running. Try again shortly.")?;
-    require_text_provider(&agent)?;
+    require_text_provider(&b.store, &agent)?;
     let lane = question_lane(&b.store, &question)?;
     let live = b.ob.rt.live(&lane);
     let messages = b.store.messages(&lane, CHAT_MESSAGES);
@@ -506,7 +506,7 @@ fn question_lane(store: &crate::store::Store, question: &Question<'_>) -> Result
     }
 }
 
-fn require_text_provider(agent: &Agent) -> Result<(), String> {
+fn require_text_provider(store: &crate::store::Store, agent: &Agent) -> Result<(), String> {
     if !providers::can_run_text_only(&agent.provider) {
         return Err("This provider does not support text-only side requests.".into());
     }
@@ -515,7 +515,10 @@ fn require_text_provider(agent: &Agent) -> Result<(), String> {
     {
         return Err(providers::WORKSPACE_ONLY_MAC_ONLY.into());
     }
-    if agent.provider == "acp" && agent.command.trim().is_empty() {
+    if agent.provider == "acp"
+        && agent.command.trim().is_empty()
+        && crate::custom_agents::for_agent(store, agent)?.is_none()
+    {
         return Err("Set the ACP command in the agent settings.".into());
     }
     if agent.model.trim().is_empty() {
@@ -654,6 +657,7 @@ mod tests {
 
     #[test]
     fn acp_side_requests_preserve_the_agent_access_limit() {
+        let store = Store::memory();
         let mut agent = Agent {
             provider: "acp".into(),
             model: "default".into(),
@@ -662,13 +666,13 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            require_text_provider(&agent).unwrap_err(),
+            require_text_provider(&store, &agent).unwrap_err(),
             providers::WORKSPACE_ONLY_MAC_ONLY
         );
         agent.meta = "{}".into();
-        assert!(require_text_provider(&agent).is_ok());
+        assert!(require_text_provider(&store, &agent).is_ok());
         agent.command.clear();
-        assert!(require_text_provider(&agent).is_err());
+        assert!(require_text_provider(&store, &agent).is_err());
     }
 
     #[test]
