@@ -18,6 +18,7 @@ pub struct Backend {
     pub detected: crate::detect::Shared,
     pub chat_windows: crate::chat_windows::ChatWindows,
     pub updates: crate::updates::Updates,
+    pub side_runs: crate::agent_side_requests::Runs,
     seen: Mutex<HashSet<String>>,
     log: Mutex<Option<std::fs::File>>,
     bench: Mutex<Option<Instant>>,
@@ -70,6 +71,7 @@ impl Backend {
             detected,
             chat_windows: crate::chat_windows::ChatWindows::default(),
             updates: crate::updates::Updates::default(),
+            side_runs: Default::default(),
             seen: Mutex::new(HashSet::new()),
             log: Mutex::new(log),
             bench: Mutex::new(bench),
@@ -130,6 +132,7 @@ impl Backend {
             if crate::provider_admin::contains_secret(channel)
                 || crate::custom_providers::contains_secret(channel)
                 || crate::message_links::contains_secret(channel)
+                || crate::agent_side_requests::handles(channel)
                 || channel.starts_with("servers:mcp:")
                 || matches!(
                     channel,
@@ -161,6 +164,9 @@ impl Backend {
         };
         let server = arg.get("serverId");
         if let Some(result) = crate::maintenance::handle(self, channel) {
+            return result;
+        }
+        if let Some(result) = crate::agent_side_requests::handle(self, channel, &payload, server) {
             return result;
         }
         if let Some(result) = crate::agent_waits::handle(&self.ob, channel, &payload, server) {

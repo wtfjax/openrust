@@ -25,12 +25,71 @@ struct Profile<'a> {
     initial: Option<&'a str>,
 }
 
-fn bounded(value: &Value, max: usize) -> Option<&str> {
+pub(crate) fn bounded(value: &Value, max: usize) -> Option<&str> {
     value.as_str().filter(|s| crate::js::len(s) <= max)
 }
 
-fn identifier(value: &Value) -> Option<&str> {
+pub(crate) fn identifier(value: &Value) -> Option<&str> {
     bounded(value, 128).filter(|s| !s.is_empty())
+}
+
+pub(crate) struct Draft<'a> {
+    pub name: &'a str,
+    pub title: &'a str,
+    pub description: &'a str,
+    pub seed: &'a str,
+    pub hue: Value,
+    pub section: Option<&'a str>,
+}
+
+impl Draft<'_> {
+    pub fn parse(draft: &Value) -> Option<Draft<'_>> {
+        let name = bounded(&draft["name"], 80)?;
+        let title = bounded(&draft["title"], 120)?;
+        let description = bounded(&draft["description"], 2_000)?;
+        let seed = draft["avatarSeed"]
+            .as_str()
+            .filter(|s| crate::ob::valid_seed(s))?;
+        let hue = match draft.get("avatarHue")? {
+            Value::Null => Value::Null,
+            v => {
+                let hue = v.as_f64()?;
+                [0, 30, 55, 100, 150, 185, 215, 245, 280, 320]
+                    .into_iter()
+                    .find(|n| f64::from(*n) == hue)
+                    .map(|n| json!(n))?
+            }
+        };
+        let section = match draft.get("sectionId")? {
+            Value::Null => None,
+            id => Some(identifier(id)?),
+        };
+        Some(Draft {
+            name,
+            title,
+            description,
+            seed,
+            hue,
+            section,
+        })
+    }
+
+    pub fn reviewed(self) -> Option<Self> {
+        let name = crate::js::trim(self.name);
+        let title = crate::js::trim(self.title);
+        let description = crate::js::trim(self.description);
+        (!name.is_empty() && !description.is_empty()).then_some(Self {
+            name,
+            title,
+            description,
+            ..self
+        })
+    }
+
+    pub fn to_json(&self) -> Value {
+        json!({ "name": self.name, "title": self.title, "description": self.description,
+            "avatarSeed": self.seed, "avatarHue": self.hue, "sectionId": self.section })
+    }
 }
 
 fn parse(input: &Value) -> Option<Profile<'_>> {
@@ -54,30 +113,14 @@ fn parse(input: &Value) -> Option<Profile<'_>> {
     if agent.is_none() && initial.is_none_or(str::is_empty) {
         return None;
     }
-    let draft = &input["draft"];
-    let name = crate::js::trim(bounded(&draft["name"], 80)?);
-    let title = crate::js::trim(bounded(&draft["title"], 120)?);
-    let description = crate::js::trim(bounded(&draft["description"], 2_000)?);
-    let seed = draft["avatarSeed"]
-        .as_str()
-        .filter(|s| crate::ob::valid_seed(s))?;
-    let hue = match draft.get("avatarHue")? {
-        Value::Null => Value::Null,
-        v => {
-            let hue = v.as_f64()?;
-            [0, 30, 55, 100, 150, 185, 215, 245, 280, 320]
-                .into_iter()
-                .find(|n| f64::from(*n) == hue)
-                .map(|n| json!(n))?
-        }
-    };
-    let section = match draft.get("sectionId")? {
-        Value::Null => None,
-        id => Some(identifier(id)?),
-    };
-    if name.is_empty() || description.is_empty() {
-        return None;
-    }
+    let Draft {
+        name,
+        title,
+        description,
+        seed,
+        hue,
+        section,
+    } = Draft::parse(&input["draft"])?.reviewed()?;
     Some(Profile {
         operation,
         agent,
@@ -112,8 +155,7 @@ fn choose_model<'a>(models: &'a [Value], provider: &str, model: Option<&str>) ->
         })
 }
 
-fn new_agent(b: &Backend) -> Result<Agent, String> {
-    crate::agent_duplicate::require_room(&b.store)?;
+pub(crate) fn preferred_model(b: &Backend) -> Result<Value, String> {
     let setup = crate::prefs::setup_state(&b.store);
     let provider = setup["preferredProvider"].as_str().unwrap_or("claude");
     let hidden = crate::model_visibility::hidden(&b.store);
@@ -129,16 +171,21 @@ fn new_agent(b: &Backend) -> Result<Agent, String> {
         })
         .cloned()
         .collect::<Vec<_>>();
-    let chosen = choose_model(&models, provider, setup["preferredModel"].as_str()).ok_or_else(|| {
+    choose_model(&models, provider, setup["preferredModel"].as_str()).cloned().ok_or_else(|| {
         format!("{} has no model available, and no other signed-in provider has one. Sign in to a provider, or change the default provider in Server settings → Providers.", crate::providers::label(provider))
-    })?;
+    })
+}
+
+fn new_agent(b: &Backend) -> Result<Agent, String> {
+    crate::agent_duplicate::require_room(&b.store)?;
+    let chosen = preferred_model(b)?;
     let id = new_id();
     Ok(Agent {
         workspace: crate::paths::agent_workspace(&id)
             .to_string_lossy()
             .into_owned(),
         id,
-        provider: chosen["provider"].as_str().unwrap_or(provider).into(),
+        provider: chosen["provider"].as_str().unwrap_or("claude").into(),
         model: chosen["id"].as_str().unwrap_or("default").into(),
         meta: json!({ "reasoningEffort": chosen["defaultReasoningEffort"] }).to_string(),
         created_at: now_ms(),

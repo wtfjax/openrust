@@ -39,7 +39,11 @@ pub fn run(
 ) -> TurnResult {
     let mut server = Server::start(input, api_key)?;
     cancel.attach(server.child.id());
-    let result = server.turn(input, sink, cancel);
+    let result = if input.text_only {
+        server.text_turn(input, sink, cancel)
+    } else {
+        server.turn(input, sink, cancel)
+    };
     if cancel.is_cancelled() {
         return Err("Cancelado.".into());
     }
@@ -242,6 +246,115 @@ impl Server {
         }
     }
 
+    fn text_turn(
+        &mut self,
+        input: &TurnInput,
+        sink: &mut dyn FnMut(Ev),
+        cancel: &Cancel,
+    ) -> TurnResult {
+        let turn = std::cell::RefCell::new(Turn::default());
+        let mut commentary = std::collections::HashSet::new();
+        let mut final_text = None;
+        let mut collect = |server: &mut Server, value: Value| {
+            let method = value["method"].as_str().unwrap_or_default();
+            let params = &value["params"];
+            let item = &params["item"];
+            if !method.is_empty() && !value["id"].is_null() {
+                server.send(&json!({ "id": value["id"], "error": {
+                    "code": -32601, "message": "Tools are unavailable during profile generation."
+                } }));
+                sink(Ev::Tool(
+                    "Unsupported request during profile generation.".into(),
+                ));
+                return;
+            }
+            if matches!(method, "item/started" | "item/completed") && item["type"] == "agentMessage"
+            {
+                if item["phase"] == "commentary" {
+                    commentary.insert(item["id"].as_str().unwrap_or_default().to_string());
+                    return;
+                }
+                if method == "item/completed" {
+                    final_text = item["text"].as_str().map(String::from);
+                }
+            }
+            if method == "item/agentMessage/delta"
+                && commentary.contains(params["itemId"].as_str().unwrap_or_default())
+            {
+                return;
+            }
+            if method == "item/started"
+                && matches!(
+                    item["type"].as_str(),
+                    Some(
+                        "dynamicToolCall" | "collabAgentToolCall" | "imageView" | "imageGeneration"
+                    )
+                )
+            {
+                sink(Ev::Tool(
+                    "Unexpected tool during profile generation.".into(),
+                ));
+                return;
+            }
+            turn.borrow_mut().note(&value, sink);
+        };
+        self.request(
+            "initialize",
+            json!({
+                "clientInfo": { "name": "openrust-profile", "version": env!("CARGO_PKG_VERSION") },
+                "capabilities": { "experimentalApi": true },
+            }),
+            cancel,
+            &mut collect,
+        )?;
+        self.send(&json!({ "method": "initialized" }));
+        let config = self.request(
+            "config/read",
+            json!({ "includeLayers": false }),
+            cancel,
+            &mut collect,
+        )?;
+        let model = input.agent.model.trim();
+        let effort = crate::ob::meta(input.agent)["reasoningEffort"].clone();
+        let mut params = json!({
+            "cwd": input.agent.workspace, "model": model, "approvalPolicy": "never",
+            "ephemeral": true, "persistExtendedHistory": false, "sandbox": "read-only",
+            "baseInstructions": super::TEXT_ONLY_SYSTEM, "developerInstructions": super::TEXT_ONLY_SYSTEM,
+            "dynamicTools": [], "environments": [], "config": text_only_config(&config),
+        });
+        if !effort.is_null() {
+            params["config"]["model_reasoning_effort"] = effort.clone();
+        }
+        let thread = self.request("thread/start", params, cancel, &mut collect)?;
+        let thread = thread["thread"]["id"]
+            .as_str()
+            .ok_or("The profile conversation did not start.")?;
+        let mut params = json!({ "threadId": thread, "input": turn_input(input), "model": model });
+        if !effort.is_null() {
+            params["effort"] = effort;
+        }
+        self.request("turn/start", params, cancel, &mut collect)?;
+        while turn.borrow().status.is_none() {
+            if cancel.is_cancelled() {
+                return Err("Cancelado.".into());
+            }
+            match self.lines.recv_timeout(Duration::from_millis(250)) {
+                Ok(value) => collect(self, value),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return Err(self.exited()),
+            }
+        }
+        drop(collect);
+        let turn = turn.into_inner();
+        if turn.status.as_deref() == Some("completed") {
+            Ok(final_text.unwrap_or(turn.text))
+        } else {
+            Err(turn
+                .failure
+                .unwrap_or_else(|| "Profile generation failed.".into()))
+        }
+    }
+
     fn turn(&mut self, input: &TurnInput, sink: &mut dyn FnMut(Ev), cancel: &Cancel) -> TurnResult {
         let agent = input.agent;
         let workspace_only = super::workspace_only(agent);
@@ -434,6 +547,53 @@ impl Server {
         };
         self.send(&json!({ "id": id, "result": result }));
     }
+}
+
+fn text_only_config(config: &Value) -> Value {
+    let servers: serde_json::Map<String, Value> = config["config"]["mcp_servers"]
+        .as_object()
+        .into_iter()
+        .flat_map(|servers| servers.keys())
+        .map(|name| (name.clone(), json!({ "enabled": false })))
+        .collect();
+    let features: serde_json::Map<String, Value> = [
+        "shell_tool",
+        "unified_exec",
+        "apply_patch_freeform",
+        "apps",
+        "plugins",
+        "hooks",
+        "codex_hooks",
+        "multi_agent",
+        "js_repl",
+        "browser_use",
+        "computer_use",
+        "image_generation",
+        "memories",
+        "memory_tool",
+        "view_image",
+        "code_mode",
+        "code_mode_host",
+        "in_app_browser",
+        "in_app_local_automation",
+        "remote_plugin",
+        "collab",
+        "multi_agent_v2",
+        "goals",
+        "tool_search",
+        "tool_suggest",
+        "search_tool",
+        "sleep_tool",
+        "web_search",
+        "standalone_web_search",
+    ]
+    .into_iter()
+    .map(|feature| (feature.into(), Value::Bool(false)))
+    .collect();
+    json!({
+        "web_search": "disabled", "mcp_servers": servers, "features": features,
+        "agents": { "enabled": false }, "skills.include_instructions": false,
+    })
 }
 
 /// Who answers the app-server's approvals: the agent itself (#answersForAgent: full access with

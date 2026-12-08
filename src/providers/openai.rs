@@ -13,10 +13,16 @@ pub fn endpoint(input_endpoint: &str, d: &ProviderDef) -> String {
 
 pub fn build_messages(input: &TurnInput) -> Vec<Value> {
     let agent = input.agent;
-    let mut msgs = vec![json!({
-        "role": "system",
-        "content": format!("{}\n{}", super::system_preamble(agent), agent.instructions.trim()),
-    })];
+    let system = if input.text_only {
+        super::TEXT_ONLY_SYSTEM.to_string()
+    } else {
+        format!(
+            "{}\n{}",
+            super::system_preamble(agent),
+            agent.instructions.trim()
+        )
+    };
+    let mut msgs = vec![json!({ "role": "system", "content": system })];
     for m in &input.history {
         let role = match m.role.as_str() {
             "user" | "agent" | crate::tasks::REPORT_KIND => "user",
@@ -42,15 +48,31 @@ pub fn run(
         return Err("Escolha um modelo nas configurações do agente.".into());
     }
     let body = json!({"model": model, "stream": true, "messages": build_messages(input)});
-    let mut req =
-        ureq::post(&format!("{base}/chat/completions")).header("Content-Type", "application/json");
+    let client = if input.text_only {
+        let client: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(std::time::Duration::from_secs(120)))
+            .build()
+            .into();
+        Some(client)
+    } else {
+        None
+    };
+    let url = format!("{base}/chat/completions");
+    let mut req = match &client {
+        Some(client) => client.post(&url),
+        None => ureq::post(&url),
+    }
+    .header("Content-Type", "application/json");
     if !agent.api_key.trim().is_empty() {
         req = req.header("Authorization", &format!("Bearer {}", agent.api_key.trim()));
     }
-    let resp = req
-        .send(body.to_string().as_bytes())
-        .map_err(|e| format!("Falha ao chamar {base}: {e}"))?;
-    read_stream(resp.into_body(), sink, cancel, false)
+    let resp = req.send(body.to_string().as_bytes()).map_err(|e| {
+        if input.text_only && matches!(e, ureq::Error::StatusCode(429)) {
+            sink(Ev::UsageLimit(None));
+        }
+        format!("Falha ao chamar {base}: {e}")
+    })?;
+    read_stream(resp.into_body(), sink, cancel, false, input.text_only)
 }
 
 pub(crate) fn run_custom(
@@ -142,7 +164,7 @@ pub(crate) fn run_custom(
             other => other,
         })
     };
-    read_stream(response.into_body(), &mut guarded_sink, cancel, true).map(redact)
+    read_stream(response.into_body(), &mut guarded_sink, cancel, true, input.text_only).map(redact)
 }
 
 fn read_stream(
@@ -150,6 +172,7 @@ fn read_stream(
     sink: &mut dyn FnMut(Ev),
     cancel: &Cancel,
     custom: bool,
+    text_only: bool,
 ) -> TurnResult {
     let reader = std::io::BufReader::new(body.into_reader());
     let mut text = String::new();
@@ -161,6 +184,7 @@ fn read_stream(
         let line = match line {
             Ok(line) => line,
             Err(_) if custom => return Err("The custom endpoint response was interrupted.".into()),
+            Err(error) if text_only => return Err(error.to_string()),
             Err(_) => break,
         };
         let Some(data) = line.strip_prefix("data:") else {
@@ -183,6 +207,19 @@ fn read_stream(
                 .to_string());
         }
         let delta = &v["choices"][0]["delta"];
+        if text_only
+            && (delta["tool_calls"]
+                .as_array()
+                .is_some_and(|calls| !calls.is_empty())
+                || delta["function_call"]
+                    .as_object()
+                    .is_some_and(|call| !call.is_empty()))
+        {
+            sink(Ev::Tool(
+                "Unexpected tool call during profile generation.".into(),
+            ));
+            return Err("Tools are unavailable during profile generation.".into());
+        }
         if let Some(r) = delta["reasoning_content"]
             .as_str()
             .or(delta["reasoning"].as_str())
@@ -224,7 +261,11 @@ fn read_stream(
             }
         }
     }
-    Ok(text.trim_start().to_string())
+    Ok(if text_only {
+        text
+    } else {
+        text.trim_start().to_string()
+    })
 }
 
 /// Lists model ids from `GET {base}/models` (fast probe for local servers).

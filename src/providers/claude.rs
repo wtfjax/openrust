@@ -74,7 +74,21 @@ fn attempt(
         "--permission-prompt-tool",
         "stdio",
     ]);
-    if super::workspace_only(agent) {
+    if input.text_only {
+        cmd.args([
+            "--permission-mode",
+            "default",
+            "--tools",
+            "",
+            "--strict-mcp-config",
+            "--mcp-config",
+            r#"{"mcpServers":{}}"#,
+            "--disable-slash-commands",
+            "--no-session-persistence",
+            "--settings",
+            r#"{"disableAllHooks":true}"#,
+        ]);
+    } else if super::workspace_only(agent) {
         // Workspace only (claudeWorkspaceSandbox): edits go only to the writable roots, and commands run
         // in Claude's sandbox, which refuses to start where it is not available.
         cmd.args(["--permission-mode", "acceptEdits"]);
@@ -104,22 +118,33 @@ fn attempt(
         // permissionMode "default": every tool asks, and `can_use_tool` lets it run.
         cmd.args(["--permission-mode", "default"]);
     }
-    let system = format!(
-        "{}\n{}",
-        super::system_preamble(agent),
-        agent.instructions.trim()
-    );
-    cmd.arg("--append-system-prompt").arg(system);
+    if input.text_only {
+        cmd.arg("--system-prompt").arg(super::TEXT_ONLY_SYSTEM);
+        if let Some(effort @ ("low" | "medium" | "high" | "xhigh" | "max")) =
+            crate::ob::meta(agent)["reasoningEffort"].as_str()
+        {
+            cmd.arg("--effort").arg(effort);
+        }
+    } else {
+        let system = format!(
+            "{}\n{}",
+            super::system_preamble(agent),
+            agent.instructions.trim()
+        );
+        cmd.arg("--append-system-prompt").arg(system);
+    }
     if !agent.model.trim().is_empty() {
         cmd.arg("--model").arg(agent.model.trim());
     }
     if let Some(sid) = resume {
         cmd.arg("--resume").arg(sid);
     }
-    cmd.arg("--setting-sources")
-        .arg(crate::host_settings::claude_setting_sources(
-            super::workspace_only(agent),
-        ));
+    let setting_sources = if input.text_only {
+        String::new()
+    } else {
+        crate::host_settings::claude_setting_sources(super::workspace_only(agent))
+    };
+    cmd.arg("--setting-sources").arg(setting_sources);
     cmd.envs(crate::host_settings::claude_environment());
     cmd.envs(crate::host_settings::provider_variables("claude"));
     if let Some(key) = api_key {
@@ -127,7 +152,11 @@ fn attempt(
             .env("ANTHROPIC_API_KEY", key)
             .env("CLAUDE_CODE_ENTRYPOINT", "sdk-ts");
     }
-    let _mcp = crate::mcp_servers::for_claude(input, &mut cmd)?;
+    let _mcp = if input.text_only {
+        None
+    } else {
+        crate::mcp_servers::for_claude(input, &mut cmd)?
+    };
     let mut child = proc::piped(cmd)
         .spawn()
         .map_err(|e| format!("Falha ao iniciar o Claude Code: {e}"))?;
@@ -184,6 +213,12 @@ fn attempt(
             }
         }
         match v["type"].as_str().unwrap_or("") {
+            "control_request" if input.text_only => {
+                sink(Ev::Tool(
+                    "Unsupported request during profile generation.".into(),
+                ));
+                return false;
+            }
             "control_request" => {
                 let reply = control_reply(&gate, &v, cancel);
                 if let Some(pipe) = stdin.as_mut() {

@@ -449,6 +449,7 @@ impl Runtime {
             lane: task.as_ref().map(|t| t.id.clone()),
             turn_id: self.live(&id).map(|l| l.turn_id).unwrap_or_default(),
             compact: false,
+            text_only: false,
         };
         let store = self.store.clone();
         let mut long_cache_write = false;

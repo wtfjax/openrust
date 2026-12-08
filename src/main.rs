@@ -11,6 +11,7 @@ mod agent_folders;
 mod agent_instructions;
 mod agent_profile;
 mod agent_settings;
+mod agent_side_requests;
 mod agent_waits;
 mod app_channels;
 mod app_local;
@@ -298,7 +299,16 @@ fn main() {
             ipc::openbot_ipc,
             ipc::openrust_log
         ])
-        .run(tauri::generate_context!());
+        .build(tauri::generate_context!())
+        .map(|app| {
+            app.run(|handle, event| {
+                if matches!(event, tauri::RunEvent::Exit) {
+                    if let Some(backend) = handle.try_state::<Arc<ipc::Backend>>() {
+                        backend.side_runs.shutdown();
+                    }
+                }
+            });
+        });
     if let Err(e) = result {
         attach_console();
         eprintln!("OpenRust: {e}");
