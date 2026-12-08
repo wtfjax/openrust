@@ -246,7 +246,6 @@ pub type TurnResult = Result<String, String>;
 pub fn compact(
     store: &Store,
     agent: &Agent,
-    store: &crate::store::Store,
     lane: Option<String>,
     sink: &mut dyn FnMut(Ev),
 ) -> Result<(), String> {
