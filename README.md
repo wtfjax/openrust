@@ -145,11 +145,11 @@ openrust agents
 
 | | |
 |---|---|
-| Canais IPC do OpenBot respondidos em Rust | **293 de 1004 (29%)** |
+| Canais IPC do OpenBot respondidos em Rust | **297 de 1004 (30%)** |
 | Fase atual | **Fase 2 de 4: portar o backend, canal por canal** |
 | Interface | 100% a original do OpenBot (SolidJS), sem telas inventadas |
 | Backend em Node/Electron restante | nenhum: o que não foi portado cai num backend de pré-visualização vazio, só para a tela abrir |
-| Testes automáticos | 82 testes em Rust (`cargo test`), mais unidades conferidas com o rust-anything ([docs/PORTED.md](docs/PORTED.md)) |
+| Testes automáticos | 84 testes em Rust (`cargo test`), mais unidades conferidas com o rust-anything ([docs/PORTED.md](docs/PORTED.md)) |
 | Plataforma testada | Windows 11 (WebView2). Linux e macOS compilam pelo Tauri, mas ainda não foram testados |
 
 ### As fases do projeto
@@ -160,7 +160,7 @@ openrust agents
    - O preload original do OpenBot ligado ao Rust por um shim (`ui/electron-shim.ts` → `invoke("openbot_ipc")`).
    - Banco SQLite (WAL), fila FIFO por agente, provedores (Claude Code, Codex, ACP, OpenAI) e o servidor MCP.
    - Telemetria e serviços de nuvem do OpenBot desligados.
-2. **Fase 2: portar o backend, canal por canal (em andamento, 29%).**
+2. **Fase 2: portar o backend, canal por canal (em andamento, 30%).**
    - Cada área de canais do contrato IPC do OpenBot é lida no código original e reescrita em Rust com as mesmas
      regras, limites, mensagens de erro, formato de dados e eventos.
    - Já portadas: agentes, conversa, fila, tarefas, rotinas, memórias, anexos, armazenamento, fluxos de trabalho,
@@ -178,7 +178,7 @@ openrust agents
 
 | Área | Em Rust | Faltam | Situação |
 |---|---:|---:|---|
-| `agent` (agentes, conversa, fila, tarefas, rotinas, memórias, pastas, perguntas, anexos…) | 127 | 77 | quase tudo do chat; faltam canais compartilhados, regras de notificação, perfis de navegador, modelos de agente, voz |
+| `agent` (agentes, conversa, fila, tarefas, rotinas, memórias, pastas, perguntas, anexos, regras de notificação…) | 131 | 73 | quase tudo do chat; faltam canais compartilhados, perfis de navegador, modelos de agente, voz |
 | `app` | 37 | 37 | informações, links, preferências, status dos provedores; faltam diagnósticos, exportações e ajustes avançados |
 | `workflows` | 27 | 5 | armazenamento, versões, pastas e o motor de execução completos |
 | `skills` | 11 | 5 | instalar, remover, ligar/desligar, catálogo |
@@ -215,6 +215,7 @@ A lista canal por canal, com cada canal que falta, está em [docs/COVERAGE.md](d
 | Arquivos e anexos | painel de arquivos do agente com pré-visualização (HTML, PDF, markdown, imagem), anexos no chat, `Shared/Transfers/`, download em ZIP | `workspace_files.rs`, `attachments.rs` |
 | Armazenamento | uso por máquina, agente e conversa, espaço em disco, limpar caches e logs | `storage.rs` |
 | Skills e Loja | catálogo real do OpenBot (29 agentes, 41 skills, 259 apps), instalar agentes e skills | `marketplace.rs`, `skills.rs` |
+| Notificações | regras do OpenBot: tipos de aviso padrão, exceções por servidor e por agente (nível, dispositivos, silenciar), ligadas aos níveis antigos da barra lateral nos dois sentidos | `notification_rules.rs`, `sidebar.rs` |
 | Configurações | preferências do app e de cada agente, padrões, personalidade, fuso, pastas extras e excluídas | `prefs.rs`, `agent_admin.rs`, `agent_folders.rs` |
 | App | bandeja, iniciar ao entrar, uma instância, GPU opcional, sem telemetria | `tray.rs`, `main.rs`, `app_channels.rs` |
 
@@ -222,9 +223,8 @@ A lista canal por canal, com cada canal que falta, está em [docs/COVERAGE.md](d
 
 Em ordem de prioridade:
 
-1. **Restante dos canais `agent:*`** (77 canais):
+1. **Restante dos canais `agent:*`** (73 canais):
    - canais compartilhados entre agentes (`agent:channels:*`, memórias, pastas e rotinas de canal);
-   - regras de notificação (`agent:notification-rules:*`);
    - perfis de navegador e proxies (`agent:admin:*-browser-*`);
    - modelos de agente (publicar e pré-visualizar);
    - compactar contexto (do chat e das tarefas), gerar perfil, pergunta lateral, escolher vozes;

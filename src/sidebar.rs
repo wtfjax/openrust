@@ -276,7 +276,7 @@ fn save_levels(ob: &Ob, server: &Value, agents: &[(String, String)]) {
     save(ob, LEVELS_KEY, &json!({ "version": 2, "members": members }));
 }
 
-fn levels_snapshot(ob: &Ob) -> Value {
+pub fn levels_snapshot(ob: &Ob) -> Value {
     let (server, agents) = stored_levels(ob);
     json!({
         "server": server,
@@ -293,6 +293,15 @@ fn levels_changed(ob: &Ob) -> Value {
     snapshot
 }
 
+/// AgentNotificationLevels.replace: the levels saved notification rules give.
+pub fn replace_levels(ob: &Ob, server: &str, agents: &[(String, String)]) {
+    {
+        let _w = WRITES.lock().unwrap_or_else(|e| e.into_inner());
+        save_levels(ob, &json!(server), agents);
+    }
+    levels_changed(ob);
+}
+
 fn set_agent_level(ob: &Ob, p: &Value) -> Result<Value, String> {
     let p =
         &crate::ported::notification_levels::parse_set_agent_notification_level_input(p.clone())?;
@@ -306,7 +315,9 @@ fn set_agent_level(ob: &Ob, p: &Value) -> Result<Value, String> {
         }
         save_levels(ob, &server, &agents);
     }
-    Ok(levels_changed(ob))
+    let snapshot = levels_changed(ob);
+    crate::notification_rules::apply_legacy(ob, "agent", id, p["level"].as_str());
+    Ok(snapshot)
 }
 
 // ---- the local server ----------------------------------------------------------------
@@ -403,6 +414,7 @@ fn set_server_level(ob: &Ob, p: &Value) -> Result<Value, String> {
         save_levels(ob, &p["level"], &agents);
     }
     levels_changed(ob);
+    crate::notification_rules::apply_legacy(ob, "server", "server", p["level"].as_str());
     Ok(servers(ob))
 }
 

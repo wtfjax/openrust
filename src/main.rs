@@ -23,6 +23,7 @@ mod mcp;
 mod memories;
 mod memory;
 mod message_marks;
+mod notification_rules;
 mod ob;
 mod paths;
 mod personality;
