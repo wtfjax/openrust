@@ -12,6 +12,7 @@ mod agent_instructions;
 mod agent_profile;
 mod agent_settings;
 mod app_channels;
+mod app_local;
 mod attachments;
 mod attention;
 mod browser_profiles;

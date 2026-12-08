@@ -49,7 +49,6 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
             }
             result
         }
-        "app:get-sent-message-stats" => Ok(json!({ "firstSentAt": Value::Null, "sentCount": 0 })),
 
         // OpenBot's cloud services (accounts, credits, hosted and team servers,
         // remote desktop) are not part of OpenRust: answer with the real
