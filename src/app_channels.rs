@@ -26,7 +26,9 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
         "app:open-url" => open_url(p.as_str().unwrap_or("")),
         "app:open-external" => open_url(p["url"].as_str().or(p.as_str()).unwrap_or("")),
         "app:report-renderer-timing" => {
-            b.renderer_ready();
+            if p["workspaceReady"] == true {
+                b.renderer_ready();
+            }
             Ok(Value::Null)
         }
         "app:list-external-link-browsers" => Ok(browsers()),
