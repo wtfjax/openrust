@@ -3,16 +3,14 @@
 mod gateway;
 mod inbound;
 mod places;
+mod post;
 mod replies;
+pub(crate) mod results;
 
 pub(crate) use inbound::Mention;
 pub(crate) use replies::{
     DISCORD_KIND, add_orchestrator, delivery_cancelled, receive, stopped, turn_ended,
 };
-
-pub(crate) fn discord_options(store: &Store) -> Result<Value, String> {
-    places::options(store, DISCORD_API)
-}
 
 use crate::store::{Store, now_ms};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -67,6 +65,36 @@ CREATE TABLE IF NOT EXISTS messaging_discord_posts (
 CREATE TABLE IF NOT EXISTS messaging_discord_stops (
     message_id TEXT PRIMARY KEY
 );
+CREATE TABLE IF NOT EXISTS messaging_discord_routine_destinations (
+    routine_id TEXT PRIMARY KEY REFERENCES routines(id) ON DELETE CASCADE,
+    connection_id TEXT NOT NULL,
+    bot_id TEXT NOT NULL,
+    connection_name TEXT NOT NULL,
+    place_id TEXT NOT NULL,
+    place_name TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS messaging_discord_results (
+    id TEXT PRIMARY KEY,
+    run_id TEXT,
+    routine_id TEXT,
+    agent_id TEXT,
+    connection_id TEXT NOT NULL,
+    bot_id TEXT NOT NULL,
+    connection_name TEXT NOT NULL,
+    place_id TEXT NOT NULL,
+    place_name TEXT NOT NULL,
+    reply_to TEXT,
+    body TEXT,
+    status TEXT NOT NULL CHECK(status IN ('pending', 'sending', 'sent', 'failed', 'uncertain')),
+    reason TEXT,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_chunk INTEGER NOT NULL DEFAULT 0,
+    latest_post TEXT,
+    updated_at INTEGER NOT NULL,
+    sent_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS messaging_discord_results_pending ON messaging_discord_results(status, updated_at);
+CREATE INDEX IF NOT EXISTS messaging_discord_results_owner ON messaging_discord_results(agent_id, routine_id);
 "#;
 
 const DISCORD_API: &str = "https://discord.com/api/v10";

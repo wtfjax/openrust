@@ -703,7 +703,7 @@ fn enqueue_run(ob: &Ob, run: &Run) {
     }
 }
 
-fn changed(ob: &Ob, agent_id: &str) {
+pub(crate) fn changed(ob: &Ob, agent_id: &str) {
     ob.event(json!({ "type": "routines-changed", "agentId": agent_id }));
 }
 
@@ -740,15 +740,55 @@ pub fn turn_started(ob: &Ob, item_id: i64) {
 }
 
 /// The agent's turn for a routine run ended (`reconcileDelivery`).
-pub fn turn_ended(ob: &Ob, item_id: i64, status: &str, error: Option<String>) {
+pub fn turn_ended(
+    ob: &Ob,
+    item_id: i64,
+    status: &str,
+    error: Option<String>,
+    answer: Option<&str>,
+) {
     let Some(run) = run_for_delivery(&ob.store, &format!("q{item_id}")) else {
         return;
     };
     if run.status == "cancelled" {
         return;
     }
+    if status == "completed" {
+        let saved = (|| -> rusqlite::Result<bool> {
+            let mut db = ob.store.db();
+            let tx = db.transaction()?;
+            let changed = tx.execute(
+                "UPDATE routine_runs SET status = 'succeeded', error = NULL, updated_at = ?1
+                 WHERE id = ?2 AND status NOT IN ('cancelled', 'succeeded')",
+                params![iso(now_ms()), run.id],
+            )?;
+            if changed != 0 {
+                crate::messaging::results::queue_routine(&tx, &run, answer)?;
+            }
+            tx.commit()?;
+            Ok(changed != 0)
+        })();
+        match saved {
+            Ok(true) => {
+                chat_event(
+                    ob,
+                    &run.agent_id,
+                    &format!("routine-run-event:succeeded:{}:{}", run.routine_id, run.id),
+                    &run.routine_name,
+                );
+                changed(ob, &run.agent_id);
+            }
+            Ok(false) => (),
+            Err(_) => transition(
+                ob,
+                &run,
+                "failed",
+                Some("Could not record the routine result."),
+            ),
+        }
+        return;
+    }
     let (status, error) = match status {
-        "completed" => ("succeeded", None),
         "interrupted" => ("interrupted", None),
         _ => {
             let reason = error.filter(|e| !e.trim().is_empty()).or_else(|| {
@@ -1486,27 +1526,6 @@ pub fn handle(ob: &Ob, channel: &str, p: &Value) -> Option<Result<Value, String>
             ))
         })(),
         "agent:routine-calendar" => calendar(ob, p),
-        // coverage-partial: routine-results:options — lista canais de texto do Discord local para o editor de fluxos; envio de resultados e demais conexões ainda não portados.
-        "routine-results:options" => crate::messaging::discord_options(&ob.store),
-        "routine-results:destination" => (|| {
-            let agent_id = p["agentId"].as_str().ok_or("Invalid routine request.")?;
-            get(&ob.store, agent_id, p["routineId"].as_str().unwrap_or("")).ok_or(GONE)?;
-            Ok(Value::Null)
-        })(),
-        "routine-results:set-destination" => (|| {
-            let agent_id = p["agentId"].as_str().ok_or("Invalid routine request.")?;
-            get(&ob.store, agent_id, p["routineId"].as_str().unwrap_or("")).ok_or(GONE)?;
-            if p["destination"].is_null() {
-                Ok(Value::Null)
-            } else {
-                Err(
-                    "This messaging connection is off or removed. Choose another place."
-                        .to_string(),
-                )
-            }
-        })(),
-        "routine-results:deliveries" => Ok(json!([])),
-        "routine-results:resend" => Err("This run has no answer to send again.".into()),
         _ => return events(ob, channel, p),
     })
 }

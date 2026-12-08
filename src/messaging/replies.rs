@@ -1,7 +1,6 @@
 //! Discord threads use isolated task conversations and replies use their exact queue delivery.
 
-mod post;
-
+use super::post;
 use super::{
     CONNECTORS_UNSUPPORTED, DISCORD_API, INVALID, Mention, NOT_CONNECTED, credential,
     database_error, identifier,
@@ -327,9 +326,18 @@ fn send_next(store: &Store, api: &str) -> rusqlite::Result<bool> {
     let mut parent = delivery.message.clone();
     let mut delivered = true;
     for (index, chunk) in post::chunks(&delivery.answer).enumerate() {
-        let Some(post_id) = post::reply(api, &delivery, &parent, index, chunk, || {
-            credential_for(store, &delivery)
-        }) else {
+        let Ok(post_id) = post::message(
+            api,
+            post::Target {
+                workspace: &delivery.workspace,
+                channel: &delivery.channel,
+                parent: Some(&parent),
+            },
+            &delivery.message,
+            index,
+            chunk,
+            || credential_for(store, &delivery),
+        ) else {
             delivered = false;
             break;
         };

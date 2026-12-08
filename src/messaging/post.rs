@@ -1,4 +1,3 @@
-use super::Delivery;
 use crate::messaging::{USER_AGENT, http_agent, snowflake};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
@@ -40,70 +39,99 @@ fn nonce(message: &str, index: usize) -> String {
     URL_SAFE_NO_PAD.encode(&digest[..16])
 }
 
-pub(super) fn reply(
+pub(super) struct Target<'a> {
+    pub workspace: &'a str,
+    pub channel: &'a str,
+    pub parent: Option<&'a str>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Failure {
+    Connection,
+    Refused,
+    Uncertain,
+}
+
+pub(super) fn message(
     api: &str,
-    delivery: &Delivery,
-    parent: &str,
+    target: Target<'_>,
+    key: &str,
     index: usize,
     chunk: &str,
     credential: impl Fn() -> Option<String>,
-) -> Option<String> {
-    if ![
-        delivery.channel.as_str(),
-        delivery.workspace.as_str(),
-        parent,
-    ]
-    .into_iter()
-    .all(snowflake)
+) -> Result<String, Failure> {
+    if !snowflake(target.channel)
+        || !snowflake(target.workspace)
+        || target.parent.is_some_and(|parent| !snowflake(parent))
     {
-        return None;
+        return Err(Failure::Refused);
     }
-    let body = json!({
+    let mut body = json!({
         "content": chunk,
         "allowed_mentions": {"parse": [], "replied_user": false},
-        "message_reference": {
-            "guild_id": delivery.workspace, "channel_id": delivery.channel,
-            "message_id": parent, "fail_if_not_exists": true,
-        },
-        "nonce": nonce(&delivery.message, index),
+        "nonce": nonce(key, index),
         "enforce_nonce": true,
-    })
-    .to_string();
+    });
+    if let Some(parent) = target.parent {
+        body["message_reference"] = json!({
+            "guild_id": target.workspace, "channel_id": target.channel,
+            "message_id": parent, "fail_if_not_exists": true,
+        });
+    }
+    let body = body.to_string();
     let agent = http_agent();
     for attempt in 0..=2 {
-        let token = credential()?;
+        let token = credential().ok_or(Failure::Connection)?;
         let mut response = agent
-            .post(format!("{api}/channels/{}/messages", delivery.channel))
+            .post(format!("{api}/channels/{}/messages", target.channel))
             .header("Authorization", format!("Bot {token}"))
             .header("User-Agent", USER_AGENT)
             .header("Content-Type", "application/json")
             .send(body.as_str())
-            .ok()?;
+            .map_err(|_| Failure::Uncertain)?;
         let status = response.status();
         if status.as_u16() != 429 && !status.is_success() {
-            return None;
+            return Err(if status.is_client_error() && status.as_u16() != 408 {
+                Failure::Refused
+            } else {
+                Failure::Uncertain
+            });
         }
         let bytes = response
             .body_mut()
             .with_config()
             .limit(2 * 1024 * 1024)
             .read_to_vec()
-            .ok()?;
-        let payload: Value = serde_json::from_slice(&bytes).ok()?;
+            .map_err(|_| {
+                if status.is_success() {
+                    Failure::Uncertain
+                } else {
+                    Failure::Refused
+                }
+            })?;
+        let payload: Value = serde_json::from_slice(&bytes).map_err(|_| {
+            if status.is_success() {
+                Failure::Uncertain
+            } else {
+                Failure::Refused
+            }
+        })?;
         if status.is_success() {
             return payload["id"]
                 .as_str()
                 .filter(|id| snowflake(id))
-                .map(str::to_owned);
+                .map(str::to_owned)
+                .ok_or(Failure::Uncertain);
         }
         let wait = payload["retry_after"]
             .as_f64()
-            .filter(|wait| (0.0..=8.0).contains(wait))?;
+            .filter(|wait| (0.0..=8.0).contains(wait))
+            .ok_or(Failure::Refused)?;
         if attempt < 2 {
             std::thread::sleep(Duration::from_secs_f64(wait));
         }
     }
-    None
+    Err(Failure::Refused)
 }
 
 #[cfg(test)]

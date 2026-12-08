@@ -51,6 +51,7 @@ impl Backend {
         crate::memories::init(store.clone());
         crate::routines::start(ob.clone());
         crate::sidebar_layout::reconcile(&ob);
+        crate::messaging::results::start(ob.clone());
         crate::workflow_runs::start(ob.clone());
         let discord = ob.clone();
         crate::messaging::start(store.clone(), move |mention| {
@@ -211,10 +212,13 @@ impl Backend {
         if let Some(result) = crate::routine_feed::handle(&self.ob, channel) {
             return result;
         }
-        if channel == "routine-results:options"
+        if channel.starts_with("routine-results:")
             && server.is_some_and(|server| server.as_str() != Some(crate::ob::LOCAL_SERVER))
         {
             return Err("This server cannot list messaging destinations from here.".into());
+        }
+        if let Some(result) = crate::messaging::results::handle(&self.ob, channel, &payload) {
+            return result;
         }
         if let Some(result) = crate::routines::handle(&self.ob, channel, &payload) {
             return result;
@@ -254,6 +258,11 @@ impl Backend {
         }
         if let Some(result) = crate::personality::handle(&self.store, channel, &payload) {
             return result;
+        }
+        if channel.starts_with("workflows:")
+            && server.is_some_and(|server| server.as_str() != Some(crate::ob::LOCAL_SERVER))
+        {
+            return Err("This server cannot manage workflows from here.".into());
         }
         if let Some(result) = crate::workflow_runs::handle(&self.ob, channel, &payload) {
             return result;

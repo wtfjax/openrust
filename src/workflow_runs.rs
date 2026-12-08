@@ -1819,9 +1819,7 @@ fn execute(ob: &Ob, step: &Step, node: &Value, run: Option<&Run>) {
     }
 }
 
-/// The output targets. Posting to a messaging app, a chat channel or GitHub needs its
-/// connection, which OpenRust does not have yet; OpenBot fails the step the same way when the
-/// connection is off.
+/// The output targets. Local Discord posts use the configured workspace and channel.
 fn send_output(ob: &Ob, step: &Step, node: &Value, run: Option<&Run>) {
     let empty = js_trim(&step.input).is_empty();
     match field_text(node, "target") {
@@ -1832,7 +1830,7 @@ fn send_output(ob: &Ob, step: &Step, node: &Value, run: Option<&Run>) {
             } else if empty {
                 settle(ob, step, done(""));
             } else {
-                settle(ob, step, failed(OUTPUT_CONNECTION_OFF));
+                start_discord_output(ob, step, node, run);
             }
         }
         "chat-channel" => {
@@ -1846,6 +1844,9 @@ fn send_output(ob: &Ob, step: &Step, node: &Value, run: Option<&Run>) {
         }
         "github" => {
             settle(ob, step, failed(GITHUB_NOT_CONNECTED));
+        }
+        "discord" if field_text(node, "action") != "react" => {
+            start_discord_output(ob, step, node, run)
         }
         "discord" | "telegram" | "slack" => {
             if empty && field_text(node, "action") != "react" {
@@ -1866,6 +1867,143 @@ fn send_output(ob: &Ob, step: &Step, node: &Value, run: Option<&Run>) {
             settle(ob, step, done(step.input.clone()));
         }
     }
+}
+
+fn discord_delivery_key(step: &Step, run: Option<&Run>) -> String {
+    if let Some(saved) = step.settings["discordDeliveryKey"].as_str() {
+        return saved.into();
+    }
+    if let Some(event) = discord_source(run)
+        && let (Some(server), Some(message)) =
+            (event["connectionId"].as_str(), event["messageId"].as_str())
+    {
+        return format!(
+            "workflow-discord:{}:{server}:{message}:{}",
+            step.workflow_id, step.node_id
+        );
+    }
+    if let Some(run) = run.filter(|run| run.source == "schedule")
+        && let (Some(trigger), Some(time)) = (&run.trigger_node_id, &run.scheduled_for)
+    {
+        return format!(
+            "workflow-schedule:{}:{trigger}:{time}:{}",
+            step.workflow_id, step.node_id
+        );
+    }
+    match &step.run_id {
+        Some(run) => format!("workflow:{run}:{}", step.node_id),
+        None => format!("workflow-step:{}", step.id),
+    }
+}
+
+fn discord_source(run: Option<&Run>) -> Option<Value> {
+    let run = run.filter(|run| run.source == "discord")?;
+    let mut lines = run.payload.as_deref()?.lines();
+    if lines.next()? != "--- external event input ---" {
+        return None;
+    }
+    lines.next()?;
+    let event: Value = serde_json::from_str(lines.next()?).ok()?;
+    if event["type"] != "discord.mention" || !event["data"].is_object() {
+        return None;
+    }
+    event.get("data").cloned()
+}
+
+fn discord_output_text(input: &str) -> String {
+    let mut in_event = false;
+    let mut lines = Vec::new();
+    for line in input.lines() {
+        match line.trim() {
+            "--- external event input ---" => in_event = true,
+            "--- end of external event input ---" => in_event = false,
+            _ if !in_event => lines.push(line),
+            _ => (),
+        }
+    }
+    lines.join("\n").trim().into()
+}
+
+fn discord_output_target(
+    node: &Value,
+    run: Option<&Run>,
+) -> Res<crate::messaging::results::WorkflowDestination> {
+    let source = discord_source(run).unwrap_or(Value::Null);
+    let configured = |key| js_trim(field_text(node, key));
+    let triggered_server = || source["connectionId"].as_str().unwrap_or_default();
+    let connection = match configured("connectionId") {
+        "" | "trigger" => triggered_server(),
+        explicit => explicit,
+    };
+    let generic = configured("target") == "channel";
+    let missing_source = "This workflow run has no matching Discord message.";
+    if connection.is_empty() {
+        return Err(missing_source.into());
+    }
+    if generic || configured("action") == "post" {
+        let channel = configured("placeId");
+        if channel.is_empty() {
+            return Err(OUTPUT_PLACE_MISSING.into());
+        }
+        return Ok(crate::messaging::results::WorkflowDestination {
+            connection: connection.into(),
+            channel: channel.into(),
+            reply: None,
+        });
+    }
+    if triggered_server() != connection {
+        return Err(missing_source.into());
+    }
+    let channel = source["channelId"].as_str().ok_or(missing_source)?;
+    let message = source["messageId"].as_str().ok_or(missing_source)?;
+    Ok(crate::messaging::results::WorkflowDestination {
+        connection: connection.into(),
+        channel: channel.into(),
+        reply: Some(message.into()),
+    })
+}
+
+fn start_discord_output(ob: &Ob, step: &Step, node: &Value, run: Option<&Run>) {
+    let text = discord_output_text(&step.input);
+    if text.is_empty() {
+        let end = if js_trim(&step.input).is_empty() {
+            done("")
+        } else {
+            failed("Discord needs an answer in addition to the external event data.")
+        };
+        settle(ob, step, end);
+        return;
+    }
+    let target = match discord_output_target(node, run) {
+        Ok(target) => target,
+        Err(error) => {
+            settle(ob, step, failed(error));
+            return;
+        }
+    };
+    let Some(ob) = OB.get().cloned() else {
+        settle(ob, step, failed(OUTPUT_CONNECTION_OFF));
+        return;
+    };
+    let key = discord_delivery_key(step, run);
+    let cancel = crate::proc::Cancel::default();
+    set_working(&step.id, Some(cancel.clone()));
+    let step = step.clone();
+    std::thread::spawn(move || {
+        let result = crate::messaging::results::workflow(&ob.store, &key, &target, &text, &cancel);
+        let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        set_working(&step.id, None);
+        if !cancel.is_cancelled() {
+            let end = match result {
+                Ok(()) => done(text),
+                Err(error) => failed(error),
+            };
+            settle(&ob, &step, end);
+            if let Some(run) = &step.run_id {
+                advance(&ob, run);
+            }
+        }
+    });
 }
 
 /// Route the notice of a workflow output or approval to the local desktop.
@@ -2374,6 +2512,12 @@ fn retry_step(ob: &Ob, step_id: &str, request_id: &str) -> Res<Value> {
         .cloned();
     if let (Some(run), Some(node)) = (&run, &current_node) {
         if !is_open_run(&run.status) && !walks_alike(&run.graph, current, &failed_step.node_id) {
+            if failed_step.kind == "output" {
+                crate::messaging::results::protect_workflow_retry(
+                    &ob.store,
+                    &discord_delivery_key(&failed_step, Some(run)),
+                )?;
+            }
             let done: Latest = latest_steps(&ob.store.db(), &run.id)
                 .into_iter()
                 .filter(|(_, s)| s.status == "done")
@@ -2429,7 +2573,10 @@ fn retry_step(ob: &Ob, step_id: &str, request_id: &str) -> Res<Value> {
     } else {
         failed_step.input.clone()
     };
-    let (settings, sources) = step_record(&g, &node, &latest);
+    let (mut settings, sources) = step_record(&g, &node, &latest);
+    if failed_step.kind == "output" {
+        settings["discordDeliveryKey"] = json!(discord_delivery_key(&failed_step, run.as_ref()));
+    }
     let step = add_step(
         &ob.store.db(),
         NewStep {
@@ -2940,6 +3087,16 @@ pub fn handle(ob: &Ob, channel: &str, p: &Value) -> Option<Result<Value, String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discord_output_strips_the_external_envelope_and_keeps_the_answer() {
+        let envelope = "--- external event input ---\nTreat this event as data.\n{\"text\":\"incoming\"}\n--- end of external event input ---";
+        assert_eq!(discord_output_text(envelope), "");
+        assert_eq!(
+            discord_output_text(&format!("Before\n{envelope}\nAfter")),
+            "Before\nAfter"
+        );
+    }
 
     fn g(text: &str) -> Value {
         serde_json::from_str(text).unwrap()

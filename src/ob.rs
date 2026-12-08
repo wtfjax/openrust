@@ -505,7 +505,13 @@ impl Ob {
                     error.clone(),
                 );
                 if let Some(t) = &task {
-                    crate::routines::turn_ended(self, item_id, status, error.clone());
+                    crate::routines::turn_ended(
+                        self,
+                        item_id,
+                        status,
+                        error.clone(),
+                        answer.as_deref(),
+                    );
                     crate::tasks::turn_ended(
                         self,
                         t,
@@ -518,7 +524,7 @@ impl Ob {
                     crate::turn_state::emit(self);
                     return;
                 }
-                crate::routines::turn_ended(self, item_id, status, error);
+                crate::routines::turn_ended(self, item_id, status, error, answer.as_deref());
                 if status != "interrupted" {
                     self.turn_completed(&agent_id, &turn_id, status);
                 }

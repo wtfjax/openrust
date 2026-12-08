@@ -50,7 +50,7 @@ fn bits(value: &Value) -> Option<u128> {
     value.as_str()?.parse().ok()
 }
 
-fn fetch(api: &str, guild: &str, bot: &str, token: &str) -> Option<Vec<Value>> {
+pub(super) fn fetch(api: &str, guild: &str, bot: &str, token: &str) -> Option<Vec<Value>> {
     let root = format!("/guilds/{guild}");
     let roles = discord_get(api, &format!("{root}/roles"), token)?;
     let member = discord_get(api, &format!("{root}/members/{bot}"), token)?;
