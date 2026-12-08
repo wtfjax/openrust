@@ -614,30 +614,35 @@ pub fn handle(b: &crate::ipc::Backend, channel: &str, p: &Value) -> Option<Resul
             .ok_or_else(|| "Agente não encontrado.".to_string())
     };
     Some(match channel {
-        "skills:list-installed" => {
+        // agent:admin:*-skill(s) run the same SkillsService calls as skills:* (agent-admin-handlers.ts).
+        "skills:list-installed" | "agent:admin:list-skills" => {
             agent_of(p.as_str().or(p["agentId"].as_str())).and_then(|a| list_installed(&a))
         }
-        "skills:install" => agent_of(p["agentId"].as_str()).and_then(|a| {
-            install(
-                &a,
-                p["skillId"].as_str().unwrap_or(""),
-                p["replaceModified"].as_bool() == Some(true),
-            )
-        }),
-        "skills:uninstall" => agent_of(p["agentId"].as_str()).and_then(|a| {
-            uninstall(
-                &a,
-                p["skillId"].as_str().unwrap_or(""),
-                p["removeModified"].as_bool() == Some(true),
-            )
-        }),
-        "skills:set-enabled" => agent_of(p["agentId"].as_str()).and_then(|a| {
-            set_enabled(
-                &a,
-                p["skillId"].as_str().unwrap_or(""),
-                p["enabled"].as_bool() == Some(true),
-            )
-        }),
+        "skills:install" | "agent:admin:install-skill" => {
+            agent_of(p["agentId"].as_str()).and_then(|a| {
+                install(
+                    &a,
+                    p["skillId"].as_str().unwrap_or(""),
+                    p["replaceModified"].as_bool() == Some(true),
+                )
+            })
+        }
+        "skills:uninstall" | "agent:admin:uninstall-skill" => agent_of(p["agentId"].as_str())
+            .and_then(|a| {
+                uninstall(
+                    &a,
+                    p["skillId"].as_str().unwrap_or(""),
+                    p["removeModified"].as_bool() == Some(true),
+                )
+            }),
+        "skills:set-enabled" | "agent:admin:set-skill-enabled" => agent_of(p["agentId"].as_str())
+            .and_then(|a| {
+                set_enabled(
+                    &a,
+                    p["skillId"].as_str().unwrap_or(""),
+                    p["enabled"].as_bool() == Some(true),
+                )
+            }),
         "skills:local-list" => Ok(Value::Array(library::list())),
         "skills:local-get" => library::get(
             p["skillId"].as_str().or(p.as_str()).unwrap_or(""),

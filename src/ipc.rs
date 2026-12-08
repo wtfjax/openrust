@@ -147,6 +147,12 @@ impl Backend {
         if channel == "marketplace-agents:install" {
             return crate::marketplace::install(&self.ob, &payload);
         }
+        // addMarketplaceAgent: the same install, answered with the agent's id and name (addedAgent).
+        if channel == "agent:admin:add-marketplace-agent" {
+            return crate::marketplace::install(&self.ob, &payload).map(
+                |v| serde_json::json!({ "id": v["agent"]["id"], "name": v["agent"]["name"] }),
+            );
+        }
         if let Some(result) = crate::routine_feed::handle(&self.ob, channel) {
             return result;
         }
