@@ -15,6 +15,8 @@ use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 use uuid::Uuid;
 
+mod routines;
+
 pub const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS channels (
     id TEXT PRIMARY KEY,
@@ -40,6 +42,24 @@ CREATE TABLE IF NOT EXISTS channel_memories (
     updated_at INTEGER NOT NULL,
     UNIQUE(channel_id, text)
 );
+CREATE TABLE IF NOT EXISTS channel_routines (
+    id TEXT PRIMARY KEY,
+    channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+    updated_at INTEGER NOT NULL,
+    document TEXT NOT NULL CHECK(json_valid(document)),
+    UNIQUE(channel_id, id)
+);
+CREATE INDEX IF NOT EXISTS channel_routines_owner ON channel_routines(channel_id, updated_at DESC, id);
+CREATE TABLE IF NOT EXISTS channel_routine_runs (
+    id TEXT PRIMARY KEY,
+    channel_id TEXT NOT NULL,
+    routine_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    document TEXT NOT NULL CHECK(json_valid(document)),
+    FOREIGN KEY (channel_id, routine_id) REFERENCES channel_routines(channel_id, id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS channel_routine_runs_owner
+    ON channel_routine_runs(channel_id, routine_id, created_at DESC, id DESC);
 "#;
 
 const NOT_FOUND: &str = "Channel not found.";
@@ -647,6 +667,7 @@ pub fn handle(
     if !name.starts_with("agent:channels:")
         && !name.starts_with("agent:channel-folders:")
         && !name.starts_with("agent:channel-memories:")
+        && !name.starts_with("agent:channel-routines:")
     {
         return None;
     }
@@ -703,7 +724,12 @@ pub fn handle(
             }
             .into())
         }
-        _ => return crate::channel_memories::handle(b, name, payload),
+        _ => {
+            if name.starts_with("agent:channel-routines:") {
+                return routines::handle(b, name, payload);
+            }
+            return crate::channel_memories::handle(b, name, payload);
+        }
     })
 }
 
