@@ -32,6 +32,7 @@ pub struct Live {
 /// What changed, so the interface can refresh just that.
 #[derive(Clone, Debug)]
 pub enum RtEvent {
+    ExternalWrite,
     /// Database changed (agents, queue or messages), possibly by another process.
     Changed,
     TurnStarted {
@@ -152,6 +153,7 @@ impl Runtime {
                 last_data_version = dv;
                 // close_task from a bridge stops the task's running turn.
                 crate::tasks::stop_requested(&self, &self.store);
+                (self.repaint)(RtEvent::ExternalWrite);
                 self.changed();
             }
             let busy: Vec<String> = self.running();
@@ -305,6 +307,7 @@ impl Runtime {
                 crate::routines::ROUTINE_ROLE,
                 crate::routines::prompt(&self.store, &item.author, &item.content),
             ),
+            crate::agent_waits::KIND => (crate::agent_waits::KIND, item.content.clone()),
             crate::workflow_runs::ROLE => (
                 crate::routines::ROUTINE_ROLE,
                 crate::workflow_runs::prompt(&self.store, &item.author, &item.content),
@@ -332,6 +335,7 @@ impl Runtime {
         // The message's files, listed with their paths (deliveryPromptInput).
         let attached = crate::attachments::of_queue_item(&self.store, item.id);
         let prompt = crate::attachments::prompt_with_files(&prompt, &attached);
+        let prompt = crate::agent_waits::prompt(&self.store, &owner, item.id, prompt);
         // Work that stopped at a usage limit goes on from where it stopped.
         let prompt = match crate::usage_limits::continuation(&self.store, item.id) {
             Some(resume) => crate::usage_limits::continuation_prompt(&resume, &prompt),

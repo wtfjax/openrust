@@ -3,14 +3,14 @@
 Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 (`packages/contracts/src/ipc-endpoints.ts`) que o backend em Rust responde. A contagem é estática e exclui os canais marcados como parciais no código.
 
-**382 de 1004 canais (38%).**
+**383 de 1004 canais (38%).**
 
 | Área | Em Rust | Faltam |
 |---|---:|---:|
 | `messaging` | 2 | 62 |
 | `provider-admin` | 2 | 42 |
-| `agent` | 162 | 42 |
 | `servers` | 13 | 42 |
+| `agent` | 163 | 41 |
 | `voice` | 0 | 34 |
 | `app` | 44 | 30 |
 | `auth` | 5 | 30 |
@@ -175,51 +175,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `provider-admin:provider-use`
 - `provider-admin:set-provider-use`
 
-### agent
-
-- `agent:get-analytics`
-- `agent:channels:list` · parcial: lista persistida, sem mensagens, tarefas ou threads de execução
-- `agent:channels:read` · parcial: abre as configurações do canal, sem histórico ou tarefas
-- `agent:channels:command` · parcial: salva, arquiva e restaura; falta a execução de conversas e tarefas
-- `agent:channels:delete-message`
-- `agent:channels:clear-context`
-- `agent:channels:delete-history`
-- `agent:channels:compact-context`
-- `agent:channels:compact-availability`
-- `agent:generate-profile`
-- `agent:ask-side-question`
-- `agent:save-skill-suggestion`
-- `agent:paste-message-link` · parcial: o encaminhamento de login do servidor de equipe fica desligado.
-- `agent:cancel-message-link` · parcial: o encaminhamento de login do servidor de equipe fica desligado.
-- `agent:withdraw-feedback`
-- `agent:cancel-wait`
-- `agent:read-media-approval`
-- `agent:respond-to-media-approval`
-- `agent:respond-to-credits-hold`
-- `agent:respond-to-browser-secret`
-- `agent:respond-to-browser-takeover`
-- `agent:sync-changed`
-- `agent:automation-run-command`
-- `agent:channel-folders:choose` · parcial: salva a seleção, sem conceder acesso aos membros
-- `agent:channel-folders:add` · parcial: salva a pasta, sem conceder acesso aos membros
-- `agent:channel-folders:remove` · parcial: remove a pasta das configurações; a concessão aos membros ainda falta
-- `agent:channel-routines:list`
-- `agent:channel-routines:create`
-- `agent:channel-routines:update`
-- `agent:channel-routines:delete`
-- `agent:channel-routines:test`
-- `agent:channel-routines:runs`
-- `agent:attachment-download`
-- `agent:attachment-import-progress`
-- `agent:admin:preview-template`
-- `agent:admin:publish-template`
-- `agent:admin:unpublish-template`
-- `agent:admin:clear-browser-data` · parcial: sessões WebView2 com dados ainda não podem ser apagadas
-- `agent:admin:delete-browser-profile` · parcial: perfis WebView2 com dados ainda não podem ser apagados
-- `agent:admin:set-browser-profile-proxy` · parcial: persiste a configuração; sai com erro se houver abas no perfil
-- `agent:admin:read-github-skills`
-- `agent:admin:add-template-agent`
-
 ### servers
 
 - `servers:select`
@@ -264,6 +219,50 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `servers:mcp:sign-in-app`
 - `servers:mcp:save-sign-in-app`
 - `servers:mcp:remove-sign-in-app`
+
+### agent
+
+- `agent:get-analytics`
+- `agent:channels:list` · parcial: lista persistida, sem mensagens, tarefas ou threads de execução
+- `agent:channels:read` · parcial: abre as configurações do canal, sem histórico ou tarefas
+- `agent:channels:command` · parcial: salva, arquiva e restaura; falta a execução de conversas e tarefas
+- `agent:channels:delete-message`
+- `agent:channels:clear-context`
+- `agent:channels:delete-history`
+- `agent:channels:compact-context`
+- `agent:channels:compact-availability`
+- `agent:generate-profile`
+- `agent:ask-side-question`
+- `agent:save-skill-suggestion`
+- `agent:paste-message-link` · parcial: o encaminhamento de login do servidor de equipe fica desligado.
+- `agent:cancel-message-link` · parcial: o encaminhamento de login do servidor de equipe fica desligado.
+- `agent:withdraw-feedback`
+- `agent:read-media-approval`
+- `agent:respond-to-media-approval`
+- `agent:respond-to-credits-hold`
+- `agent:respond-to-browser-secret`
+- `agent:respond-to-browser-takeover`
+- `agent:sync-changed`
+- `agent:automation-run-command`
+- `agent:channel-folders:choose` · parcial: salva a seleção, sem conceder acesso aos membros
+- `agent:channel-folders:add` · parcial: salva a pasta, sem conceder acesso aos membros
+- `agent:channel-folders:remove` · parcial: remove a pasta das configurações; a concessão aos membros ainda falta
+- `agent:channel-routines:list`
+- `agent:channel-routines:create`
+- `agent:channel-routines:update`
+- `agent:channel-routines:delete`
+- `agent:channel-routines:test`
+- `agent:channel-routines:runs`
+- `agent:attachment-download`
+- `agent:attachment-import-progress`
+- `agent:admin:preview-template`
+- `agent:admin:publish-template`
+- `agent:admin:unpublish-template`
+- `agent:admin:clear-browser-data` · parcial: sessões WebView2 com dados ainda não podem ser apagadas
+- `agent:admin:delete-browser-profile` · parcial: perfis WebView2 com dados ainda não podem ser apagados
+- `agent:admin:set-browser-profile-proxy` · parcial: persiste a configuração; sai com erro se houver abas no perfil
+- `agent:admin:read-github-skills`
+- `agent:admin:add-template-agent`
 
 ### voice
 

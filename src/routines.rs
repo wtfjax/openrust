@@ -674,15 +674,33 @@ fn has_live_run(store: &Store, r: &Routine) -> bool {
 
 /// Puts a run's instruction in its agent's queue.
 fn enqueue_run(ob: &Ob, run: &Run) {
-    let qid = ob
-        .store
-        .enqueue(&run.agent_id, &run.id, ROUTINE_ROLE, &run.instruction);
-    let _ = ob.store.db().execute(
-        "UPDATE routine_runs SET delivery_id=?1 WHERE id=?2",
-        params![format!("q{qid}"), run.id],
-    );
-    ob.event(json!({"type": "queue-changed", "snapshot": ob.queue(&run.agent_id)}));
-    ob.rt.notify();
+    let result = (|| -> rusqlite::Result<Option<Vec<String>>> {
+        let mut db = ob.store.db();
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let qid = Store::enqueue_in(&tx, &run.agent_id, &run.id, ROUTINE_ROLE, &run.instruction)?;
+        let assigned = tx.execute(
+            "UPDATE routine_runs SET delivery_id=?1 WHERE id=?2 AND delivery_id IS NULL AND status='queued'",
+            params![format!("q{qid}"), run.id],
+        )?;
+        if assigned == 0 {
+            return Ok(None);
+        }
+        let side_lanes = crate::agent_waits::wake_for_run(&tx, run, qid)?;
+        tx.commit()?;
+        Ok(Some(side_lanes))
+    })();
+    match result {
+        Ok(Some(side_lanes)) => {
+            ob.queue_changed(&run.agent_id);
+            for lane in side_lanes {
+                ob.queue_changed(&lane);
+            }
+            crate::agent_waits::refresh_events(ob, Some(&run.agent_id));
+            ob.rt.notify();
+        }
+        Ok(None) => {}
+        Err(error) => transition(ob, run, "failed", Some(&error.to_string())),
+    }
 }
 
 fn changed(ob: &Ob, agent_id: &str) {

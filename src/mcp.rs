@@ -153,12 +153,20 @@ pub fn handle_turn(
         .map(|mut list| {
             if let Some(tools) = list["tools"].as_array_mut() {
                 tools.extend(crate::tasks::tool_definitions());
+                tools.extend(crate::agent_waits::tool_definitions());
             }
             list
         }),
         "tools/call" => {
             let args = &params["arguments"];
             let name = params["name"].as_str().unwrap_or("");
+            if let Some(result) = crate::agent_waits::tool(store, me, lane, turn, name, args) {
+                let (text, is_error) = match result {
+                    Ok(value) => (value.to_string(), false),
+                    Err(error) => (error, true),
+                };
+                return Ok(json!({"content": [{"type": "text", "text": text}], "isError": is_error}));
+            }
             if let Some(agent) = store.agent(me) {
                 static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
                 let call = format!(

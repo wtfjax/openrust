@@ -66,6 +66,7 @@ mas o recurso não faz nada de verdade. A lista desses canais aparece em `~/Open
 | Servidores MCP locais | Cadastro, ligação e desligamento, teste da conexão e controle de acesso por agente. Os provedores recebem a configuração na abertura do turno. OAuth, conectores específicos e servidores de equipe continuam fora dessa integração. | `mcp_servers.rs`, `mcp_probe.rs`, `providers/` |
 | Fontes e estatísticas | Lista de famílias instaladas no sistema e estatísticas obtidas das mensagens e tarefas gravadas. | `app_local.rs` |
 | Configuração inicial e bandeja | `app:save-setup` valida e salva o provedor e o modelo padrão dos novos agentes e emite `app:setup-state`. `app:get-analytics-default` informa o padrão local de privacidade. O item Configurações da bandeja traz a janela principal e emite `app:open-settings`. | `prefs.rs`, `agent_profile.rs`, `tray.rs` |
+| Esperas por rotinas locais | `agent:list-waits` consulta as esperas abertas e `agent:cancel-wait` permite cancelar uma espera. O agente pode abrir, listar ou fechar esperas pelo MCP. A próxima execução de uma rotina correspondente retoma o pedido no chat ou na tarefa de origem e leva o texto do pedido e a nota da espera. Eventos de scripts externos que nomeiam uma espera ainda faltam. | `agent_waits.rs`, `mcp.rs`, `routines.rs` |
 | Métricas e biblioteca local | `storage:get-machine-metrics` lê disco, memória e CPU da máquina no Windows e Linux. O macOS informa espaço em disco. `storage:open-location` abre a pasta de trabalho de um agente. `storage:get-library-folders` e `storage:change-library-folders` guardam no SQLite pastas de até cinco níveis, a ordem, as associações com anexos e as operações de desfazer exclusões. Arquivos só podem ser associados a pastas do seu agente. | `storage.rs`, `machine_metrics.rs`, `library_folders.rs` |
 | Navegador local no Windows | Abrir, selecionar, listar, navegar, recarregar, interromper e fechar abas no painel principal. O WebView2 guarda cookies e dados por sessão e informa o estado das abas à interface. Faltam restauração de abas, proxies ativos, limpeza de dados do navegador, janelas separadas, captura e automação. [Detalhes e teste](browser-runtime.md). | `browser_runtime.rs`, `browser_profiles.rs` |
 | Cargos do Discord | `messaging:get-discord-access` e `messaging:set-discord-access` leem e salvam os cargos permitidos. O comando `openrust discord-configure <id>` verifica o bot e o servidor diretamente no Discord e recebe o token pela entrada padrão. A visão geral, a consulta de cargos, a desconexão e os equivalentes `host-*` funcionam para a configuração local. Faltam vínculo pela interface, servidores remotos, recebimento e envio de mensagens e aplicação da lista de acesso aos eventos. | `messaging.rs` |
@@ -76,7 +77,7 @@ mas o recurso não faz nada de verdade. A lista desses canais aparece em `~/Open
 0. O resto dos ajustes do servidor (`host-admin:*`: identidade, atualização, voz e sinal) ainda vai para o backend
    de pré-visualização.
 
-1. Esperas (`agent:cancel-wait`) e compactação automática de contexto.
+1. Compactação automática de contexto e eventos de scripts externos para esperas.
 2. Conversas, histórico, tarefas, rotinas e permissões de pasta dos canais compartilhados.
 3. Revisão de memórias e aprendizado de habilidades em segundo plano.
 4. Autenticação dos servidores MCP e configurações de conectores.

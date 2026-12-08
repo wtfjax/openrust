@@ -11,6 +11,7 @@ mod agent_folders;
 mod agent_instructions;
 mod agent_profile;
 mod agent_settings;
+mod agent_waits;
 mod app_channels;
 mod app_local;
 mod attachments;

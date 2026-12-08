@@ -19,6 +19,7 @@ pub struct Ob {
     pub rt: Arc<Runtime>,
     emit: crate::ipc::Emit,
     revision: AtomicU64,
+    pub(crate) wait_snapshots: Mutex<HashMap<String, Value>>,
     last_progress: Mutex<HashMap<String, Instant>>,
 }
 
@@ -88,6 +89,7 @@ impl Ob {
             rt,
             emit,
             revision: AtomicU64::new(now_ms() as u64),
+            wait_snapshots: Mutex::new(HashMap::new()),
             last_progress: Mutex::new(HashMap::new()),
         })
     }
@@ -359,6 +361,7 @@ impl Ob {
 
     pub fn on_runtime(&self, ev: RtEvent) {
         match ev {
+            RtEvent::ExternalWrite => crate::agent_waits::refresh_events(self, None),
             RtEvent::Changed => {
                 self.event(json!({"type": "agents-changed", "agents": self.agents()}));
                 for a in self.store.agents() {
@@ -405,7 +408,9 @@ impl Ob {
                 if let Some(l) = self.rt.live(&agent_id) {
                     let origin = match l.kind.as_str() {
                         "agent" | crate::tasks::BRIEF_KIND | crate::tasks::REPORT_KIND => "agent",
-                        crate::routines::ROUTINE_ROLE | crate::workflow_runs::ROLE => "routine",
+                        crate::routines::ROUTINE_ROLE
+                        | crate::workflow_runs::ROLE
+                        | crate::agent_waits::KIND => "routine",
                         _ => "user",
                     };
                     self.event(json!({"type": "turn-started", "agentId": agent_id, "threadId": format!("thread-{agent_id}"), "turnId": l.turn_id, "origin": origin}));
@@ -737,6 +742,10 @@ impl Ob {
         self.rt.cancel(id);
         crate::tasks::delete_for_agent(self, id);
         self.store.delete_agent(id);
+        self.wait_snapshots
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(id);
         crate::sidebar_layout::remove_agent(self, id);
         crate::library_folders::remove_agent(self, id);
         crate::agent_duplicate::forget(id);

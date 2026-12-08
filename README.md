@@ -147,11 +147,11 @@ openrust agents
 
 | | |
 |---|---|
-| Canais IPC do OpenBot respondidos em Rust | **382 de 1004 (38%)** |
+| Canais IPC do OpenBot respondidos em Rust | **383 de 1004 (38%)** |
 | Fase atual | **Fase 2 de 4: portar o backend, canal por canal** |
 | Interface | 100% a original do OpenBot (SolidJS), sem telas inventadas |
 | Backend em Node/Electron restante | nenhum: o que não foi portado cai num backend de pré-visualização vazio, só para a tela abrir |
-| Testes automáticos | 134 testes em Rust (`cargo test`), mais unidades conferidas com o rust-anything ([docs/PORTED.md](docs/PORTED.md)) |
+| Testes automáticos | 135 testes em Rust (`cargo test`), mais unidades conferidas com o rust-anything ([docs/PORTED.md](docs/PORTED.md)) |
 | Plataforma testada | Windows 11 (WebView2). Linux e macOS compilam pelo Tauri, mas ainda não foram testados |
 
 ### As fases do projeto
@@ -181,7 +181,7 @@ openrust agents
 
 | Área | Em Rust | Faltam | Situação |
 |---|---:|---:|---|
-| `agent` (agentes, conversa, fila, tarefas, rotinas, memórias, pastas, perguntas, anexos, notificações, perfis de navegador…) | 162 | 42 | conversa, compactação de contexto e configuração de canais; faltam outros recursos de canais compartilhados, modelos de agente e voz |
+| `agent` (agentes, conversa, fila, tarefas, rotinas, memórias, pastas, perguntas, anexos, notificações, perfis de navegador…) | 163 | 41 | conversa, esperas por rotinas, compactação de contexto e configuração de canais; faltam outros recursos de canais compartilhados, modelos de agente e voz |
 | `app` | 44 | 30 | informações, links, preferências, provedor e modelo iniciais, status dos provedores; faltam diagnósticos, exportações e ajustes avançados |
 | `workflows` | 27 | 5 | armazenamento, versões, pastas e o motor de execução completos |
 | `skills` | 11 | 5 | instalar, remover, ligar/desligar, catálogo |
@@ -232,7 +232,7 @@ Em ordem de prioridade:
    - conversas, histórico, tarefas, rotinas e permissões de pastas nos canais compartilhados;
    - modelos de agente (publicar e pré-visualizar);
    - compactação automática, compactação de canais, gerar perfil, pergunta lateral, escolher vozes;
-   - esperas (`agent:cancel-wait`) e aprovações de mídia e de créditos.
+   - aprovações de mídia e de créditos.
 2. **Falhas de provedor**: trocar de modelo também quando o provedor falha por outro motivo (login recusado,
    saldo gasto) e distribuir agentes entre várias contas do mesmo provedor (`provider-admin:*`).
 3. **Administração**: identidade do servidor, atualização, voz, login gerenciado, instalação de CLIs e
