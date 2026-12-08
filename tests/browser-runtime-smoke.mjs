@@ -33,6 +33,11 @@ const server = http.createServer((request, response) => {
     if (['/named', '/own-cleared', '/named-cleared'].includes(location.pathname)) {
       fetch('/storage?path=' + location.pathname + '&value=' + localStorage.getItem('smoke'));
     }
+    if (location.pathname === '/first') {
+      const viewport = () => fetch('/viewport?width=' + innerWidth + '&height=' + innerHeight);
+      addEventListener('resize', viewport);
+      viewport();
+    }
   </script>`);
 });
 server.listen(0, "127.0.0.1");
@@ -190,8 +195,27 @@ try {
   await browser("activate", first.id);
   const getFirst = async () => (await browser("list-tabs")).find(({ id }) => id === first.id);
   assert.equal((await browser("get-display-state")).activeTabId, first.id);
-  await browser("set-visible", { visible: true, target: "main", bounds: { x: 510, y: 70, width: 640, height: 480 } });
+  const sidebar = { x: 510, y: 70, width: 640, height: 480 };
+  const expanded = { x: 2, y: 70, width: 904, height: 625 };
+  await browser("set-visible", { visible: true, target: "main", bounds: sidebar });
   assert.equal((await getFirst()).environment.viewport.width, 640);
+  await until(() => hits.find(({ url }) => url === "/viewport?width=640&height=480"), "the native sidebar size");
+  await browser("set-visible", { visible: true, target: "main", bounds: expanded });
+  await until(() => hits.find(({ url }) => url === "/viewport?width=904&height=625"), "the resized native page area");
+  await browser("set-visible", { visible: false, target: "picture-in-picture" });
+  await assert.rejects(browser("set-visible", { visible: true, target: "picture-in-picture" }), /unavailable/);
+  await assert.rejects(browser("set-visible", { visible: true, bounds: { ...sidebar, height: "480" } }), /Invalid browser bound: height/);
+  const parked = await getFirst();
+  await browser("set-visible", { visible: true, bounds: { ...expanded, height: 0 } });
+  assert.equal((await getFirst()).environment.viewport.height, parked.environment.viewport.height);
+  await browser("activate", second.id);
+  await browser("set-visible", { visible: false, target: "main" });
+  await browser("activate", first.id);
+  await browser("set-visible", { visible: true, target: "main", bounds: sidebar });
+  assert.equal((await getFirst()).id, first.id);
+  assert.equal((await getFirst()).url, `${origin}/first`);
+  assert.equal((await getFirst()).environment.viewport.height, sidebar.height);
+  assert.equal(hits.filter(({ pathname }) => pathname === "/first").length, 1);
   await browser("set-visible", { visible: false });
 
   const navigate = (target) => browser("navigate", { tabId: first.id, ...target });

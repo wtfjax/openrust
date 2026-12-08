@@ -11,6 +11,9 @@ type BackendEvent = { channel: string; value: unknown };
 
 const listeners = new Map<string, Set<Handler>>();
 const fakeEvent = { sender: null };
+// Bounds updates and hide requests come from the same renderer but the command
+// workers can run out of order. Keep transitions in the order Solid sent them.
+let browserVisibility = Promise.resolve();
 
 function deliver({ payload }: { payload: BackendEvent }) {
   const set = listeners.get(payload.channel);
@@ -85,6 +88,11 @@ function decodeBytes(value: unknown): unknown {
 const terminalCalls = new Map<string, Promise<void>>();
 function invokeBackend(channel: string, args: unknown[]): Promise<unknown> {
   const send = () => invoke("openbot_ipc", { channel, args: args.map(encodeBytes) });
+  if (channel === "browser:set-visible") {
+    const request = browserVisibility.then(send);
+    browserVisibility = request.then(() => {}, () => {});
+    return request;
+  }
   const agentId = (args[0] as { agentId?: unknown } | null | undefined)?.agentId;
   if (!channel.startsWith("terminal:") || typeof agentId !== "string") return send();
 

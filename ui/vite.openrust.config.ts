@@ -5,6 +5,7 @@ import solidPlugin from "@solidjs/vite-plugin";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
 import { lazyLanguageCatalogs } from "./packages/i18n/src/vite-plugin";
+import { browserPanelLayout } from "../ui/browser-panel-layout";
 
 const ui = resolve(__dirname, "../ui");
 
@@ -112,6 +113,7 @@ export default defineConfig({
   define: { __OPENBOT_PERF_PROBES__: "false" },
   plugins: [
     localServerIdentity(),
+    browserPanelLayout(),
     solidPlugin({ performanceTracks: false, observe: false }),
     tailwindcss({ optimize: false }),
     lazyLanguageCatalogs(),

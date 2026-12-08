@@ -2,6 +2,8 @@
 
 A interface original usa uma aba WebView2 por página no painel principal. Os canais deste lote são `browser:open`, `browser:activate`, `browser:list-tabs`, `browser:get-display-state`, `browser:navigate`, `browser:reload`, `browser:stop` e `browser:close`. O evento `browser:display-state-event` leva a URL, o título, o estado de carregamento e as opções de voltar ou avançar. `browser:set-visible` atende o painel principal. `agent:admin:list-browser-tab-profiles` associa as abas às sessões configuradas no agente.
 
+O painel lateral e a visualização expandida usam o mesmo WebView2 da aba ativa. Na visualização expandida, o editor integrado do OpenBot fica abaixo da área reservada ao WebView2 e as mudanças na altura do dock redimensionam essa área. Ao recolher o painel, o app devolve o foco ao renderer quando a página o detinha. A interface local esconde os controles de destacar e usar janela flutuante. Os IPCs `browser-dock:*` pertencem ao renderer separado do dock nativo, que segue pendente.
+
 As páginas usam diretórios WebView2 separados da interface em `OPENRUST_HOME/.openrust/browser-sessions`. Abas da mesma sessão compartilham cookies e armazenamento do site. As sessões individuais e os perfis nomeados ficam separados. Ao reiniciar, o SQLite restaura a ordem, a aba ativa, o endereço HTTP(S), a conversa, o agente e a sessão de cada aba. O WebView2 carrega a página quando ela é exibida ou recebe um comando de navegação. O histórico de voltar e avançar começa de novo.
 
 `browser:capture-preview` captura o conteúdo da aba local e devolve a prévia JPEG de 960 × 600 usada pela interface. A captura preserva a aba ativa e é refeita uma vez se a página mudar durante a operação.
@@ -12,9 +14,10 @@ Ficam para os próximos lotes o uso de proxies configurados, a suspensão por in
 
 ## Validar
 
-Use o bundle original em `ui/dist` e os arquivos gerados `ui/defaults.json` e `ui/catalog.json`. Em um checkout sem esses arquivos, rode `bun ui/build.mjs build`. Para testar o app, gere no PowerShell um executável com identificador próprio e janela escondida.
+Antes do teste, rode `bun ui/build.mjs build` para gerar o bundle da interface com o layout do painel. Depois, gere no PowerShell um executável com identificador próprio e janela escondida.
 
 ```powershell
+bun tests/browser-panel-layout.mjs
 $env:TAURI_CONFIG = '{"identifier":"org.openrust.browserruntime.smoke","app":{"windows":[{"label":"main","title":"OpenRust Browser Runtime Test","visible":false,"width":1280,"height":820,"dragDropEnabled":false}]}}'
 cargo build --locked
 node tests/browser-runtime-smoke.mjs target/debug/openrust.exe
@@ -22,6 +25,6 @@ cargo test --locked
 Remove-Item Env:TAURI_CONFIG
 ```
 
-O teste usa Node.js com `WebSocket` nativo, um servidor HTTP local, uma home temporária e a interface com o depurador em uma porta local. Ele verifica os IPCs, a navegação, a separação dos perfis e as prévias de duas abas. Também reinicia o aplicativo, verifica as abas restauradas e testa a limpeza e a exclusão sem afetar a sessão compartilhada. Use um build sem `TAURI_CONFIG` para distribuir.
+O teste em Bun confere a adaptação do renderer fixado no repositório. O teste de integração usa Node.js, um servidor HTTP local, uma pasta de dados temporária e o depurador WebView2 em uma porta local. Verifica os IPCs, o evento do preload, as dimensões do painel expandido, a navegação, o isolamento de perfis e as prévias de duas abas. Também reinicia o aplicativo para conferir as abas restauradas e testa a limpeza e a exclusão sem afetar a sessão compartilhada. Use um build sem `TAURI_CONFIG` para distribuir.
 
 Após mudanças nos canais, atualize [a cobertura](COVERAGE.md) com `bun ui/coverage.ts` e registre as lacunas no [roadmap](ROADMAP.md).

@@ -23,7 +23,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     BasicAuthenticationRequestedEventHandler, CallDevToolsProtocolMethodCompletedHandler,
     ClearBrowsingDataCompletedHandler, CoTaskMemPWSTR, DocumentTitleChangedEventHandler,
-    DownloadStartingEventHandler, HistoryChangedEventHandler,
+    DownloadStartingEventHandler, FocusChangedEventHandler, HistoryChangedEventHandler,
     LaunchingExternalUriSchemeEventHandler, NavigationCompletedEventHandler,
     NavigationStartingEventHandler, PermissionRequestedEventHandler, SourceChangedEventHandler,
     WindowCloseRequestedEventHandler,
@@ -41,6 +41,8 @@ const PREVIEW_HEIGHT: u32 = 600;
 const PREVIEW_MAX_DATA_URL: usize = 2_000_000;
 const CAPTURE_MAX_BASE64: usize = 24 * 1024 * 1024;
 const PREVIEW_CHANGED: &str = "The browser page changed during the preview. Try again.";
+const BROWSER_COORDINATE_MAX: f64 = 100_000.0;
+const BROWSER_DIMENSION_MAX: f64 = 16_384.0;
 const STATE_KEY: &str = "browser-tabs";
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
@@ -82,6 +84,7 @@ struct Tab {
     page: RefCell<Page>,
     size: Cell<(i32, i32)>,
     visible: Cell<bool>,
+    focused: Cell<bool>,
     focus_on_visible: Cell<bool>,
     pending_restore: Cell<bool>,
     creating_view: Cell<bool>,
@@ -161,7 +164,13 @@ enum Request {
     Visible {
         visible: bool,
         bounds: Option<Bounds>,
+        target: ViewTarget,
     },
+}
+
+enum ViewTarget {
+    Main,
+    Detached,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -170,6 +179,30 @@ struct Bounds {
     y: f64,
     width: f64,
     height: f64,
+}
+
+impl Bounds {
+    fn parse(value: &Value) -> Result<Self, String> {
+        if !value.is_object() {
+            return Err("Invalid browser bounds.".into());
+        }
+        let number = |field| {
+            value[field]
+                .as_f64()
+                .filter(|value| value.is_finite())
+                .ok_or_else(|| format!("Invalid browser bound: {field}."))
+        };
+        Ok(Self {
+            x: number("x")?.floor().clamp(0.0, BROWSER_COORDINATE_MAX),
+            y: number("y")?.floor().clamp(0.0, BROWSER_COORDINATE_MAX),
+            width: number("width")?.ceil().clamp(0.0, BROWSER_DIMENSION_MAX),
+            height: number("height")?.ceil().clamp(0.0, BROWSER_DIMENSION_MAX),
+        })
+    }
+
+    fn has_area(self) -> bool {
+        self.width > 0.0 && self.height > 0.0
+    }
 }
 
 pub fn handle(
@@ -304,37 +337,22 @@ fn parse(channel: &str, payload: &Value) -> Option<Result<Request, String>> {
             delete: true,
         }),
         "browser:get-display-state" => Ok(Request::Display),
-        // coverage-partial: browser:set-visible — janela principal no Windows; picture-in-picture pendente
+        // coverage-partial: browser:set-visible — painel lateral e expandido no Windows; janela destacada pendente
         "browser:set-visible" => (|| {
             let visible = payload["visible"]
                 .as_bool()
                 .ok_or("Invalid browser visibility request.")?;
-            let bounds = payload
-                .get("bounds")
-                .map(|value| {
-                    if !value.is_object() {
-                        return Err("Invalid browser bounds.".into());
-                    }
-                    let number = |field| {
-                        value[field]
-                            .as_f64()
-                            .ok_or_else(|| format!("Invalid browser bound: {field}."))
-                    };
-                    Ok::<_, String>(Bounds {
-                        x: number("x")?,
-                        y: number("y")?,
-                        width: number("width")?,
-                        height: number("height")?,
-                    })
-                })
-                .transpose()?;
-            match payload.get("target").map(Value::as_str) {
-                None | Some(Some("main")) => Ok(Request::Visible { visible, bounds }),
-                Some(Some("picture-in-picture")) => {
-                    Err("Browser picture-in-picture is unavailable.".into())
-                }
-                _ => Err("Invalid browser view target.".into()),
-            }
+            let bounds = payload.get("bounds").map(Bounds::parse).transpose()?;
+            let target = match payload.get("target").map(Value::as_str) {
+                None | Some(Some("main")) => ViewTarget::Main,
+                Some(Some("picture-in-picture")) => ViewTarget::Detached,
+                _ => return Err("Invalid browser view target.".into()),
+            };
+            Ok(Request::Visible {
+                visible,
+                bounds,
+                target,
+            })
         })(),
         _ => return None,
     })
@@ -398,15 +416,38 @@ fn dispatch(app: AppHandle, ob: Arc<Ob>, request: Request, reply: Reply) {
             return clear_data(app, ob, &payload, delete, reply);
         }
         Request::Display => Ok(display()),
-        Request::Visible { visible, bounds } => {
-            let changed = BROWSER.with_borrow_mut(|browser| {
+        Request::Visible {
+            visible,
+            target: ViewTarget::Detached,
+            ..
+        } => {
+            if visible {
+                Err("Browser picture-in-picture is unavailable.".into())
+            } else {
+                Ok(Value::Null)
+            }
+        }
+        Request::Visible {
+            visible,
+            bounds,
+            target: ViewTarget::Main,
+        } => {
+            let (changed, restore_focus) = BROWSER.with_borrow_mut(|browser| {
                 let next = bounds.or(browser.bounds);
                 let changed = browser.visible != visible || browser.bounds != next;
+                let restore_focus = (!visible || !next.is_some_and(Bounds::has_area))
+                    && browser
+                        .tabs
+                        .iter()
+                        .any(|tab| tab.visible.get() && tab.focused.get());
                 browser.visible = visible;
                 browser.bounds = next;
-                changed
+                (changed, restore_focus)
             });
             sync_view().map(|()| {
+                if restore_focus {
+                    focus_main_renderer(&app);
+                }
                 if changed {
                     emit(&ob);
                 }
@@ -539,12 +580,26 @@ fn emit(ob: &Ob) {
     ob.emit_channel(DISPLAY_EVENT, display());
 }
 
+fn focus_main_renderer(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main")
+        && window.is_focused().unwrap_or(false)
+    {
+        let _ = window.with_webview(|webview| unsafe {
+            let _ = webview
+                .controller()
+                .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+        });
+    }
+}
+
 fn sync_view() -> Result<(), String> {
     let (tabs, active, bounds) = BROWSER.with_borrow(|browser| {
         (
             browser.tabs.clone(),
             browser.active.clone(),
-            browser.bounds.filter(|_| browser.visible),
+            browser
+                .bounds
+                .filter(|bounds| browser.visible && bounds.has_area()),
         )
     });
     for tab in tabs
@@ -560,15 +615,6 @@ fn sync_view() -> Result<(), String> {
     }
     if let (Some(active), Some(bounds)) = (active, bounds) {
         let tab = find(&active)?;
-        if bounds.width < 1.0 || bounds.height < 1.0 {
-            if tab.visible.get() {
-                tab.view()
-                    .set_visible(false)
-                    .map_err(|error| error.to_string())?;
-                tab.visible.set(false);
-            }
-            return Ok(());
-        }
         tab.ensure_view()?;
         // Creating a WebView can process another request on the UI thread.
         if !BROWSER.with_borrow(|browser| {
@@ -876,6 +922,7 @@ impl Tab {
             page: RefCell::default(),
             size: Cell::new(INITIAL_VIEWPORT),
             visible: Cell::new(false),
+            focused: Cell::new(false),
             focus_on_visible: Cell::new(focus),
             pending_restore: Cell::new(restore),
             creating_view: Cell::new(false),
@@ -1194,9 +1241,30 @@ impl Tab {
     }
 
     fn bind_events(self: &Rc<Self>, view: &WebView) -> windows_core::Result<()> {
+        let controller = view.controller();
         let view = view.webview();
         let mut token = 0;
         unsafe {
+            let weak = Rc::downgrade(self);
+            controller.add_GotFocus(
+                &FocusChangedEventHandler::create(Box::new(move |_, _| {
+                    if let Some(tab) = weak.upgrade() {
+                        tab.focused.set(true);
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            let weak = Rc::downgrade(self);
+            controller.add_LostFocus(
+                &FocusChangedEventHandler::create(Box::new(move |_, _| {
+                    if let Some(tab) = weak.upgrade() {
+                        tab.focused.set(false);
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )?;
             let settings = view.Settings()?;
             settings.SetIsWebMessageEnabled(false)?;
             settings.SetAreHostObjectsAllowed(false)?;
@@ -1435,6 +1503,21 @@ fn text_property(read: impl FnOnce(&mut PWSTR) -> windows_core::Result<()>) -> S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn panel_bounds_round_and_cap_without_showing_collapsed_rectangles() {
+        let bounds = Bounds::parse(&json!({
+            "x": -0.75, "y": 200_001, "width": 300.01, "height": 50_000,
+        }))
+        .unwrap();
+        assert_eq!(bounds.x, 0.0);
+        assert_eq!(bounds.y, BROWSER_COORDINATE_MAX);
+        assert_eq!(bounds.width, 301.0);
+        assert_eq!(bounds.height, BROWSER_DIMENSION_MAX);
+        assert!(bounds.has_area());
+        let collapsed = Bounds::parse(&json!({"x": 0, "y": 0, "width": 4, "height": 0})).unwrap();
+        assert!(!collapsed.has_area());
+    }
 
     #[test]
     fn open_normalizes_input_without_allowing_non_web_urls() {

@@ -1,0 +1,22 @@
+.openrust-native-browser-page {
+  display: none;
+}
+
+.browser-full-surface[data-openrust-inline-dock] {
+  display: flex;
+  flex-direction: column;
+}
+
+.browser-full-surface[data-openrust-inline-dock] > .openrust-native-browser-page {
+  display: block;
+  flex: 1;
+  min-height: 0;
+}
+
+.browser-full-surface[data-openrust-inline-dock] > .browser-dock {
+  position: relative;
+  inset: auto;
+  translate: none;
+  flex: none;
+  margin: var(--openbot-space-2) auto var(--openbot-space-4);
+}
