@@ -3,7 +3,7 @@
 use crate::store::Store;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 const KEY: &str = "mcp-servers";
@@ -186,7 +186,10 @@ impl Config {
     }
 
     pub fn working_dir(&self) -> Option<PathBuf> {
-        (!self.cwd.is_empty()).then(|| expand_home(&self.cwd))
+        (!self.cwd.is_empty()).then(|| {
+            let path = expand_home(&self.cwd);
+            std::path::absolute(&path).unwrap_or(path)
+        })
     }
 
     pub fn program(&self, env: &BTreeMap<String, String>) -> Result<PathBuf, String> {
@@ -683,15 +686,22 @@ pub fn for_codex(input: &crate::providers::TurnInput) -> Map<String, Value> {
 
 pub fn for_acp(input: &crate::providers::TurnInput, capabilities: &Value) -> Value {
     let mut servers = Vec::new();
-    let mut names = std::collections::HashSet::new();
+    let mut names = HashSet::new();
     if let Some(exe) = &input.mcp_exe {
         names.insert("openrust".to_owned());
         servers.push(
             json!({ "name": "openrust", "command": exe, "args": input.mcp_args(), "env": [] }),
         );
     }
-    for row in for_agent(input) {
+    let rows = for_agent(input);
+    // Upstream gives an exact configured name precedence over a different
+    // name that happens to normalize to it.
+    let configured: HashSet<_> = rows.iter().map(|row| row.name.clone()).collect();
+    for row in rows {
         let name = provider_name(&row.name);
+        if name != row.name && configured.contains(&name) {
+            continue;
+        }
         let entry = if row.stdio {
             json!({ "name": name, "command": input.mcp_exe, "args": bridge_args(&row, input), "env": [] })
         } else {
@@ -792,6 +802,23 @@ mod tests {
         } })
     }
 
+    fn turn<'a>(
+        store: &'a Store,
+        agent: &'a crate::store::Agent,
+    ) -> crate::providers::TurnInput<'a> {
+        crate::providers::TurnInput {
+            agent,
+            store: Some(store),
+            prompt: String::new(),
+            history: Vec::new(),
+            mcp_exe: Some(PathBuf::from("openrust")),
+            attachments: Vec::new(),
+            lane: None,
+            turn_id: String::new(),
+            compact: false,
+        }
+    }
+
     #[test]
     fn settings_crud_gives_names_stable_ids_and_honors_local_scope() {
         let store = Store::memory();
@@ -837,23 +864,40 @@ mod tests {
                 id: id.into(),
                 ..Default::default()
             };
-            let turn = crate::providers::TurnInput {
-                agent: &agent,
-                store: Some(&store),
-                prompt: String::new(),
-                history: Vec::new(),
-                mcp_exe: Some(PathBuf::from("openrust")),
-                attachments: Vec::new(),
-                lane: None,
-                turn_id: String::new(),
-                compact: false,
-            };
+            let turn = turn(&store, &agent);
             let config = for_codex(&turn);
             assert!(config.contains_key("openrust"));
             assert_eq!(config.contains_key("openrust_fixture"), allowed);
             let acp = for_acp(&turn, &json!({ "http": true }));
             assert_eq!(acp.as_array().unwrap().len(), if allowed { 2 } else { 1 });
         }
+    }
+
+    #[test]
+    fn acp_exact_server_name_wins_over_an_earlier_normalized_name() {
+        let store = Store::memory();
+        save(&store, &input("fixture tools")).unwrap();
+        let mut exact = input("fixture_tools");
+        exact["config"]["url"] = json!("http://127.0.0.1:9341/mcp");
+        save(&store, &exact).unwrap();
+
+        let agent = crate::store::Agent::default();
+        let servers = for_acp(&turn(&store, &agent), &json!({ "http": true }));
+        let servers = servers.as_array().unwrap();
+        assert_eq!(servers.len(), 2);
+        assert_eq!(servers[1]["name"], "fixture_tools");
+        assert_eq!(servers[1]["url"], "http://127.0.0.1:9341/mcp");
+    }
+
+    #[test]
+    fn relative_stdio_working_directory_is_absolute_before_launch() {
+        let mut data = input("fixture");
+        data["config"]["transport"] = json!("stdio");
+        data["config"]["command"] = json!("./fixture");
+        data["config"]["workingDirectory"] = json!("relative-mcp-folder");
+        let config = input_config(&data).unwrap();
+        let expected = std::env::current_dir().unwrap().join("relative-mcp-folder");
+        assert_eq!(config.working_dir().unwrap(), expected);
     }
 
     #[test]
