@@ -1646,7 +1646,7 @@ fn start_generation(ob: &Ob, step: &Step, node: &Value, run: Option<&Run>) {
     set_working(&step.id, Some(cancel.clone()));
     let step = step.clone();
     std::thread::spawn(move || {
-        let generated = |text: &str| generate(&provider, &model, text, &cancel);
+        let generated = |text: &str| generate(&ob.store, &provider, &model, text, &cancel);
         let result = generated(&prompt);
         let _one = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         set_working(&step.id, None);
@@ -1697,6 +1697,7 @@ fn settle_any(step: &Step, end: End) {
 
 /// `generateWorkflowText`: one answer of a model, without the agent's chat.
 fn generate(
+    store: &crate::store::Store,
     provider: &str,
     model: &str,
     prompt: &str,
@@ -1726,6 +1727,7 @@ fn generate(
     };
     let input = crate::providers::TurnInput {
         agent: &agent,
+        store: Some(store),
         prompt: prompt.to_string(),
         history: Vec::new(),
         mcp_exe: None,

@@ -61,6 +61,7 @@ mas o recurso não faz nada de verdade. A lista desses canais aparece em `~/Open
 | Fuso horário do servidor | `host-admin:get-timezone`, `host-admin:set-timezone`: o fuso usado pelos gatilhos agendados sem fuso próprio | `timezone.rs` |
 | Nuvem do OpenBot (desligada) | `auth:*` (conta local), `credits:*`, `hosted-servers:list`, `servers:list`, `host:get-status`, `remote-desktop:list` | `app_channels.rs` |
 | Execução dos agentes | Claude Code, Codex, ACP, endpoints OpenAI; MCP entre agentes | `providers/`, `mcp.rs` |
+| Provedores locais | Atualização da detecção das CLIs instaladas e consulta ao estado das chaves. O armazenamento local usa a proteção de credenciais do Windows e fornece a chave ao processo do Claude, Codex ou Antigravity. O limite de uso da conta pessoal fica separado do uso por chave. Login gerenciado, instalação de CLI, várias contas e provedores personalizados continuam pendentes. | `provider_admin.rs`, `detect.rs`, `providers/`, `usage.rs` |
 
 ## Próximos passos
 

@@ -2,7 +2,7 @@
 
 use crate::providers::{Kind, PROVIDERS};
 use std::process::Stdio;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 #[derive(Clone, Debug, Default)]
@@ -15,19 +15,62 @@ pub struct Detected {
     pub available: bool,
 }
 
-pub type Shared = Arc<Mutex<Option<Vec<Detected>>>>;
+#[derive(Default)]
+pub struct Detector {
+    snapshot: Mutex<Option<Vec<Detected>>>,
+    in_progress: Mutex<bool>,
+    completed: Condvar,
+}
+
+pub type Shared = Arc<Detector>;
+
+impl Detector {
+    pub fn snapshot(&self) -> Option<Vec<Detected>> {
+        self.snapshot
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Shares a concurrent scan instead of starting a second set of CLI processes.
+    pub fn refresh(&self) {
+        let mut scanning = self.in_progress.lock().unwrap_or_else(|e| e.into_inner());
+        if *scanning {
+            drop(
+                self.completed
+                    .wait_while(scanning, |running| *running)
+                    .unwrap_or_else(|e| e.into_inner()),
+            );
+            return;
+        }
+        *scanning = true;
+        drop(scanning);
+
+        let handles: Vec<_> = PROVIDERS
+            .iter()
+            .filter_map(|definition| {
+                std::thread::Builder::new()
+                    .spawn(move || probe(definition))
+                    .ok()
+            })
+            .collect();
+        let found = handles
+            .into_iter()
+            .filter_map(|handle| handle.join().ok())
+            .collect();
+        *self.snapshot.lock().unwrap_or_else(|e| e.into_inner()) = Some(found);
+
+        *self.in_progress.lock().unwrap_or_else(|e| e.into_inner()) = false;
+        self.completed.notify_all();
+    }
+}
 
 /// Starts detection on worker threads; the UI never waits for it.
 pub fn spawn(on_done: impl Fn(&Shared) + Send + 'static) -> Shared {
-    let shared: Shared = Arc::new(Mutex::new(None));
+    let shared: Shared = Arc::new(Detector::default());
     let out = shared.clone();
     std::thread::spawn(move || {
-        let handles: Vec<_> = PROVIDERS
-            .iter()
-            .map(|d| std::thread::spawn(move || probe(d)))
-            .collect();
-        let found = handles.into_iter().filter_map(|h| h.join().ok()).collect();
-        *out.lock().unwrap_or_else(|e| e.into_inner()) = Some(found);
+        out.refresh();
         on_done(&out);
     });
     shared

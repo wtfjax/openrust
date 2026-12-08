@@ -32,7 +32,7 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
             Ok(Value::Null)
         }
         "app:list-external-link-browsers" => Ok(browsers()),
-        "agent:get-status" => Ok(crate::status::status(&b.detected)),
+        "agent:get-status" => Ok(crate::provider_admin::status(&b.store, &b.detected)),
         "agent:list-models" => Ok(Value::Array(crate::model_visibility::picker(
             &b.store,
             all_models(b),
@@ -42,9 +42,10 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
             let result = crate::model_visibility::handle(&b.store, &all_models(b), channel, p)?;
             if channel.starts_with("host-admin:set") && result.is_ok() {
                 // notifyProviderSettingsChanged: the pickers read the models again.
-                b.ob.event(
-                    json!({ "type": "status", "status": crate::status::status(&b.detected) }),
-                );
+                b.ob.event(json!({
+                    "type": "status",
+                    "status": crate::provider_admin::status(&b.store, &b.detected),
+                }));
             }
             result
         }
@@ -82,6 +83,7 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
             "message": Value::Null,
         })),
         "app:provider-usage-resets" => Ok(crate::usage::usage_resets(
+            &b.store,
             &b.detected,
             p.as_str().unwrap_or(""),
         )),

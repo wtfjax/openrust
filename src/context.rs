@@ -326,7 +326,7 @@ fn start(ob: &Arc<Ob>, lane: &str, agent: Agent, task: Option<String>) -> Result
             }
             _ => {}
         };
-        let result = crate::providers::compact(&agent, task.clone(), &mut sink);
+        let result = crate::providers::compact(&store, &agent, task.clone(), &mut sink);
         let status = if result.is_ok() {
             "completed"
         } else {

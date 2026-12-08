@@ -8,6 +8,7 @@
 //! "released" provider path. Nothing is sent anywhere but the provider's own CLI.
 
 use crate::ob::Ob;
+use crate::store::Store;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
@@ -99,6 +100,16 @@ fn paced_state(provider: &str, model: &str) -> Arc<Mutex<Paced>> {
             }))
         })
         .clone()
+}
+
+pub fn credential_changed(provider: &str) {
+    let prefix = format!("{provider}\n");
+    let mut s = state().lock().unwrap_or_else(|e| e.into_inner());
+    s.providers.remove(provider);
+    s.paced.retain(|key, _| !key.starts_with(&prefix));
+    if provider == "codex" {
+        *reset_credits().lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
 }
 
 // ---- normalization -------------------------------------------------------------
@@ -548,11 +559,7 @@ fn read_default(provider: &'static str) -> Option<Value> {
 }
 
 fn available(detected: &crate::detect::Shared) -> Vec<&'static str> {
-    let found = detected
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone()
-        .unwrap_or_default();
+    let found = detected.snapshot().unwrap_or_default();
     READERS
         .iter()
         .copied()
@@ -568,12 +575,13 @@ pub fn get_usage(
 ) -> Result<Value, String> {
     if let Some(id) = agent_id {
         let agent = ob.store.agent(id).ok_or("Agent not found.")?;
-        return scoped(&agent.provider, &agent.model);
+        return scoped(Some(&ob.store), &agent.provider, &agent.model);
     }
     let providers = available(detected);
     let collected: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
     let handles: Vec<_> = providers
         .into_iter()
+        .filter(|provider| crate::provider_admin::launch_key(Some(&ob.store), provider).is_none())
         .map(|provider| {
             let collected = collected.clone();
             let ob = ob.clone();
@@ -596,13 +604,16 @@ pub fn get_usage(
 }
 
 /// ProviderRuntime.usage for one provider and model, as the usage-limit gate reads it.
-pub fn read_usage(provider: &str, model: &str) -> Option<Value> {
-    scoped(provider, model).ok()
+pub fn read_usage(store: Option<&Store>, provider: &str, model: &str) -> Option<Value> {
+    scoped(store, provider, model).ok()
 }
 
 /// The scoped read for one agent's provider and model (#pacedReleasedUsage).
-fn scoped(provider: &str, model: &str) -> Result<Value, String> {
-    if !covers_model(provider, model) || !READERS.contains(&provider) {
+fn scoped(store: Option<&Store>, provider: &str, model: &str) -> Result<Value, String> {
+    if !covers_model(provider, model)
+        || !READERS.contains(&provider)
+        || crate::provider_admin::launch_key(store, provider).is_some()
+    {
         return Ok(json!({ "limits": [] }));
     }
     let id: &'static str = READERS
@@ -654,8 +665,11 @@ fn keep(provider: &'static str, usage: &Value) -> Option<Value> {
 }
 
 /// `app:provider-usage-resets` (ProviderRuntime.usageResets).
-pub fn usage_resets(detected: &crate::detect::Shared, provider: &str) -> Value {
-    if provider != "codex" || !available(detected).contains(&"codex") {
+pub fn usage_resets(store: &Store, detected: &crate::detect::Shared, provider: &str) -> Value {
+    if provider != "codex"
+        || !available(detected).contains(&"codex")
+        || crate::provider_admin::launch_key(Some(store), provider).is_some()
+    {
         return json!([]);
     }
     match codex_session(None, false) {
@@ -686,6 +700,12 @@ pub fn reset_usage(ob: &Ob, p: &Value) -> Result<Value, String> {
     if p["accountId"].as_str().unwrap_or("default") != "default" {
         return Err(format!(
             "This {} account is not on this computer. Refresh and try again.",
+            crate::providers::label(provider)
+        ));
+    }
+    if crate::provider_admin::launch_key(Some(&ob.store), provider).is_some() {
+        return Err(format!(
+            "Sign in to this {} account again before you reset its usage.",
             crate::providers::label(provider)
         ));
     }

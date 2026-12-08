@@ -13,8 +13,29 @@ use std::time::{Duration, Instant};
 /// How long the app-server may take to answer a request of ours (initialize, thread, turn).
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 
-pub fn run(input: &TurnInput, sink: &mut dyn FnMut(Ev), cancel: &Cancel) -> TurnResult {
-    let mut server = Server::start(input)?;
+/// Use the saved key for this app-server process without modifying the system
+/// Codex login or putting the key on the command line.
+fn key_config(cmd: &mut std::process::Command, key: &str) {
+    cmd.env("OPENRUST_CODEX_API_KEY", key);
+    for config in [
+        r#"model_provider="openrust_api_key""#,
+        r#"model_providers.openrust_api_key.name="OpenAI""#,
+        r#"model_providers.openrust_api_key.base_url="https://api.openai.com/v1""#,
+        r#"model_providers.openrust_api_key.env_key="OPENRUST_CODEX_API_KEY""#,
+        r#"model_providers.openrust_api_key.wire_api="responses""#,
+        "model_providers.openrust_api_key.requires_openai_auth=false",
+    ] {
+        cmd.arg("-c").arg(config);
+    }
+}
+
+pub fn run(
+    input: &TurnInput,
+    api_key: Option<&str>,
+    sink: &mut dyn FnMut(Ev),
+    cancel: &Cancel,
+) -> TurnResult {
+    let mut server = Server::start(input, api_key)?;
     cancel.attach(server.child.id());
     let result = server.turn(input, sink, cancel);
     if cancel.is_cancelled() {
@@ -114,7 +135,7 @@ impl Drop for Server {
 }
 
 impl Server {
-    fn start(input: &TurnInput) -> Result<Server, String> {
+    fn start(input: &TurnInput, api_key: Option<&str>) -> Result<Server, String> {
         let exe = super::resolve_exe(super::def("codex"))?;
         let mut cmd = proc::piped(proc::command(&exe));
         // The server's Codex variables, and OPENAI_BASE_URL as a model provider (codexVariableOverrides).
@@ -124,6 +145,9 @@ impl Server {
             cmd.arg("-c").arg(config);
         }
         cmd.envs(variables);
+        if let Some(key) = api_key {
+            key_config(&mut cmd, key);
+        }
         let mut child = cmd
             .spawn()
             .map_err(|e| format!("Falha ao iniciar o Codex: {e}"))?;
@@ -544,6 +568,21 @@ fn tool_line(item: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn key_config_keeps_credential_out_of_arguments() {
+        let mut command = std::process::Command::new("codex");
+        let fixture = "local-test-input";
+        key_config(&mut command, fixture);
+        assert!(
+            command
+                .get_args()
+                .all(|arg| !arg.to_string_lossy().contains(fixture))
+        );
+        assert!(command.get_envs().any(|(name, value)| {
+            name == "OPENRUST_CODEX_API_KEY" && value.is_some_and(|value| value == fixture)
+        }));
+    }
 
     #[test]
     fn policies_match_openbot() {

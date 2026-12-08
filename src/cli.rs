@@ -79,6 +79,7 @@ pub fn ask(args: &[String]) -> i32 {
     };
     let input = TurnInput {
         agent: &agent,
+        store: store.as_deref(),
         prompt: prompt.clone(),
         history,
         mcp_exe: persistent.then(|| std::env::current_exe().ok()).flatten(),

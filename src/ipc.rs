@@ -50,9 +50,10 @@ impl Backend {
         // Detect installed agent CLIs in the background; tell the renderer when done.
         let on_detect = ob.clone();
         let detected = crate::detect::spawn(move |shared| {
-            on_detect.event(
-                serde_json::json!({ "type": "status", "status": crate::status::status(shared) }),
-            );
+            on_detect.event(serde_json::json!({
+                "type": "status",
+                "status": crate::provider_admin::status(&on_detect.store, shared),
+            }));
         });
         crate::usage_limits::init(ob.clone(), detected.clone());
         crate::attachments::init();
@@ -122,10 +123,15 @@ impl Backend {
         }))
         .unwrap_or_else(|_| Err(format!("OpenRust could not finish {channel}.")));
         if first || result.is_err() {
-            let shown = crate::providers::short(&arg.to_string(), 160);
-            match &result {
-                Ok(_) => self.log(&format!("[ipc] {channel} {shown}")),
-                Err(e) => self.log(&format!("[ipc] {channel} {shown} -> ERR {e}")),
+            if crate::provider_admin::contains_secret(channel) {
+                let outcome = if result.is_ok() { "" } else { " -> ERR" };
+                self.log(&format!("[ipc] {channel} [redacted]{outcome}"));
+            } else {
+                let shown = crate::providers::short(&arg.to_string(), 160);
+                match &result {
+                    Ok(_) => self.log(&format!("[ipc] {channel} {shown}")),
+                    Err(e) => self.log(&format!("[ipc] {channel} {shown} -> ERR {e}")),
+                }
             }
         }
         result
@@ -238,6 +244,9 @@ impl Backend {
             return result;
         }
         if let Some(result) = crate::marketplace::handle(channel, &payload) {
+            return result;
+        }
+        if let Some(result) = crate::provider_admin::handle(self, channel, &arg, &payload) {
             return result;
         }
         if let Some(result) = crate::app_channels::handle(self, channel, &payload) {

@@ -133,12 +133,17 @@ fn after(delay_ms: f64, f: impl FnOnce() + Send + 'static) {
 /// The provider's usage for one model (ProviderRuntime.usage), given up after `timeout`.
 fn read_usage(provider: &str, model: &str, timeout: Option<Duration>) -> Option<Value> {
     let (provider, model) = (provider.to_string(), model.to_string());
+    let store = OB.get().map(|ob| ob.store.clone());
     let Some(timeout) = timeout else {
-        return crate::usage::read_usage(&provider, &model);
+        return crate::usage::read_usage(store.as_deref(), &provider, &model);
     };
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let _ = tx.send(crate::usage::read_usage(&provider, &model));
+        let _ = tx.send(crate::usage::read_usage(
+            store.as_deref(),
+            &provider,
+            &model,
+        ));
     });
     rx.recv_timeout(timeout).ok().flatten()
 }

@@ -99,16 +99,12 @@ fn version_number(d: &Detected) -> Option<String> {
     Some(token.trim_start_matches('v').to_string())
 }
 
-fn detected(shared: &Shared) -> Option<Vec<Detected>> {
-    shared.lock().unwrap_or_else(|e| e.into_inner()).clone()
-}
-
 fn find<'a>(list: &'a [Detected], id: &str) -> Option<&'a Detected> {
     list.iter().find(|d| d.id == id)
 }
 
 pub fn status(shared: &Shared) -> Value {
-    let list = detected(shared);
+    let list = shared.snapshot();
     let providers: Vec<Value> = RUNNABLE
         .iter()
         .map(|id| {
@@ -153,7 +149,7 @@ pub fn status(shared: &Shared) -> Value {
 }
 
 pub fn models(shared: &Shared) -> Value {
-    let list = detected(shared).unwrap_or_default();
+    let list = shared.snapshot().unwrap_or_default();
     let mut out = Vec::new();
     for id in RUNNABLE {
         if !find(&list, id).is_some_and(|d| d.available) {

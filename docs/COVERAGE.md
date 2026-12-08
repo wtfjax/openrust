@@ -3,15 +3,15 @@
 Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 (`packages/contracts/src/ipc-endpoints.ts`) que o backend em Rust responde. A contagem é estática e exclui os canais marcados como parciais no código.
 
-**353 de 1004 canais (35%).**
+**356 de 1004 canais (35%).**
 
 | Área | Em Rust | Faltam |
 |---|---:|---:|
 | `messaging` | 4 | 60 |
 | `agent` | 156 | 48 |
 | `servers` | 7 | 48 |
-| `provider-admin` | 1 | 43 |
-| `app` | 37 | 37 |
+| `provider-admin` | 2 | 42 |
+| `app` | 39 | 35 |
 | `browser` | 4 | 35 |
 | `voice` | 0 | 34 |
 | `auth` | 5 | 30 |
@@ -262,9 +262,8 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `provider-admin:open-relay-sign-in`
 - `provider-admin:paste-relay-sign-in`
 - `provider-admin:cancel-relay-sign-in`
-- `provider-admin:get-api-key-state`
-- `provider-admin:set-api-key`
-- `provider-admin:clear-api-key`
+- `provider-admin:set-api-key` · parcial: credencial local para Claude, Codex e Antigravity; instalação de CLI e login gerenciado ainda faltam.
+- `provider-admin:clear-api-key` · parcial: remove a credencial do OpenRust; a conta global da CLI permanece intacta.
 - `provider-admin:get-runtimes`
 - `provider-admin:download-runtime`
 - `provider-admin:cancel-runtime`
@@ -297,14 +296,12 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `app:connect-provider`
 - `app:connect-provider-mainland-china`
 - `app:cancel-provider-sign-in`
-- `app:refresh-agent-providers`
 - `app:restart-provider`
 - `app:cancel-provider-restart`
 - `app:choose-installed-cli`
 - `app:update-provider-cli`
-- `app:set-provider-api-key`
-- `app:clear-provider-api-key`
-- `app:get-provider-api-key-state`
+- `app:set-provider-api-key` · parcial: usa o mesmo armazenamento local de chaves do servidor.
+- `app:clear-provider-api-key` · parcial: remove a credencial do OpenRust; a conta global da CLI permanece intacta.
 - `app:start-provider-code-login`
 - `app:cancel-provider-code-login`
 - `app:connect-provider-account`

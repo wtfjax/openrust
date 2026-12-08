@@ -35,6 +35,7 @@ mod personality;
 mod ported;
 mod prefs;
 mod proc;
+mod provider_admin;
 mod providers;
 mod queue_controls;
 mod routine_feed;

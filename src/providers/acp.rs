@@ -179,6 +179,7 @@ fn command_line(
 pub fn run(
     input: &TurnInput,
     d: &ProviderDef,
+    api_key: Option<&str>,
     sink: &mut dyn FnMut(Ev),
     cancel: &Cancel,
 ) -> TurnResult {
@@ -191,6 +192,12 @@ pub fn run(
     let agent = input.agent;
     let mut cmd = proc::command(&exe);
     cmd.args(&args).current_dir(&agent.workspace);
+    if d.id == "antigravity" {
+        cmd.envs(crate::host_settings::provider_variables("antigravity"));
+        if let Some(key) = api_key {
+            cmd.env("GEMINI_API_KEY", key);
+        }
+    }
     let mut child = proc::piped(cmd)
         .spawn()
         .map_err(|e| format!("Falha ao iniciar {}: {e}", d.label))?;
@@ -215,7 +222,7 @@ pub fn run(
         cwd: agent.workspace.clone(),
     };
 
-    let outcome = session(&mut conn, input, sink, cancel);
+    let outcome = session(&mut conn, input, api_key.is_some(), sink, cancel);
     drop(conn);
     let _ = child.kill();
     let _ = child.wait();
@@ -233,6 +240,7 @@ pub fn run(
 fn session(
     conn: &mut Conn,
     input: &TurnInput,
+    using_api_key: bool,
     sink: &mut dyn FnMut(Ev),
     cancel: &Cancel,
 ) -> TurnResult {
@@ -246,6 +254,16 @@ fn session(
         }),
     )?;
     let init = conn.wait(id, Some(Duration::from_secs(120)), cancel, &mut |_| {})?;
+    if using_api_key
+        && init["authMethods"].as_array().is_some_and(|methods| {
+            methods
+                .iter()
+                .any(|method| method["id"] == "gemini-api-key")
+        })
+    {
+        let id = conn.request("authenticate", json!({ "methodId": "gemini-api-key" }))?;
+        conn.wait(id, Some(Duration::from_secs(120)), cancel, &mut |_| {})?;
+    }
     let can_load = init["agentCapabilities"]["loadSession"]
         .as_bool()
         .unwrap_or(false);

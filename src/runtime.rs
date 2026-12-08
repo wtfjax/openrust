@@ -346,6 +346,7 @@ impl Runtime {
         let cancel = self.live(&id).map(|l| l.cancel).unwrap_or_default();
         let input = TurnInput {
             agent: &agent,
+            store: Some(&self.store),
             prompt,
             history,
             mcp_exe: self.mcp_exe.clone(),

@@ -9,8 +9,19 @@ use serde_json::{Value, json};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-pub fn run(input: &TurnInput, sink: &mut dyn FnMut(Ev), cancel: &Cancel) -> TurnResult {
-    let first = attempt(input, input.agent.session_id.as_deref(), sink, cancel);
+pub fn run(
+    input: &TurnInput,
+    api_key: Option<&str>,
+    sink: &mut dyn FnMut(Ev),
+    cancel: &Cancel,
+) -> TurnResult {
+    let first = attempt(
+        input,
+        api_key,
+        input.agent.session_id.as_deref(),
+        sink,
+        cancel,
+    );
     match first {
         Err(e)
             if input.agent.session_id.is_some()
@@ -20,7 +31,7 @@ pub fn run(input: &TurnInput, sink: &mut dyn FnMut(Ev), cancel: &Cancel) -> Turn
             sink(Ev::Note(
                 "Sessão anterior não encontrada; iniciando uma nova.".into(),
             ));
-            attempt(input, None, sink, cancel)
+            attempt(input, api_key, None, sink, cancel)
         }
         other => other,
     }
@@ -33,6 +44,7 @@ fn is_missing_session(e: &str) -> bool {
 
 fn attempt(
     input: &TurnInput,
+    api_key: Option<&str>,
     resume: Option<&str>,
     sink: &mut dyn FnMut(Ev),
     cancel: &Cancel,
@@ -99,6 +111,11 @@ fn attempt(
         ));
     cmd.envs(crate::host_settings::claude_environment());
     cmd.envs(crate::host_settings::provider_variables("claude"));
+    if let Some(key) = api_key {
+        cmd.env_remove("ANTHROPIC_AUTH_TOKEN")
+            .env("ANTHROPIC_API_KEY", key)
+            .env("CLAUDE_CODE_ENTRYPOINT", "sdk-ts");
+    }
     if let Some(exe) = &input.mcp_exe {
         let cfg = json!({"mcpServers": {"openrust": {"command": exe, "args": input.mcp_args()}}});
         cmd.arg("--mcp-config").arg(cfg.to_string());

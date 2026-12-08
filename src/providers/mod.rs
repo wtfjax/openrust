@@ -7,7 +7,7 @@ pub mod codex;
 pub mod openai;
 
 use crate::proc::Cancel;
-use crate::store::{Agent, Message};
+use crate::store::{Agent, Message, Store};
 use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -210,6 +210,7 @@ pub enum Ev {
 
 pub struct TurnInput<'a> {
     pub agent: &'a Agent,
+    pub store: Option<&'a Store>,
     pub prompt: String,
     /// Recent conversation (used by stateless HTTP providers).
     pub history: Vec<Message>,
@@ -243,12 +244,14 @@ pub type TurnResult = Result<String, String>;
 /// Compacts the agent's provider session (`thread/compact/start`); only providers that compact on
 /// request take it.
 pub fn compact(
+    store: &Store,
     agent: &Agent,
     lane: Option<String>,
     sink: &mut dyn FnMut(Ev),
 ) -> Result<(), String> {
     let input = TurnInput {
         agent,
+        store: Some(store),
         prompt: String::new(),
         history: Vec::new(),
         mcp_exe: None,
@@ -258,21 +261,42 @@ pub fn compact(
         compact: true,
     };
     match def(&agent.provider).kind {
-        Kind::Codex => codex::run(&input, sink, &Cancel::default()).map(|_| ()),
+        Kind::Codex => run_provider(&input, sink, &Cancel::default()).map(|_| ()),
         _ => Err("This agent cannot compact its context now.".into()),
     }
 }
 
 pub fn run_turn(input: &TurnInput, sink: &mut dyn FnMut(Ev), cancel: &Cancel) -> TurnResult {
-    let d = def(&input.agent.provider);
     let _ = std::fs::create_dir_all(&input.agent.workspace);
     write_instruction_files(input.agent);
-    match d.kind {
-        Kind::Claude => claude::run(input, sink, cancel),
-        Kind::Codex => codex::run(input, sink, cancel),
-        Kind::Acp => acp::run(input, d, sink, cancel),
-        Kind::OpenAi => openai::run(input, d, sink, cancel),
-    }
+    run_provider(input, sink, cancel)
+}
+
+fn run_provider(input: &TurnInput, sink: &mut dyn FnMut(Ev), cancel: &Cancel) -> TurnResult {
+    let d = def(&input.agent.provider);
+    let key = crate::provider_admin::launch_key(input.store, &input.agent.provider);
+    let redact = |text: String| match key.as_deref() {
+        Some(secret) if secret.len() >= 8 && text.contains(secret) => {
+            text.replace(secret, "[redacted]")
+        }
+        _ => text,
+    };
+    let mut redact_event = |event| {
+        sink(match event {
+            Ev::Text(s) => Ev::Text(redact(s)),
+            Ev::Thought(s) => Ev::Thought(redact(s)),
+            Ev::Tool(s) => Ev::Tool(redact(s)),
+            Ev::Note(s) => Ev::Note(redact(s)),
+            other => other,
+        });
+    };
+    let result = match d.kind {
+        Kind::Claude => claude::run(input, key.as_deref(), &mut redact_event, cancel),
+        Kind::Codex => codex::run(input, key.as_deref(), &mut redact_event, cancel),
+        Kind::Acp => acp::run(input, d, key.as_deref(), &mut redact_event, cancel),
+        Kind::OpenAi => openai::run(input, d, &mut redact_event, cancel),
+    };
+    result.map(&redact).map_err(redact)
 }
 
 /// System text every agent gets: who it is, where it works, how to reach teammates.
