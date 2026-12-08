@@ -145,11 +145,11 @@ openrust agents
 
 | | |
 |---|---|
-| Canais IPC do OpenBot respondidos em Rust | **356 de 1004 (35%)** |
+| Canais IPC do OpenBot respondidos em Rust | **372 de 1004 (37%)** |
 | Fase atual | **Fase 2 de 4: portar o backend, canal por canal** |
 | Interface | 100% a original do OpenBot (SolidJS), sem telas inventadas |
 | Backend em Node/Electron restante | nenhum: o que não foi portado cai num backend de pré-visualização vazio, só para a tela abrir |
-| Testes automáticos | 104 testes em Rust (`cargo test`), mais unidades conferidas com o rust-anything ([docs/PORTED.md](docs/PORTED.md)) |
+| Testes automáticos | 126 testes em Rust (`cargo test`), mais unidades conferidas com o rust-anything ([docs/PORTED.md](docs/PORTED.md)) |
 | Plataforma testada | Windows 11 (WebView2). Linux e macOS compilam pelo Tauri, mas ainda não foram testados |
 
 ### As fases do projeto
@@ -225,21 +225,21 @@ A lista canal por canal, com cada canal que falta, está em [docs/COVERAGE.md](d
 
 Em ordem de prioridade:
 
-1. **Restante dos canais `agent:*`** (59 canais):
-   - canais compartilhados entre agentes (`agent:channels:*`, memórias, pastas e rotinas de canal);
+1. **Restante dos canais `agent:*`**:
+   - conversas, histórico, tarefas, rotinas e permissões de pastas nos canais compartilhados;
    - modelos de agente (publicar e pré-visualizar);
-   - compactar contexto (do chat e das tarefas), gerar perfil, pergunta lateral, escolher vozes;
-   - esperas (`agent:cancel-wait`), links entre mensagens, aprovações de mídia e de créditos.
+   - compactação automática, compactação de canais, gerar perfil, pergunta lateral, escolher vozes;
+   - esperas (`agent:cancel-wait`) e aprovações de mídia e de créditos.
 2. **Falhas de provedor**: trocar de modelo também quando o provedor falha por outro motivo (login recusado,
    saldo gasto) e distribuir agentes entre várias contas do mesmo provedor (`provider-admin:*`).
-3. **Administração**: o resto de `host-admin:*` (identidade do servidor, atualização, voz, sinal) e todo o
-   `provider-admin:*` (contas e pools).
-4. **Servidores MCP configuráveis** (`servers:mcp:*`) e manter o `codex app-server` e o processo ACP abertos
-   entre turnos (hoje cada turno abre um processo novo).
+3. **Administração**: identidade do servidor, atualização, voz, login gerenciado, instalação de CLIs e
+   provedores personalizados.
+4. **Servidores MCP**: autenticação OAuth e configurações específicas de conectores. A execução de turnos ainda
+   abre um novo `codex app-server` ou processo ACP a cada vez.
 5. **Integrações (Fase 3)**: mensageiros, e-mail, navegador embutido, Computer Use, voz, cofre de senhas e
    conectores.
 6. **Notificações nativas**, "Impedir suspensão" e a confirmação ao fechar com agentes trabalhando.
-7. **Desempenho (Fase 4)**: a decisão entre WebView2 e interface nativa, e os testes em Linux e macOS.
+7. **Desempenho (Fase 4)**: medir e reduzir o tempo de abertura e a memória do WebView2. Testar também em Linux e macOS.
 
 Lacunas conhecidas nas partes já portadas:
 

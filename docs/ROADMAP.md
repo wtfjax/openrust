@@ -62,16 +62,20 @@ mas o recurso não faz nada de verdade. A lista desses canais aparece em `~/Open
 | Nuvem do OpenBot (desligada) | `auth:*` (conta local), `credits:*`, `hosted-servers:list`, `servers:list`, `host:get-status`, `remote-desktop:list` | `app_channels.rs` |
 | Execução dos agentes | Claude Code, Codex, ACP, endpoints OpenAI; MCP entre agentes | `providers/`, `mcp.rs` |
 | Provedores locais | Atualização da detecção das CLIs instaladas e consulta ao estado das chaves. O armazenamento local usa a proteção de credenciais do Windows e fornece a chave ao processo do Claude, Codex ou Antigravity. O limite de uso da conta pessoal fica separado do uso por chave. Login gerenciado, instalação de CLI, várias contas e provedores personalizados continuam pendentes. | `provider_admin.rs`, `detect.rs`, `providers/`, `usage.rs` |
+| Canais compartilhados | Configurações, arquivamento, imagem, memórias manuais e cadastro de pastas. Conversas, histórico, tarefas, rotinas, compactação e permissões de acesso dos membros às pastas ainda faltam. | `channels.rs`, `channel_memories.rs` |
+| Servidores MCP locais | Cadastro, ligação e desligamento, teste da conexão e controle de acesso por agente. Os provedores recebem a configuração na abertura do turno. OAuth, conectores específicos e servidores de equipe continuam fora dessa integração. | `mcp_servers.rs`, `mcp_probe.rs`, `providers/` |
+| Fontes e estatísticas | Lista de famílias instaladas no sistema e estatísticas obtidas das mensagens e tarefas gravadas. | `app_local.rs` |
+| Links do chat | Abertura de links HTTP(S) no navegador local, sem adicionar rastreamento. O encaminhamento de login de servidor de equipe fica desativado. | `message_links.rs` |
 
 ## Próximos passos
 
 0. O resto dos ajustes do servidor (`host-admin:*`: identidade, atualização, voz e sinal) ainda vai para o backend
    de pré-visualização.
 
-1. Esperas (`agent:cancel-wait`) e compactar contexto do chat e das tarefas.
-2. Canais compartilhados entre agentes (`agent:list-channels` e relacionados).
-3. Memórias e skills instaladas por agente.
-4. Servidores MCP configuráveis (`servers:mcp:*`).
+1. Esperas (`agent:cancel-wait`) e compactação automática de contexto.
+2. Conversas, histórico, tarefas, rotinas e permissões de pasta dos canais compartilhados.
+3. Revisão de memórias e aprendizado de habilidades em segundo plano.
+4. Autenticação dos servidores MCP e configurações de conectores.
 5. Manter o `codex app-server` e o processo ACP abertos entre os turnos (hoje cada turno abre um processo novo).
 6. Notificações nativas; "Impedir suspensão" (`keepAwake`) e a confirmação ao fechar com agentes trabalhando (`quitGuard`).
 7. Integrações de mensagens (Slack, Discord, Telegram, WhatsApp) e navegador embutido.

@@ -123,7 +123,10 @@ impl Backend {
         }))
         .unwrap_or_else(|_| Err(format!("OpenRust could not finish {channel}.")));
         if first || result.is_err() {
-            if crate::provider_admin::contains_secret(channel) || channel.starts_with("servers:mcp:") {
+            if crate::provider_admin::contains_secret(channel)
+                || crate::message_links::contains_secret(channel)
+                || channel.starts_with("servers:mcp:")
+            {
                 let outcome = if result.is_ok() { "" } else { " -> ERR" };
                 self.log(&format!("[ipc] {channel} [redacted]{outcome}"));
             } else {
@@ -191,6 +194,9 @@ impl Backend {
             return result;
         }
         if let Some(result) = crate::message_marks::handle(&self.ob, channel, &payload) {
+            return result;
+        }
+        if let Some(result) = crate::message_links::handle(channel, &arg) {
             return result;
         }
         if let Some(result) = crate::queue_controls::handle(&self.ob, channel, &payload) {

@@ -3,16 +3,16 @@
 Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 (`packages/contracts/src/ipc-endpoints.ts`) que o backend em Rust responde. A contagem é estática e exclui os canais marcados como parciais no código.
 
-**356 de 1004 canais (35%).**
+**372 de 1004 canais (37%).**
 
 | Área | Em Rust | Faltam |
 |---|---:|---:|
 | `messaging` | 4 | 60 |
-| `agent` | 156 | 48 |
-| `servers` | 7 | 48 |
 | `provider-admin` | 2 | 42 |
-| `app` | 39 | 35 |
+| `servers` | 13 | 42 |
+| `agent` | 165 | 39 |
 | `browser` | 4 | 35 |
+| `app` | 40 | 34 |
 | `voice` | 0 | 34 |
 | `auth` | 5 | 30 |
 | `email` | 2 | 25 |
@@ -128,108 +128,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `messaging:host-set-whatsapp-sender-read-only`
 - `messaging:host-set-whatsapp-group-every-message`
 
-### agent
-
-- `agent:get-analytics`
-- `agent:channels:read`
-- `agent:channels:command`
-- `agent:channels:delete`
-- `agent:channels:delete-message`
-- `agent:channels:set-image`
-- `agent:channels:clear-context`
-- `agent:channels:delete-history`
-- `agent:channels:compact-context`
-- `agent:channels:compact-availability`
-- `agent:generate-profile`
-- `agent:ask-side-question`
-- `agent:save-skill-suggestion`
-- `agent:open-message-link`
-- `agent:paste-message-link`
-- `agent:cancel-message-link`
-- `agent:withdraw-feedback`
-- `agent:cancel-wait`
-- `agent:read-media-approval`
-- `agent:respond-to-media-approval`
-- `agent:respond-to-credits-hold`
-- `agent:respond-to-browser-secret`
-- `agent:respond-to-browser-takeover`
-- `agent:sync-changed`
-- `agent:automation-run-command`
-- `agent:channel-memories:list`
-- `agent:channel-memories:create`
-- `agent:channel-memories:update`
-- `agent:channel-memories:delete`
-- `agent:channel-memories:clear`
-- `agent:channel-folders:list`
-- `agent:channel-folders:choose`
-- `agent:channel-folders:add`
-- `agent:channel-folders:remove`
-- `agent:channel-folders:browse`
-- `agent:channel-routines:list`
-- `agent:channel-routines:create`
-- `agent:channel-routines:update`
-- `agent:channel-routines:delete`
-- `agent:channel-routines:test`
-- `agent:channel-routines:runs`
-- `agent:attachment-download`
-- `agent:attachment-import-progress`
-- `agent:admin:preview-template`
-- `agent:admin:publish-template`
-- `agent:admin:unpublish-template`
-- `agent:admin:read-github-skills`
-- `agent:admin:add-template-agent`
-
-### servers
-
-- `servers:select`
-- `servers:reorder`
-- `servers:set-hidden`
-- `servers:join`
-- `servers:preview-invite`
-- `servers:login`
-- `servers:retry-connection`
-- `servers:remove`
-- `servers:get-presence`
-- `servers:refresh-identity`
-- `servers:list-members`
-- `servers:update-member`
-- `servers:remove-member`
-- `servers:list-invites`
-- `servers:revoke-invite`
-- `servers:create-invite`
-- `servers:get-owner-transfer`
-- `servers:start-owner-transfer`
-- `servers:cancel-owner-transfer`
-- `servers:set-typing`
-- `servers:presence`
-- `servers:list-direct-threads`
-- `servers:read-direct-conversation`
-- `servers:read-direct-conversation-page`
-- `servers:send-direct-message`
-- `servers:mark-direct-read`
-- `servers:set-direct-typing`
-- `servers:direct-message`
-- `servers:direct-typing`
-- `servers:invite`
-- `servers:mcp:save`
-- `servers:mcp:remove`
-- `servers:mcp:set-enabled`
-- `servers:mcp:test`
-- `servers:mcp:sign-in`
-- `servers:mcp:sign-in-page`
-- `servers:mcp:sign-in-relay`
-- `servers:mcp:open-sign-in-relay`
-- `servers:mcp:complete-sign-in-relay`
-- `servers:mcp:cancel-sign-in`
-- `servers:mcp:copy-sign-in-link`
-- `servers:mcp:sign-out`
-- `servers:mcp:list-sign-ins`
-- `servers:mcp:sign-in-app`
-- `servers:mcp:save-sign-in-app`
-- `servers:mcp:remove-sign-in-app`
-- `servers:mcp:get-access`
-- `servers:mcp:set-access`
-
 ### provider-admin
 
 - `provider-admin:start-code-login`
@@ -275,43 +173,92 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `provider-admin:provider-use`
 - `provider-admin:set-provider-use`
 
-### app
+### servers
 
-- `app:save-setup`
-- `app:setup-state`
-- `app:get-analytics-default`
-- `app:get-remote-network-route`
-- `app:set-remote-network-route`
-- `app:list-installed-fonts`
-- `app:open-settings`
-- `app:open-update-settings`
-- `app:choose-external-link-app`
-- `app:external-link-fallback`
-- `app:open-chat-window`
-- `app:chat-windows`
-- `app:open-email-window`
-- `app:open-dashboard-window`
-- `app:quit-shortcut-hint`
-- `app:set-provider-on`
-- `app:connect-provider`
-- `app:connect-provider-mainland-china`
-- `app:cancel-provider-sign-in`
-- `app:restart-provider`
-- `app:cancel-provider-restart`
-- `app:choose-installed-cli`
-- `app:update-provider-cli`
-- `app:set-provider-api-key` · parcial: usa o mesmo armazenamento local de chaves do servidor.
-- `app:clear-provider-api-key` · parcial: remove a credencial do OpenRust; a conta global da CLI permanece intacta.
-- `app:start-provider-code-login`
-- `app:cancel-provider-code-login`
-- `app:connect-provider-account`
-- `app:connect-provider-account-key`
-- `app:cancel-provider-account-sign-in`
-- `app:rename-provider-account`
-- `app:remove-provider-account`
-- `app:set-provider-account-pool`
-- `app:set-live-voice-account`
-- `app:sign-out-provider`
+- `servers:select`
+- `servers:reorder`
+- `servers:set-hidden`
+- `servers:join`
+- `servers:preview-invite`
+- `servers:login`
+- `servers:retry-connection`
+- `servers:remove`
+- `servers:get-presence`
+- `servers:refresh-identity`
+- `servers:list-members`
+- `servers:update-member`
+- `servers:remove-member`
+- `servers:list-invites`
+- `servers:revoke-invite`
+- `servers:create-invite`
+- `servers:get-owner-transfer`
+- `servers:start-owner-transfer`
+- `servers:cancel-owner-transfer`
+- `servers:set-typing`
+- `servers:presence`
+- `servers:list-direct-threads`
+- `servers:read-direct-conversation`
+- `servers:read-direct-conversation-page`
+- `servers:send-direct-message`
+- `servers:mark-direct-read`
+- `servers:set-direct-typing`
+- `servers:direct-message`
+- `servers:direct-typing`
+- `servers:invite`
+- `servers:mcp:sign-in`
+- `servers:mcp:sign-in-page`
+- `servers:mcp:sign-in-relay`
+- `servers:mcp:open-sign-in-relay`
+- `servers:mcp:complete-sign-in-relay`
+- `servers:mcp:cancel-sign-in`
+- `servers:mcp:copy-sign-in-link`
+- `servers:mcp:sign-out`
+- `servers:mcp:list-sign-ins`
+- `servers:mcp:sign-in-app`
+- `servers:mcp:save-sign-in-app`
+- `servers:mcp:remove-sign-in-app`
+
+### agent
+
+- `agent:get-analytics`
+- `agent:channels:list` · parcial: lista persistida, sem mensagens, tarefas ou threads de execução
+- `agent:channels:read` · parcial: abre as configurações do canal, sem histórico ou tarefas
+- `agent:channels:command` · parcial: salva, arquiva e restaura; falta a execução de conversas e tarefas
+- `agent:channels:delete-message`
+- `agent:channels:clear-context`
+- `agent:channels:delete-history`
+- `agent:channels:compact-context`
+- `agent:channels:compact-availability`
+- `agent:generate-profile`
+- `agent:ask-side-question`
+- `agent:save-skill-suggestion`
+- `agent:paste-message-link` · parcial: o encaminhamento de login do servidor de equipe fica desligado.
+- `agent:cancel-message-link` · parcial: o encaminhamento de login do servidor de equipe fica desligado.
+- `agent:withdraw-feedback`
+- `agent:cancel-wait`
+- `agent:read-media-approval`
+- `agent:respond-to-media-approval`
+- `agent:respond-to-credits-hold`
+- `agent:respond-to-browser-secret`
+- `agent:respond-to-browser-takeover`
+- `agent:sync-changed`
+- `agent:automation-run-command`
+- `agent:channel-folders:choose` · parcial: salva a seleção, sem conceder acesso aos membros
+- `agent:channel-folders:add` · parcial: salva a pasta, sem conceder acesso aos membros
+- `agent:channel-folders:remove` · parcial: remove a pasta das configurações; a concessão aos membros ainda falta
+- `agent:channel-routines:list`
+- `agent:channel-routines:create`
+- `agent:channel-routines:update`
+- `agent:channel-routines:delete`
+- `agent:channel-routines:test`
+- `agent:channel-routines:runs`
+- `agent:attachment-download`
+- `agent:attachment-import-progress`
+- `agent:admin:preview-template`
+- `agent:admin:publish-template`
+- `agent:admin:unpublish-template`
+- `agent:admin:read-github-skills`
+- `agent:admin:add-template-agent`
 
 ### browser
 
@@ -350,6 +297,43 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `browser:http-sign-in-answer`
 - `browser:element-notes-change`
 - `browser:element-notes-take`
+
+### app
+
+- `app:save-setup`
+- `app:setup-state`
+- `app:get-analytics-default`
+- `app:get-remote-network-route`
+- `app:set-remote-network-route`
+- `app:open-settings`
+- `app:open-update-settings`
+- `app:choose-external-link-app`
+- `app:external-link-fallback`
+- `app:open-chat-window`
+- `app:chat-windows`
+- `app:open-email-window`
+- `app:open-dashboard-window`
+- `app:quit-shortcut-hint`
+- `app:set-provider-on`
+- `app:connect-provider`
+- `app:connect-provider-mainland-china`
+- `app:cancel-provider-sign-in`
+- `app:restart-provider`
+- `app:cancel-provider-restart`
+- `app:choose-installed-cli`
+- `app:update-provider-cli`
+- `app:set-provider-api-key` · parcial: usa o mesmo armazenamento local de chaves do servidor.
+- `app:clear-provider-api-key` · parcial: remove a credencial do OpenRust; a conta global da CLI permanece intacta.
+- `app:start-provider-code-login`
+- `app:cancel-provider-code-login`
+- `app:connect-provider-account`
+- `app:connect-provider-account-key`
+- `app:cancel-provider-account-sign-in`
+- `app:rename-provider-account`
+- `app:remove-provider-account`
+- `app:set-provider-account-pool`
+- `app:set-live-voice-account`
+- `app:sign-out-provider`
 
 ### voice
 
