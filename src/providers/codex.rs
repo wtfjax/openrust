@@ -26,7 +26,11 @@ pub fn run(input: &TurnInput, sink: &mut dyn FnMut(Ev), cancel: &Cancel) -> Turn
 /// codexApprovalPolicy: "untrusted" when the agent asks first (and is not workspace only), else
 /// "on-request".
 fn approval_policy(asks_first: bool, workspace_only: bool) -> &'static str {
-    if asks_first && !workspace_only { "untrusted" } else { "on-request" }
+    if asks_first && !workspace_only {
+        "untrusted"
+    } else {
+        "on-request"
+    }
 }
 
 /// codexSandboxPolicy.
@@ -45,7 +49,14 @@ fn sandbox_policy(agent: &crate::store::Agent) -> Value {
 
 /// approvalPermissions.
 fn approval_permissions(params: &Value) -> Value {
-    let list = |v: &Value| -> Vec<Value> { v.as_array().into_iter().flatten().filter(|p| p.is_string()).cloned().collect() };
+    let list = |v: &Value| -> Vec<Value> {
+        v.as_array()
+            .into_iter()
+            .flatten()
+            .filter(|p| p.is_string())
+            .cloned()
+            .collect()
+    };
     let fs = &params["permissions"]["fileSystem"];
     json!({
         "fileSystem": { "read": list(&fs["read"]), "write": list(&fs["write"]) },
@@ -64,7 +75,9 @@ fn approval_reply(method: &str, params: &Value, decision: &str) -> Value {
         "applyPatchApproval" | "execCommandApproval" => json!({
             "decision": if accept { json!("approved") } else { json!({ "denied": { "rejection": "The user declined this action." } }) },
         }),
-        _ => json!({ "decision": if accept { "accept" } else if decision == "cancel" { "cancel" } else { "decline" } }),
+        _ => {
+            json!({ "decision": if accept { "accept" } else if decision == "cancel" { "cancel" } else { "decline" } })
+        }
     }
 }
 
@@ -72,7 +85,13 @@ fn command_text(params: &Value) -> Value {
     match &params["command"] {
         Value::String(s) => json!(s),
         Value::Array(parts) if parts.iter().all(Value::is_string) => {
-            json!(parts.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" "))
+            json!(
+                parts
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            )
         }
         _ => Value::Null,
     }
@@ -99,10 +118,17 @@ impl Server {
         let exe = super::resolve_exe(super::def("codex"))?;
         let mut cmd = proc::piped(proc::command(&exe));
         cmd.current_dir(&input.agent.workspace).arg("app-server");
-        let mut child = cmd.spawn().map_err(|e| format!("Falha ao iniciar o Codex: {e}"))?;
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("Falha ao iniciar o Codex: {e}"))?;
         let stdin = child.stdin.take();
         let stdout = child.stdout.take().ok_or("O Codex não abriu a saída.")?;
-        let stderr = super::drain_stderr(child.stderr.take().ok_or("O Codex não abriu a saída de erros.")?);
+        let stderr = super::drain_stderr(
+            child
+                .stderr
+                .take()
+                .ok_or("O Codex não abriu a saída de erros.")?,
+        );
         let (tx, lines) = mpsc::channel();
         std::thread::spawn(move || {
             for line in std::io::BufReader::new(stdout).lines() {
@@ -114,7 +140,13 @@ impl Server {
                 }
             }
         });
-        Ok(Server { child, stdin, lines, next_id: 0, stderr })
+        Ok(Server {
+            child,
+            stdin,
+            lines,
+            next_id: 0,
+            stderr,
+        })
     }
 
     fn send(&mut self, v: &Value) {
@@ -130,7 +162,11 @@ impl Server {
         let _ = self.child.wait();
         let handle = std::mem::replace(&mut self.stderr, std::thread::spawn(String::new));
         let tail = handle.join().unwrap_or_default();
-        if tail.trim().is_empty() { "O Codex terminou sem resposta.".into() } else { tail }
+        if tail.trim().is_empty() {
+            "O Codex terminou sem resposta.".into()
+        } else {
+            tail
+        }
     }
 
     /// Sends a request and waits for its answer; requests and notifications that arrive meanwhile
@@ -154,10 +190,16 @@ impl Server {
             if left.is_zero() {
                 return Err(format!("O Codex não respondeu a {method}."));
             }
-            match self.lines.recv_timeout(left.min(Duration::from_millis(250))) {
+            match self
+                .lines
+                .recv_timeout(left.min(Duration::from_millis(250)))
+            {
                 Ok(v) if v.get("method").is_none() && v["id"] == id => {
                     return match v.get("error") {
-                        Some(e) => Err(e["message"].as_str().unwrap_or("Erro no Codex.").to_string()),
+                        Some(e) => Err(e["message"]
+                            .as_str()
+                            .unwrap_or("Erro no Codex.")
+                            .to_string()),
                         None => Ok(v["result"].clone()),
                     };
                 }
@@ -172,7 +214,10 @@ impl Server {
         let agent = input.agent;
         let workspace_only = super::workspace_only(agent);
         let asks_first = crate::attention::asks_first(&agent.id);
-        let gate = Gate { agent_id: agent.id.clone(), answers_itself: !workspace_only && !asks_first };
+        let gate = Gate {
+            agent_id: agent.id.clone(),
+            answers_itself: !workspace_only && !asks_first,
+        };
         let policy = approval_policy(asks_first, workspace_only);
         let mut ignore = |s: &mut Server, v: Value| s.serve(&gate, v, cancel, &mut |_| {});
 
@@ -185,7 +230,11 @@ impl Server {
         self.send(&json!({ "method": "initialized" }));
 
         // The system text goes in as developer instructions; Codex reads the agent's AGENTS.md itself.
-        let system = format!("{}\n{}", super::system_preamble(agent), agent.instructions.trim());
+        let system = format!(
+            "{}\n{}",
+            super::system_preamble(agent),
+            agent.instructions.trim()
+        );
         let mut config = serde_json::Map::new();
         if let Some(exe) = &input.mcp_exe {
             config.insert(
@@ -212,11 +261,18 @@ impl Server {
             p
         };
         let resumed = match agent.session_id.as_deref() {
-            Some(sid) => match self.request("thread/resume", thread_params(Some(sid)), cancel, &mut ignore) {
+            Some(sid) => match self.request(
+                "thread/resume",
+                thread_params(Some(sid)),
+                cancel,
+                &mut ignore,
+            ) {
                 Ok(v) => Some(v),
                 Err(_) if cancel.is_cancelled() => return Err("Cancelado.".into()),
                 Err(_) => {
-                    sink(Ev::Note("Sessão anterior não encontrada; iniciando uma nova.".into()));
+                    sink(Ev::Note(
+                        "Sessão anterior não encontrada; iniciando uma nova.".into(),
+                    ));
                     None
                 }
             },
@@ -226,13 +282,18 @@ impl Server {
             Some(v) => v,
             None => self.request("thread/start", thread_params(None), cancel, &mut ignore)?,
         };
-        let thread_id = thread["thread"]["id"].as_str().ok_or("O Codex não abriu a conversa.")?.to_string();
+        let thread_id = thread["thread"]["id"]
+            .as_str()
+            .ok_or("O Codex não abriu a conversa.")?
+            .to_string();
         sink(Ev::Session(thread_id.clone()));
 
         let turn = std::cell::RefCell::new(Turn::default());
         let mut on_event = |ev: Ev| sink(ev);
         let mut collect = |s: &mut Server, v: Value| {
-            s.serve(&gate, v, cancel, &mut |n| turn.borrow_mut().note(n, &mut on_event));
+            s.serve(&gate, v, cancel, &mut |n| {
+                turn.borrow_mut().note(n, &mut on_event)
+            });
         };
         let mut params = json!({
             "threadId": thread_id,
@@ -255,7 +316,11 @@ impl Server {
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => {
                     let text = std::mem::take(&mut turn.borrow_mut().text);
-                    return if text.is_empty() { Err(self.exited()) } else { Ok(text) };
+                    return if text.is_empty() {
+                        Err(self.exited())
+                    } else {
+                        Ok(text)
+                    };
                 }
             }
         }
@@ -272,7 +337,9 @@ impl Server {
     /// One line that is not the answer to a request of ours: a request of the app-server (answered
     /// here) or a notification (given to `note`).
     fn serve(&mut self, gate: &Gate, v: Value, cancel: &Cancel, note: &mut dyn FnMut(&Value)) {
-        let Some(method) = v["method"].as_str().map(String::from) else { return };
+        let Some(method) = v["method"].as_str().map(String::from) else {
+            return;
+        };
         let Some(id) = v.get("id").cloned() else {
             note(&v);
             return;
@@ -284,7 +351,8 @@ impl Server {
                 approval_reply(&method, params, &gate.decide("command", fields, cancel))
             }
             "item/fileChange/requestApproval" | "applyPatchApproval" => {
-                let fields = json!({ "reason": params["reason"], "grantRoot": params["grantRoot"] });
+                let fields =
+                    json!({ "reason": params["reason"], "grantRoot": params["grantRoot"] });
                 approval_reply(&method, params, &gate.decide("file-change", fields, cancel))
             }
             "item/permissions/requestApproval" => {
@@ -293,7 +361,9 @@ impl Server {
             }
             "item/tool/requestUserInput" => crate::attention::ask(&gate.agent_id, params, cancel),
             // MCP questions (elicitations) are not ported yet: they are declined as cancelled.
-            "mcpServer/elicitation/request" => json!({ "action": "cancel", "content": Value::Null, "_meta": Value::Null }),
+            "mcpServer/elicitation/request" => {
+                json!({ "action": "cancel", "content": Value::Null, "_meta": Value::Null })
+            }
             _ => {
                 self.send(&json!({ "id": id, "error": { "code": -32601, "message": format!("OpenRust does not handle {method}.") } }));
                 return;
@@ -346,7 +416,9 @@ impl Turn {
                 self.push_text(p["delta"].as_str().unwrap_or_default(), sink);
             }
             "item/reasoning/summaryTextDelta" | "item/reasoning/textDelta" => {
-                sink(Ev::Thought(p["delta"].as_str().unwrap_or_default().to_string()));
+                sink(Ev::Thought(
+                    p["delta"].as_str().unwrap_or_default().to_string(),
+                ));
             }
             "item/started" => {
                 if let Some(line) = tool_line(&p["item"]) {
@@ -355,10 +427,18 @@ impl Turn {
             }
             "item/completed" => {
                 let item = &p["item"];
-                if item["type"] == "agentMessage" && !self.streamed.contains(item["id"].as_str().unwrap_or_default()) {
+                if item["type"] == "agentMessage"
+                    && !self
+                        .streamed
+                        .contains(item["id"].as_str().unwrap_or_default())
+                {
                     let t = item["text"].as_str().unwrap_or_default();
                     if !t.is_empty() {
-                        let piece = if self.text.is_empty() { t.to_string() } else { format!("\n\n{t}") };
+                        let piece = if self.text.is_empty() {
+                            t.to_string()
+                        } else {
+                            format!("\n\n{t}")
+                        };
                         self.push_text(&piece, sink);
                     }
                 }
@@ -388,11 +468,19 @@ impl Turn {
 
 fn tool_line(item: &Value) -> Option<String> {
     match item["type"].as_str()? {
-        "commandExecution" => Some(format!("shell {}", short(item["command"].as_str().unwrap_or(""), 140))),
+        "commandExecution" => Some(format!(
+            "shell {}",
+            short(item["command"].as_str().unwrap_or(""), 140)
+        )),
         "fileChange" => {
             let files = item["changes"]
                 .as_array()
-                .map(|c| c.iter().filter_map(|x| x["path"].as_str()).collect::<Vec<_>>().join(", "))
+                .map(|c| {
+                    c.iter()
+                        .filter_map(|x| x["path"].as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
                 .unwrap_or_default();
             Some(format!("edit {}", short(&files, 140)))
         }
@@ -401,7 +489,10 @@ fn tool_line(item: &Value) -> Option<String> {
             item["server"].as_str().unwrap_or("mcp"),
             item["tool"].as_str().unwrap_or("tool")
         )),
-        "webSearch" => Some(format!("web_search {}", short(item["query"].as_str().unwrap_or(""), 120))),
+        "webSearch" => Some(format!(
+            "web_search {}",
+            short(item["query"].as_str().unwrap_or(""), 120)
+        )),
         _ => None,
     }
 }
@@ -416,19 +507,34 @@ mod tests {
         assert_eq!(approval_policy(true, true), "on-request");
         assert_eq!(approval_policy(false, false), "on-request");
         let p = json!({"permissions": {"fileSystem": {"read": ["/a"], "write": ["/b", 3]}, "network": {"enabled": true}}});
-        assert_eq!(approval_permissions(&p), json!({"fileSystem": {"read": ["/a"], "write": ["/b"]}, "network": true}));
-        assert_eq!(approval_reply("item/commandExecution/requestApproval", &p, "decline"), json!({"decision": "decline"}));
+        assert_eq!(
+            approval_permissions(&p),
+            json!({"fileSystem": {"read": ["/a"], "write": ["/b"]}, "network": true})
+        );
+        assert_eq!(
+            approval_reply("item/commandExecution/requestApproval", &p, "decline"),
+            json!({"decision": "decline"})
+        );
         assert_eq!(
             approval_reply("item/permissions/requestApproval", &p, "decline"),
             json!({"permissions": {}, "scope": "turn"})
         );
-        assert_eq!(approval_reply("execCommandApproval", &p, "accept"), json!({"decision": "approved"}));
-        assert_eq!(command_text(&json!({"command": ["git", "status"]})), json!("git status"));
+        assert_eq!(
+            approval_reply("execCommandApproval", &p, "accept"),
+            json!({"decision": "approved"})
+        );
+        assert_eq!(
+            command_text(&json!({"command": ["git", "status"]})),
+            json!("git status")
+        );
     }
 
     #[test]
     fn tool_lines() {
-        assert_eq!(tool_line(&json!({"type":"commandExecution","command":"ls -la"})).unwrap(), "shell ls -la");
+        assert_eq!(
+            tool_line(&json!({"type":"commandExecution","command":"ls -la"})).unwrap(),
+            "shell ls -la"
+        );
         let v = json!({"type":"fileChange","changes":[{"path":"a.rs"},{"path":"b.rs"}]});
         assert_eq!(tool_line(&v).unwrap(), "edit a.rs, b.rs");
         assert!(tool_line(&json!({"type":"agentMessage"})).is_none());
@@ -439,7 +545,10 @@ mod tests {
         let mut t = Turn::default();
         let mut out = Vec::new();
         let mut sink = |e: Ev| out.push(e);
-        t.note(&json!({"method":"item/agentMessage/delta","params":{"itemId":"1","delta":"Oi"}}), &mut sink);
+        t.note(
+            &json!({"method":"item/agentMessage/delta","params":{"itemId":"1","delta":"Oi"}}),
+            &mut sink,
+        );
         t.note(&json!({"method":"item/completed","params":{"item":{"type":"agentMessage","id":"1","text":"Oi"}}}), &mut sink);
         t.note(&json!({"method":"item/completed","params":{"item":{"type":"agentMessage","id":"2","text":"Tchau"}}}), &mut sink);
         t.note(&json!({"method":"turn/completed","params":{"turn":{"status":"completed","error":null}}}), &mut sink);

@@ -27,20 +27,27 @@ const AGENT_INPUT_BLOCK: &str = "\n\n--- input ---\n";
 const DEFAULT_TASK: &str = "Do this step of the workflow with the input below.";
 
 const MISSING: &str = "This workflow no longer exists.";
-const NEWER_STEPS: &str = "This workflow has steps from a newer OpenBot. Update OpenBot to change it.";
-const NODE_UNSUPPORTED: &str = "This version of OpenBot cannot run image, file and message steps yet.";
-const APPROVAL_ALONE: &str = "An approval step cannot run alone. Run the workflow, or run it from this step.";
+const NEWER_STEPS: &str =
+    "This workflow has steps from a newer OpenBot. Update OpenBot to change it.";
+const NODE_UNSUPPORTED: &str =
+    "This version of OpenBot cannot run image, file and message steps yet.";
+const APPROVAL_ALONE: &str =
+    "An approval step cannot run alone. Run the workflow, or run it from this step.";
 const INTERRUPTED: &str = "OpenBot stopped while this step ran. Run it again.";
 const AGENT_MISSING: &str = "Choose an agent for this step.";
 const HANDOFF_FAILED: &str = "OpenBot could not send this step to its agent.";
 const AGENT_STEP_ENDED: &str = "The agent's message for this step was removed before it answered.";
-const AGENT_STEP_STOPPED: &str = "The agent stopped before it answered this step. Run the step again.";
+const AGENT_STEP_STOPPED: &str =
+    "The agent stopped before it answered this step. Run the step again.";
 const CONDITION_UNCLEAR: &str = "The model did not answer yes or no.";
-const CHECK_INVALID: &str = "The check of this step is not valid. Correct it, then run the step again.";
-const SOURCE_NOT_DONE: &str = "A step before this one failed or stopped the last time it ran. Run that step again first.";
+const CHECK_INVALID: &str =
+    "The check of this step is not valid. Correct it, then run the step again.";
+const SOURCE_NOT_DONE: &str =
+    "A step before this one failed or stopped the last time it ran. Run that step again first.";
 const MODEL_FAILED: &str = "The model could not answer. Run the step again.";
 const MODEL_BUSY: &str = "Another model request is running. Run the step again soon.";
-const MEDIA_INPUT_MISSING: &str = "A picture from a step before this one is not available. Run that step again.";
+const MEDIA_INPUT_MISSING: &str =
+    "A picture from a step before this one is not available. Run that step again.";
 const STEP_MISSING: &str = "This step no longer exists.";
 const NODE_MISSING: &str = "This step is not in the workflow.";
 const RUN_MISSING: &str = "This run no longer exists.";
@@ -48,12 +55,16 @@ const NOT_RETRYABLE: &str = "Only a step that failed or stopped can run again.";
 const NO_DECISION: &str = "This step does not wait for a decision.";
 const OUTPUT_PLACE_MISSING: &str = "Choose a messaging place for this output.";
 const OUTPUT_CHANNEL_MISSING: &str = "Choose a channel for this output.";
-const OUTPUT_CHANNEL_FAILED: &str = "OpenBot could not post the result in the channel. Run the step again.";
-const OUTPUT_CONNECTION_OFF: &str = "The messaging connection of this output is off or removed. Choose a place again.";
+const OUTPUT_CHANNEL_FAILED: &str =
+    "OpenBot could not post the result in the channel. Run the step again.";
+const OUTPUT_CONNECTION_OFF: &str =
+    "The messaging connection of this output is off or removed. Choose a place again.";
 const GITHUB_NOT_CONNECTED: &str = "Connect GitHub on the computer that runs this workflow.";
 
 fn answer_invalid(fields: &str) -> String {
-    format!("The answer did not have the fields that this step asks for: {fields}. Run the step again.")
+    format!(
+        "The answer did not have the fields that this step asks for: {fields}. Run the step again."
+    )
 }
 
 // ---- records -------------------------------------------------------------------
@@ -126,7 +137,12 @@ const STEP_SELECT: &str = "SELECT step_id, workflow_id, run_id, node_id, attempt
 
 fn row_run(r: &Row) -> rusqlite::Result<Option<Run>> {
     let text: String = r.get(6)?;
-    let Some(graph) = serde_json::from_str::<Value>(&text).ok().filter(graph::is_graph) else { return Ok(None) };
+    let Some(graph) = serde_json::from_str::<Value>(&text)
+        .ok()
+        .filter(graph::is_graph)
+    else {
+        return Ok(None);
+    };
     Ok(Some(Run {
         id: r.get(0)?,
         workflow_id: r.get(1)?,
@@ -143,7 +159,9 @@ fn row_run(r: &Row) -> rusqlite::Result<Option<Run>> {
 
 fn row_step(r: &Row) -> rusqlite::Result<Step> {
     let json = |i: usize| -> rusqlite::Result<Value> {
-        Ok(r.get::<_, Option<String>>(i)?.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null))
+        Ok(r.get::<_, Option<String>>(i)?
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or(Value::Null))
     };
     let branch: Option<String> = r.get(13)?;
     Ok(Step {
@@ -172,12 +190,20 @@ fn sql<T>(r: rusqlite::Result<T>) -> Res<T> {
 }
 
 fn steps_where(db: &Connection, clause: &str, args: &[&dyn rusqlite::ToSql]) -> Vec<Step> {
-    let Ok(mut st) = db.prepare(&format!("{STEP_SELECT} {clause}")) else { return Vec::new() };
-    st.query_map(args, row_step).map(|rows| rows.filter_map(Result::ok).collect()).unwrap_or_default()
+    let Ok(mut st) = db.prepare(&format!("{STEP_SELECT} {clause}")) else {
+        return Vec::new();
+    };
+    st.query_map(args, row_step)
+        .map(|rows| rows.filter_map(Result::ok).collect())
+        .unwrap_or_default()
 }
 
 fn get_run(db: &Connection, id: &str) -> Option<Run> {
-    db.query_row(&format!("{RUN_SELECT} WHERE run_id = ?1"), [id], row_run).optional().ok().flatten().flatten()
+    db.query_row(&format!("{RUN_SELECT} WHERE run_id = ?1"), [id], row_run)
+        .optional()
+        .ok()
+        .flatten()
+        .flatten()
 }
 
 fn get_step(db: &Connection, id: &str) -> Option<Step> {
@@ -185,7 +211,11 @@ fn get_step(db: &Connection, id: &str) -> Option<Step> {
 }
 
 fn run_steps(db: &Connection, run_id: &str) -> Vec<Step> {
-    steps_where(db, "WHERE run_id = ?1 ORDER BY created_at, attempt, step_id", &[&run_id])
+    steps_where(
+        db,
+        "WHERE run_id = ?1 ORDER BY created_at, attempt, step_id",
+        &[&run_id],
+    )
 }
 
 fn open_runs(db: &Connection) -> Vec<Run> {
@@ -194,7 +224,9 @@ fn open_runs(db: &Connection) -> Vec<Run> {
     )) else {
         return Vec::new();
     };
-    st.query_map([], row_run).map(|rows| rows.filter_map(|r| r.ok().flatten()).collect()).unwrap_or_default()
+    st.query_map([], row_run)
+        .map(|rows| rows.filter_map(|r| r.ok().flatten()).collect())
+        .unwrap_or_default()
 }
 
 fn unreadable_open_runs(db: &Connection) -> HashSet<String> {
@@ -204,7 +236,11 @@ fn unreadable_open_runs(db: &Connection) -> HashSet<String> {
     st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
         .map(|rows| {
             rows.filter_map(Result::ok)
-                .filter(|(_, g)| !serde_json::from_str::<Value>(g).ok().is_some_and(|g| graph::is_graph(&g)))
+                .filter(|(_, g)| {
+                    !serde_json::from_str::<Value>(g)
+                        .ok()
+                        .is_some_and(|g| graph::is_graph(&g))
+                })
                 .map(|(id, _)| id)
                 .collect()
         })
@@ -239,7 +275,10 @@ fn latest_settled(db: &Connection, workflow_id: &str) -> Latest {
 fn latest_steps(db: &Connection, run_id: &str) -> Latest {
     let mut latest = Latest::new();
     for step in run_steps(db, run_id) {
-        if latest.get(&step.node_id).is_none_or(|c| step.attempt >= c.attempt) {
+        if latest
+            .get(&step.node_id)
+            .is_none_or(|c| step.attempt >= c.attempt)
+        {
             latest.insert(step.node_id.clone(), step);
         }
     }
@@ -260,7 +299,12 @@ struct NewRun<'a> {
 
 /// `startRun`: the run with this idempotency key, else a new one; `created` runs inside the same
 /// transaction.
-fn start_run(db: &Connection, input: &NewRun, now: i64, created: impl FnOnce(&Connection, &Run) -> Res<()>) -> Res<(Run, bool)> {
+fn start_run(
+    db: &Connection,
+    input: &NewRun,
+    now: i64,
+    created: impl FnOnce(&Connection, &Run) -> Res<()>,
+) -> Res<(Run, bool)> {
     let tx = sql(db.unchecked_transaction())?;
     let existing: Option<String> = sql(tx
         .query_row(
@@ -407,15 +451,30 @@ struct End {
 }
 
 fn done(output: impl Into<String>) -> End {
-    End { status: "done", output: Some(output.into()), branch: None, error: None }
+    End {
+        status: "done",
+        output: Some(output.into()),
+        branch: None,
+        error: None,
+    }
 }
 
 fn failed(error: impl Into<String>) -> End {
-    End { status: "failed", output: None, branch: None, error: Some(error.into()) }
+    End {
+        status: "failed",
+        output: None,
+        branch: None,
+        error: Some(error.into()),
+    }
 }
 
 fn stopped(error: Option<String>) -> End {
-    End { status: "stopped", output: None, branch: None, error }
+    End {
+        status: "stopped",
+        output: None,
+        branch: None,
+        error,
+    }
 }
 
 fn settle_step(db: &Connection, step_id: &str, end: &End, now: i64) -> bool {
@@ -440,15 +499,29 @@ fn await_approval(db: &Connection, step_id: &str, now: i64) -> bool {
 }
 
 fn record_used_settings(db: &Connection, step_id: &str, used: &Map<String, Value>) {
-    let Some(mut settings) = get_step(db, step_id).map(|s| s.settings).filter(Value::is_object) else { return };
+    let Some(mut settings) = get_step(db, step_id)
+        .map(|s| s.settings)
+        .filter(Value::is_object)
+    else {
+        return;
+    };
     for (k, v) in used {
         settings[k] = v.clone();
     }
-    let _ = db.execute("UPDATE workflow_steps SET settings_json = ?1 WHERE step_id = ?2", params![settings.to_string(), step_id]);
+    let _ = db.execute(
+        "UPDATE workflow_steps SET settings_json = ?1 WHERE step_id = ?2",
+        params![settings.to_string(), step_id],
+    );
 }
 
 /// `addRunVersion`: a version for the graph a run used, unless the newest one already is it.
-fn add_run_version(db: &Connection, workflow_id: &str, revision: i64, g: &Value, now: i64) -> Res<()> {
+fn add_run_version(
+    db: &Connection,
+    workflow_id: &str,
+    revision: i64,
+    g: &Value,
+    now: i64,
+) -> Res<()> {
     let newest: Option<i64> = sql(db
         .query_row(
             "SELECT graph_revision FROM workflow_versions WHERE workflow_id = ?1 ORDER BY created_at DESC, version_id DESC LIMIT 1",
@@ -504,10 +577,15 @@ fn find_node<'a>(g: &'a Value, id: &str) -> Option<&'a Value> {
     graph::nodes(g).iter().find(|n| node_id(n) == id)
 }
 
-fn edges_by<'a>(list: impl IntoIterator<Item = &'a Edge>, from: bool) -> HashMap<&'a str, Vec<&'a Edge>> {
+fn edges_by<'a>(
+    list: impl IntoIterator<Item = &'a Edge>,
+    from: bool,
+) -> HashMap<&'a str, Vec<&'a Edge>> {
     let mut map: HashMap<&str, Vec<&Edge>> = HashMap::new();
     for e in list {
-        map.entry(if from { e.from.as_str() } else { e.to.as_str() }).or_default().push(e);
+        map.entry(if from { e.from.as_str() } else { e.to.as_str() })
+            .or_default()
+            .push(e);
     }
     map
 }
@@ -542,13 +620,20 @@ fn loop_edges(g: &Value, es: &[Edge]) -> HashSet<String> {
             (node_id(n).to_string(), at)
         })
         .collect();
-    let mut loops: HashSet<String> = es.iter().filter(|e| e.from == e.to).map(|e| e.id.clone()).collect();
+    let mut loops: HashSet<String> = es
+        .iter()
+        .filter(|e| e.from == e.to)
+        .map(|e| e.id.clone())
+        .collect();
     let next = edges_by(es, true);
     let entered: HashSet<&str> = es.iter().map(|e| e.to.as_str()).collect();
     let mut order: HashMap<String, usize> = HashMap::new();
     let mut open: HashSet<String> = HashSet::new();
     let mut cyclic = false;
-    let starts = nodes.iter().filter(|(id, _)| !entered.contains(id.as_str())).chain(nodes.iter().filter(|(id, _)| entered.contains(id.as_str())));
+    let starts = nodes
+        .iter()
+        .filter(|(id, _)| !entered.contains(id.as_str()))
+        .chain(nodes.iter().filter(|(id, _)| entered.contains(id.as_str())));
     for (start, _) in starts {
         if order.contains_key(start) {
             continue;
@@ -577,7 +662,8 @@ fn loop_edges(g: &Value, es: &[Edge]) -> HashSet<String> {
     if !cyclic {
         return loops;
     }
-    let place: HashMap<&str, Option<(f64, f64)>> = nodes.iter().map(|(id, at)| (id.as_str(), *at)).collect();
+    let place: HashMap<&str, Option<(f64, f64)>> =
+        nodes.iter().map(|(id, at)| (id.as_str(), *at)).collect();
     let into = edges_by(es, false);
     let rank = |id: &str| order.get(id).map_or(f64::INFINITY, |&n| n as f64);
     let first_reached = |ids: &[String]| -> String {
@@ -590,20 +676,38 @@ fn loop_edges(g: &Value, es: &[Edge]) -> HashSet<String> {
         best
     };
     let top_left = |ids: &[String]| -> Vec<String> {
-        let placed: Vec<(&String, (f64, f64))> = ids.iter().filter_map(|id| place.get(id.as_str()).copied().flatten().map(|at| (id, at))).collect();
+        let placed: Vec<(&String, (f64, f64))> = ids
+            .iter()
+            .filter_map(|id| place.get(id.as_str()).copied().flatten().map(|at| (id, at)))
+            .collect();
         if placed.len() < ids.len() {
             return ids.to_vec();
         }
-        let x = placed.iter().map(|(_, at)| at.0).fold(f64::INFINITY, f64::min);
+        let x = placed
+            .iter()
+            .map(|(_, at)| at.0)
+            .fold(f64::INFINITY, f64::min);
         let left: Vec<_> = placed.iter().filter(|(_, at)| at.0 == x).collect();
-        let y = left.iter().map(|(_, at)| at.1).fold(f64::INFINITY, f64::min);
-        left.iter().filter(|(_, at)| at.1 == y).map(|(id, _)| (*id).clone()).collect()
+        let y = left
+            .iter()
+            .map(|(_, at)| at.1)
+            .fold(f64::INFINITY, f64::min);
+        left.iter()
+            .filter(|(_, at)| at.1 == y)
+            .map(|(id, _)| (*id).clone())
+            .collect()
     };
     let mut pending: Vec<Vec<String>> = vec![nodes.iter().map(|(id, _)| id.clone()).collect()];
     while let Some(group) = pending.pop() {
         let members: HashSet<&str> = group.iter().map(String::as_str).collect();
-        let inside: Vec<&Edge> =
-            es.iter().filter(|e| members.contains(e.from.as_str()) && members.contains(e.to.as_str()) && !loops.contains(&e.id)).collect();
+        let inside: Vec<&Edge> = es
+            .iter()
+            .filter(|e| {
+                members.contains(e.from.as_str())
+                    && members.contains(e.to.as_str())
+                    && !loops.contains(&e.id)
+            })
+            .collect();
         let next = edges_by(inside.iter().copied(), true);
         let back = edges_by(inside.iter().copied(), false);
         let mut placed: HashSet<String> = HashSet::new();
@@ -613,7 +717,10 @@ fn loop_edges(g: &Value, es: &[Edge]) -> HashSet<String> {
                 continue;
             }
             let behind: HashSet<String> = reached_by(id, &back, false).into_iter().collect();
-            let found: Vec<String> = reached_by(id, &next, true).into_iter().filter(|each| behind.contains(each)).collect();
+            let found: Vec<String> = reached_by(id, &next, true)
+                .into_iter()
+                .filter(|each| behind.contains(each))
+                .collect();
             placed.extend(found.iter().cloned());
             if found.len() > 1 {
                 groups.push(found);
@@ -623,10 +730,17 @@ fn loop_edges(g: &Value, es: &[Edge]) -> HashSet<String> {
             let set: HashSet<&str> = found.iter().map(String::as_str).collect();
             let entries: Vec<String> = found
                 .iter()
-                .filter(|id| into.get(id.as_str()).is_some_and(|l| l.iter().any(|e| !set.contains(e.from.as_str()))))
+                .filter(|id| {
+                    into.get(id.as_str())
+                        .is_some_and(|l| l.iter().any(|e| !set.contains(e.from.as_str())))
+                })
                 .cloned()
                 .collect();
-            let start = if entries.is_empty() { first_reached(&found) } else { first_reached(&top_left(&entries)) };
+            let start = if entries.is_empty() {
+                first_reached(&found)
+            } else {
+                first_reached(&top_left(&entries))
+            };
             for e in &inside {
                 if e.to == start && set.contains(e.from.as_str()) {
                     loops.insert(e.id.clone());
@@ -640,14 +754,22 @@ fn loop_edges(g: &Value, es: &[Edge]) -> HashSet<String> {
 
 /// `graphOrder`.
 fn graph_order(g: &Value, forward: &[&Edge], scope: &HashSet<String>) -> Vec<String> {
-    let inside: Vec<&Edge> = forward.iter().copied().filter(|e| scope.contains(&e.from) && scope.contains(&e.to)).collect();
+    let inside: Vec<&Edge> = forward
+        .iter()
+        .copied()
+        .filter(|e| scope.contains(&e.from) && scope.contains(&e.to))
+        .collect();
     let mut remaining: HashMap<String, i64> = scope.iter().map(|id| (id.clone(), 0)).collect();
     for e in &inside {
         *remaining.entry(e.to.clone()).or_insert(0) += 1;
     }
     let next = edges_by(inside.iter().copied(), true);
-    let mut ready: VecDeque<String> =
-        graph::nodes(g).iter().map(node_id).filter(|id| remaining.get(*id) == Some(&0)).map(String::from).collect();
+    let mut ready: VecDeque<String> = graph::nodes(g)
+        .iter()
+        .map(node_id)
+        .filter(|id| remaining.get(*id) == Some(&0))
+        .map(String::from)
+        .collect();
     let mut order = Vec::new();
     while let Some(id) = ready.pop_front() {
         for e in next.get(id.as_str()).into_iter().flatten() {
@@ -663,10 +785,21 @@ fn graph_order(g: &Value, forward: &[&Edge], scope: &HashSet<String>) -> Vec<Str
 }
 
 /// `runScope`: the steps a run reaches, and the done ones it reuses.
-fn run_scope(g: &Value, trigger: Option<&str>, from: Option<&str>, answered: &HashSet<String>) -> (HashSet<String>, Vec<String>) {
-    let steps: HashMap<&str, &Value> = graph::nodes(g).iter().filter(|n| is_step_kind(kind(n))).map(|n| (node_id(n), n)).collect();
+fn run_scope(
+    g: &Value,
+    trigger: Option<&str>,
+    from: Option<&str>,
+    answered: &HashSet<String>,
+) -> (HashSet<String>, Vec<String>) {
+    let steps: HashMap<&str, &Value> = graph::nodes(g)
+        .iter()
+        .filter(|n| is_step_kind(kind(n)))
+        .map(|n| (node_id(n), n))
+        .collect();
     let all = || steps.keys().map(|s| s.to_string()).collect::<HashSet<_>>();
-    let Some(origin) = trigger.or(from).filter(|o| steps.contains_key(o)) else { return (all(), Vec::new()) };
+    let Some(origin) = trigger.or(from).filter(|o| steps.contains_key(o)) else {
+        return (all(), Vec::new());
+    };
     let es = edges(g);
     let loops = loop_edges(g, &es);
     let forward: Vec<&Edge> = es.iter().filter(|e| !loops.contains(&e.id)).collect();
@@ -677,12 +810,22 @@ fn run_scope(g: &Value, trigger: Option<&str>, from: Option<&str>, answered: &Ha
     let mut reused: HashSet<String> = if from.is_none() {
         HashSet::new()
     } else {
-        after.iter().filter(|id| !ahead.contains(*id) && answered.contains(*id)).cloned().collect()
+        after
+            .iter()
+            .filter(|id| !ahead.contains(*id) && answered.contains(*id))
+            .cloned()
+            .collect()
     };
-    let mut pending: Vec<String> = after.iter().filter(|id| !reused.contains(*id)).cloned().collect();
+    let mut pending: Vec<String> = after
+        .iter()
+        .filter(|id| !reused.contains(*id))
+        .cloned()
+        .collect();
     while let Some(id) = pending.pop() {
         for e in before.get(id.as_str()).into_iter().flatten() {
-            let Some(source) = steps.get(e.from.as_str()) else { continue };
+            let Some(source) = steps.get(e.from.as_str()) else {
+                continue;
+            };
             if nodes.contains(&e.from) || (trigger.is_some() && kind(source) == "trigger") {
                 continue;
             }
@@ -706,18 +849,53 @@ fn runtime_fields(node: &Value) -> Value {
         "llm" => &["provider", "model", "effort", "prompt", "system", "answer"],
         "agent" => &["agentId", "task", "answer"],
         "image" => &[
-            "media", "model", "account", "prompt", "aspect", "width", "height", "background", "duration", "resolution", "firstFrame",
-            "lastFrame", "voice", "options",
+            "media",
+            "model",
+            "account",
+            "prompt",
+            "aspect",
+            "width",
+            "height",
+            "background",
+            "duration",
+            "resolution",
+            "firstFrame",
+            "lastFrame",
+            "voice",
+            "options",
         ],
         "trigger" => &[
-            "trigger", "timezone", "repositories", "event", "filters", "labels", "titleText", "branch", "connectionId", "placeId", "roles",
-            "text", "answer",
+            "trigger",
+            "timezone",
+            "repositories",
+            "event",
+            "filters",
+            "labels",
+            "titleText",
+            "branch",
+            "connectionId",
+            "placeId",
+            "roles",
+            "text",
+            "answer",
         ],
         "condition" => &["rule", "provider", "model", "effort", "check"],
         "approval" => &["question"],
         "output" => &[
-            "target", "connectionId", "placeId", "channelId", "repository", "item", "action", "labels", "labelsFrom", "person", "reason",
-            "title", "message", "emoji",
+            "target",
+            "connectionId",
+            "placeId",
+            "channelId",
+            "repository",
+            "item",
+            "action",
+            "labels",
+            "labelsFrom",
+            "person",
+            "reason",
+            "title",
+            "message",
+            "emoji",
         ],
         _ => &[],
     };
@@ -735,13 +913,18 @@ fn runtime_fields(node: &Value) -> Value {
 }
 
 fn reads_of(node: &Value, g: &Value) -> String {
-    let inputs: Vec<Value> =
-        edges(g).iter().filter(|e| e.to == node_id(node)).map(|e| json!([e.from, e.kind, e.branch])).collect();
+    let inputs: Vec<Value> = edges(g)
+        .iter()
+        .filter(|e| e.to == node_id(node))
+        .map(|e| json!([e.from, e.kind, e.branch]))
+        .collect();
     json!([runtime_fields(node), inputs]).to_string()
 }
 
 fn node_changed(id: &str, earlier: &Value, current: &Value) -> bool {
-    let (Some(before), Some(now)) = (find_node(earlier, id), find_node(current, id)) else { return true };
+    let (Some(before), Some(now)) = (find_node(earlier, id), find_node(current, id)) else {
+        return true;
+    };
     if kind(before) != kind(now) {
         return true;
     }
@@ -749,7 +932,11 @@ fn node_changed(id: &str, earlier: &Value, current: &Value) -> bool {
 }
 
 /// `currentAnswers`: the earlier answers that a change of the graph did not make stale.
-fn current_answers(g: &Value, answered: Latest, mut ran_with: impl FnMut(&Step) -> Option<Value>) -> Latest {
+fn current_answers(
+    g: &Value,
+    answered: Latest,
+    mut ran_with: impl FnMut(&Step) -> Option<Value>,
+) -> Latest {
     let changed: Vec<String> = answered
         .values()
         .filter(|s| ran_with(s).is_some_and(|earlier| node_changed(&s.node_id, &earlier, g)))
@@ -759,7 +946,10 @@ fn current_answers(g: &Value, answered: Latest, mut ran_with: impl FnMut(&Step) 
     let loops = loop_edges(g, &es);
     let next = edges_by(es.iter().filter(|e| !loops.contains(&e.id)), true);
     let stale: HashSet<String> = changed.iter().flat_map(|id| reach(id, &next)).collect();
-    answered.into_iter().filter(|(id, _)| !stale.contains(id)).collect()
+    answered
+        .into_iter()
+        .filter(|(id, _)| !stale.contains(id))
+        .collect()
 }
 
 fn unsupported_node(node: &Value) -> bool {
@@ -776,7 +966,10 @@ fn walk_key(g: &Value, reached: &HashSet<String>) -> String {
         .iter()
         .filter(|n| is_step_kind(kind(n)) && reached.contains(node_id(n)))
         .map(|n| {
-            let answer = n["fields"][answers::ANSWER_FIELD].as_str().map_or_else(|| value_join(&n["fields"][answers::ANSWER_FIELD]), String::from);
+            let answer = n["fields"][answers::ANSWER_FIELD].as_str().map_or_else(
+                || value_join(&n["fields"][answers::ANSWER_FIELD]),
+                String::from,
+            );
             [node_id(n), kind(n), &answer].join("\u{0}")
         })
         .collect();
@@ -784,7 +977,15 @@ fn walk_key(g: &Value, reached: &HashSet<String>) -> String {
     let mut es: Vec<String> = edges(g)
         .iter()
         .filter(|e| reached.contains(&e.from) || reached.contains(&e.to))
-        .map(|e| [e.from.as_str(), &e.to, &e.kind, e.branch.as_deref().unwrap_or("")].join("\u{0}"))
+        .map(|e| {
+            [
+                e.from.as_str(),
+                &e.to,
+                &e.kind,
+                e.branch.as_deref().unwrap_or(""),
+            ]
+            .join("\u{0}")
+        })
         .collect();
     es.sort();
     json!([nodes, es]).to_string()
@@ -795,7 +996,9 @@ fn value_join(v: &Value) -> String {
         Value::Null => String::new(),
         Value::Array(items) => items.iter().map(value_join).collect::<Vec<_>>().join(","),
         Value::Number(n) => answers::number_text(n.as_f64().unwrap_or(0.0)),
-        other => other.as_str().map_or_else(|| other.to_string(), String::from),
+        other => other
+            .as_str()
+            .map_or_else(|| other.to_string(), String::from),
     }
 }
 
@@ -816,7 +1019,14 @@ fn with_error(text: &str, error: Option<&str>) -> String {
         return text.to_string();
     }
     let chars: Vec<char> = clean.chars().collect();
-    let quoted = if chars.len() > MISSING_ERROR_LIMIT { format!("{}…", chars[..MISSING_ERROR_LIMIT].iter().collect::<String>()) } else { clean.to_string() };
+    let quoted = if chars.len() > MISSING_ERROR_LIMIT {
+        format!(
+            "{}…",
+            chars[..MISSING_ERROR_LIMIT].iter().collect::<String>()
+        )
+    } else {
+        clean.to_string()
+    };
     format!("{text} Error: {quoted}")
 }
 
@@ -832,30 +1042,50 @@ struct Reasons<'a> {
 
 fn missing_answer(source: &Step, r: &Reasons, seen: &mut HashSet<String>) -> Option<String> {
     match source.status.as_str() {
-        "failed" => return Some(with_error("No answer: this step failed.", source.error.as_deref())),
-        "stopped" => return Some(with_error("No answer: this step was stopped.", source.error.as_deref())),
+        "failed" => {
+            return Some(with_error(
+                "No answer: this step failed.",
+                source.error.as_deref(),
+            ));
+        }
+        "stopped" => {
+            return Some(with_error(
+                "No answer: this step was stopped.",
+                source.error.as_deref(),
+            ));
+        }
         "skipped" if !seen.contains(&source.node_id) => {}
         _ => return None,
     }
     seen.insert(source.node_id.clone());
     for e in r.before.get(source.node_id.as_str()).into_iter().flatten() {
-        let Some(earlier) = r.latest.get(&e.from) else { continue };
+        let Some(earlier) = r.latest.get(&e.from) else {
+            continue;
+        };
         if r.loops.contains(&e.id) || earlier.status == "done" {
             continue;
         }
         if let Some(reason) = missing_answer(earlier, r, seen) {
-            return Some(reason.replacen("No answer: this step", "No answer: a step before this one", 1));
+            return Some(reason.replacen(
+                "No answer: this step",
+                "No answer: a step before this one",
+                1,
+            ));
         }
     }
     None
 }
 
 fn is_join(kind: Option<&str>, all: &[&Edge], loops: &HashSet<String>) -> bool {
-    matches!(kind, Some("llm" | "agent")) && all.iter().filter(|e| !loops.contains(&e.id)).count() > 1
+    matches!(kind, Some("llm" | "agent"))
+        && all.iter().filter(|e| !loops.contains(&e.id)).count() > 1
 }
 
 fn text_edges<'a>(kinds: &HashMap<&str, &str>, list: &[&'a Edge]) -> Vec<&'a Edge> {
-    list.iter().copied().filter(|e| !matches!(kinds.get(e.from.as_str()), Some(&("image" | "asset")))).collect()
+    list.iter()
+        .copied()
+        .filter(|e| !matches!(kinds.get(e.from.as_str()), Some(&("image" | "asset"))))
+        .collect()
 }
 
 fn edge_inputs(join: bool, list: &[&Edge], r: &Reasons) -> Vec<String> {
@@ -884,8 +1114,15 @@ fn next_actions(g: &Value, scope: &HashSet<String>, latest: &Latest) -> Vec<Acti
     let loops = loop_edges(g, &es);
     let forward: Vec<&Edge> = es.iter().filter(|e| !loops.contains(&e.id)).collect();
     let before = edges_by(&es, false);
-    let kinds: HashMap<&str, &str> = graph::nodes(g).iter().map(|n| (node_id(n), kind(n))).collect();
-    let reasons = Reasons { before: &before, loops: &loops, latest };
+    let kinds: HashMap<&str, &str> = graph::nodes(g)
+        .iter()
+        .map(|n| (node_id(n), kind(n)))
+        .collect();
+    let reasons = Reasons {
+        before: &before,
+        loops: &loops,
+        latest,
+    };
     let mut due: HashSet<String> = HashSet::new();
     let mut this_round: HashSet<String> = HashSet::new();
     let mut actions = Vec::new();
@@ -895,13 +1132,31 @@ fn next_actions(g: &Value, scope: &HashSet<String>, latest: &Latest) -> Vec<Acti
             continue;
         }
         let all: Vec<&Edge> = before.get(id.as_str()).cloned().unwrap_or_default();
-        let inside: Vec<&Edge> = all.iter().copied().filter(|e| scope.contains(&e.from)).collect();
-        let ahead: Vec<&Edge> = inside.iter().copied().filter(|e| !loops.contains(&e.id)).collect();
-        let back: Vec<&Edge> = inside.iter().copied().filter(|e| loops.contains(&e.id)).collect();
-        let newer = |e: &Edge| latest.get(&e.from).is_some_and(|s| current.is_none_or(|c| s.sequence > c.sequence));
+        let inside: Vec<&Edge> = all
+            .iter()
+            .copied()
+            .filter(|e| scope.contains(&e.from))
+            .collect();
+        let ahead: Vec<&Edge> = inside
+            .iter()
+            .copied()
+            .filter(|e| !loops.contains(&e.id))
+            .collect();
+        let back: Vec<&Edge> = inside
+            .iter()
+            .copied()
+            .filter(|e| loops.contains(&e.id))
+            .collect();
+        let newer = |e: &Edge| {
+            latest
+                .get(&e.from)
+                .is_some_and(|s| current.is_none_or(|c| s.sequence > c.sequence))
+        };
         let fresh = |e: &Edge| latest.get(&e.from).is_some_and(|s| edge_active(e, s)) && newer(e);
         let next_pass = back.iter().any(|e| fresh(e));
-        let input_changes = ahead.iter().any(|e| newer(e) || this_round.contains(&e.from));
+        let input_changes = ahead
+            .iter()
+            .any(|e| newer(e) || this_round.contains(&e.from));
         if current.is_some() && !next_pass && !input_changes {
             continue;
         }
@@ -909,7 +1164,10 @@ fn next_actions(g: &Value, scope: &HashSet<String>, latest: &Latest) -> Vec<Acti
         if current.is_none() || input_changes {
             this_round.insert(id.clone());
         }
-        if ahead.iter().any(|e| due.contains(&e.from) || latest.get(&e.from).is_none_or(Step::open)) {
+        if ahead
+            .iter()
+            .any(|e| due.contains(&e.from) || latest.get(&e.from).is_none_or(Step::open))
+        {
             continue;
         }
         let outside = all.len() > inside.len();
@@ -930,26 +1188,51 @@ fn solo_inputs(g: &Value, id: &str, answered: &Latest) -> Vec<String> {
     let es = edges(g);
     let loops = loop_edges(g, &es);
     let before = edges_by(&es, false);
-    let kinds: HashMap<&str, &str> = graph::nodes(g).iter().map(|n| (node_id(n), kind(n))).collect();
+    let kinds: HashMap<&str, &str> = graph::nodes(g)
+        .iter()
+        .map(|n| (node_id(n), kind(n)))
+        .collect();
     let all: Vec<&Edge> = before.get(id).cloned().unwrap_or_default();
-    let reasons = Reasons { before: &before, loops: &loops, latest: answered };
-    edge_inputs(is_join(kinds.get(id).copied(), &all, &loops), &text_edges(&kinds, &all), &reasons)
+    let reasons = Reasons {
+        before: &before,
+        loops: &loops,
+        latest: answered,
+    };
+    edge_inputs(
+        is_join(kinds.get(id).copied(), &all, &loops),
+        &text_edges(&kinds, &all),
+        &reasons,
+    )
 }
 
 /// `endedWithoutAnswer`.
 fn ended_without_answer(g: &Value, id: &str, latest: &Latest) -> bool {
-    let Some(source) = latest.get(id) else { return false };
+    let Some(source) = latest.get(id) else {
+        return false;
+    };
     let es = edges(g);
     let loops = loop_edges(g, &es);
     let before = edges_by(&es, false);
-    missing_answer(source, &Reasons { before: &before, loops: &loops, latest }, &mut HashSet::new()).is_some()
+    missing_answer(
+        source,
+        &Reasons {
+            before: &before,
+            loops: &loops,
+            latest,
+        },
+        &mut HashSet::new(),
+    )
+    .is_some()
 }
 
 /// `edgeFile`: the file a picture or file step gives.
 fn edge_file(node: Option<&Value>, latest: &Latest) -> Option<(String, String)> {
     let node = node?;
     match kind(node) {
-        "asset" => node["fields"]["fileId"].as_str().filter(|f| !f.is_empty()).map(|f| (node_id(node).into(), f.into())),
+        "asset" => node["fields"]["fileId"]
+            .as_str()
+            .filter(|f| !f.is_empty())
+            .map(|f| (node_id(node).into(), f.into())),
         "image" => latest
             .get(node_id(node))
             .filter(|s| s.status == "done")
@@ -975,7 +1258,10 @@ fn agent_file_inputs(g: &Value, id: &str, latest: &Latest) -> Vec<String> {
 /// `mediaInputs` for a model step: the pictures connected to it.
 fn media_inputs(g: &Value, id: &str, latest: &Latest) -> Vec<String> {
     let mut files: Vec<String> = Vec::new();
-    for e in edges(g).iter().filter(|e| e.to == id && (e.kind == "image" || e.kind == "file")) {
+    for e in edges(g)
+        .iter()
+        .filter(|e| e.to == id && (e.kind == "image" || e.kind == "file"))
+    {
         if let Some((_, file)) = edge_file(find_node(g, &e.from), latest) {
             if !files.contains(&file) {
                 files.push(file);
@@ -1006,11 +1292,20 @@ fn field_text<'a>(node: &'a Value, name: &str) -> &'a str {
 
 /// `inputText`.
 fn input_text(inputs: &[String]) -> String {
-    let parts: Vec<&str> = inputs.iter().map(|i| js_trim(i)).filter(|i| !i.is_empty()).collect();
+    let parts: Vec<&str> = inputs
+        .iter()
+        .map(|i| js_trim(i))
+        .filter(|i| !i.is_empty())
+        .collect();
     let text = if parts.len() <= 1 {
         parts.first().map(|s| s.to_string()).unwrap_or_default()
     } else {
-        parts.iter().enumerate().map(|(i, p)| format!("Input {}:\n\n{p}", i + 1)).collect::<Vec<_>>().join("\n\n")
+        parts
+            .iter()
+            .enumerate()
+            .map(|(i, p)| format!("Input {}:\n\n{p}", i + 1))
+            .collect::<Vec<_>>()
+            .join("\n\n")
     };
     utf16_prefix(&text, INPUT_LIMIT)
 }
@@ -1034,14 +1329,30 @@ fn utf16_prefix(text: &str, units: usize) -> String {
 /// `agentStepText`.
 fn agent_step_text(title: &str, task: &str, input: &str) -> String {
     let task = js_trim(task);
-    let text = format!("The workflow \"{title}\" gives you one step.\n\n{}", if task.is_empty() { DEFAULT_TASK } else { task });
-    if input.is_empty() { text } else { format!("{text}{AGENT_INPUT_BLOCK}{input}") }
+    let text = format!(
+        "The workflow \"{title}\" gives you one step.\n\n{}",
+        if task.is_empty() { DEFAULT_TASK } else { task }
+    );
+    if input.is_empty() {
+        text
+    } else {
+        format!("{text}{AGENT_INPUT_BLOCK}{input}")
+    }
 }
 
 /// `modelStepPrompt`.
 fn model_step_prompt(system: &str, prompt: &str, input: &str) -> String {
-    let block = if input.is_empty() { String::new() } else { format!("--- input ---\n{input}") };
-    [js_trim(system), js_trim(prompt), &block].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join("\n\n")
+    let block = if input.is_empty() {
+        String::new()
+    } else {
+        format!("--- input ---\n{input}")
+    };
+    [js_trim(system), js_trim(prompt), &block]
+        .iter()
+        .filter(|s| !s.is_empty())
+        .copied()
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 /// `conditionPrompt`.
@@ -1092,7 +1403,12 @@ static GENERATING: Mutex<()> = Mutex::new(());
 static WAKE: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
 
 fn working_cancel(step_id: &str) -> Option<crate::proc::Cancel> {
-    WORKING.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.get(step_id).cloned()
+    WORKING
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()?
+        .get(step_id)
+        .cloned()
 }
 
 fn is_working(step_id: &str) -> bool {
@@ -1125,7 +1441,11 @@ pub fn rearm() {
 fn title_of(ob: &Ob, workflow_id: &str) -> String {
     ob.store
         .db()
-        .query_row("SELECT title FROM workflows WHERE workflow_id = ?1", [workflow_id], |r| r.get(0))
+        .query_row(
+            "SELECT title FROM workflows WHERE workflow_id = ?1",
+            [workflow_id],
+            |r| r.get(0),
+        )
         .unwrap_or_default()
 }
 
@@ -1147,7 +1467,10 @@ fn step_graph(ob: &Ob, step: &Step, run: Option<&Run>) -> Option<(Value, Latest)
     match run {
         Some(run) => Some((run.graph.clone(), latest_steps(&db, &run.id))),
         None => {
-            let g = crate::workflows::detail_value(&db, &step.workflow_id).ok().flatten()?["graph"].clone();
+            let g = crate::workflows::detail_value(&db, &step.workflow_id)
+                .ok()
+                .flatten()?["graph"]
+                .clone();
             Some((g, latest_done(&db, &step.workflow_id)))
         }
     }
@@ -1155,53 +1478,89 @@ fn step_graph(ob: &Ob, step: &Step, run: Option<&Run>) -> Option<(Value, Latest)
 
 fn answer_gap_of(ob: &Ob, step: &Step, node: &Value, run: Option<&Run>) -> Option<String> {
     let (g, latest) = step_graph(ob, step, run)?;
-    let (setup, names) = answers::step_answer_gap(&g, node, |id| ended_without_answer(&g, id, &latest))?;
+    let (setup, names) =
+        answers::step_answer_gap(&g, node, |id| ended_without_answer(&g, id, &latest))?;
     Some(if setup {
-        format!("The answer fields of this workflow have a problem here: {names}. Correct the workflow, then run the step again.")
+        format!(
+            "The answer fields of this workflow have a problem here: {names}. Correct the workflow, then run the step again."
+        )
     } else {
-        format!("These fields have no value, because the step that gives them did not finish: {names}. Run that step again first.")
+        format!(
+            "These fields have no value, because the step that gives them did not finish: {names}. Run that step again first."
+        )
     })
 }
 
-fn template_values_of(ob: &Ob, step: &Step, run: Option<&Run>, reader: &str) -> HashMap<String, String> {
-    step_graph(ob, step, run).map(|(g, latest)| answers::template_values(&g, &step.node_id, &latest, reader)).unwrap_or_default()
+fn template_values_of(
+    ob: &Ob,
+    step: &Step,
+    run: Option<&Run>,
+    reader: &str,
+) -> HashMap<String, String> {
+    step_graph(ob, step, run)
+        .map(|(g, latest)| answers::template_values(&g, &step.node_id, &latest, reader))
+        .unwrap_or_default()
 }
 
 /// `stepInput`: what a step reads.
-fn step_input(ob: &Ob, node: &Value, workflow_id: &str, inputs: &[String], g: &Value, latest: &Latest) -> String {
+fn step_input(
+    ob: &Ob,
+    node: &Value,
+    workflow_id: &str,
+    inputs: &[String],
+    g: &Value,
+    latest: &Latest,
+) -> String {
     let id = node_id(node);
     if kind(node) == "output" {
         let message = field_text(node, "message");
-        let filled = (!js_trim(message).is_empty())
-            .then(|| answers::fill_template(message, &answers::template_values(g, id, latest, "person")));
+        let filled = (!js_trim(message).is_empty()).then(|| {
+            answers::fill_template(message, &answers::template_values(g, id, latest, "person"))
+        });
         if field_text(node, "target") == "github" {
             return filled.unwrap_or_else(|| input_text(inputs));
         }
-        return filled.unwrap_or_else(|| input_text(&answers::readable_inputs(g, id, latest, inputs)));
+        return filled
+            .unwrap_or_else(|| input_text(&answers::readable_inputs(g, id, latest, inputs)));
     }
     let text = input_text(inputs);
     if kind(node) != "agent" {
         return text;
     }
-    let task = answers::fill_template(field_text(node, "task"), &answers::template_values(g, id, latest, "model"));
+    let task = answers::fill_template(
+        field_text(node, "task"),
+        &answers::template_values(g, id, latest, "model"),
+    );
     let fields = answers::fields_of(node);
     let task = if fields.is_empty() {
         task
     } else {
         let t = js_trim(&task);
-        format!("{}\n\n{}", if t.is_empty() { DEFAULT_TASK } else { t }, answers::agent_answer_ask(&fields))
+        format!(
+            "{}\n\n{}",
+            if t.is_empty() { DEFAULT_TASK } else { t },
+            answers::agent_answer_ask(&fields)
+        )
     };
     agent_step_text(&title_of(ob, workflow_id), &task, &text)
 }
 
 /// `triggerOutput`.
 fn trigger_output(ob: &Ob, node: &Value, run: Option<&Run>) -> String {
-    if let Some(payload) = run.and_then(|r| r.payload.clone()).filter(|p| !p.is_empty()) {
+    if let Some(payload) = run
+        .and_then(|r| r.payload.clone())
+        .filter(|p| !p.is_empty())
+    {
         return payload;
     }
-    let Some(run) = run.filter(|_| node["fields"]["trigger"] == "schedule") else { return String::new() };
+    let Some(run) = run.filter(|_| node["fields"]["trigger"] == "schedule") else {
+        return String::new();
+    };
     let zone = graph::node_timezone(node).unwrap_or_else(|| crate::timezone::effective(&ob.store));
-    schedule_output(run.scheduled_for.as_deref().unwrap_or(&run.started_at), &zone)
+    schedule_output(
+        run.scheduled_for.as_deref().unwrap_or(&run.started_at),
+        &zone,
+    )
 }
 
 /// `sendAgentStep`: the step goes to its agent's queue as a routine handoff.
@@ -1210,7 +1569,9 @@ fn send_agent_step(ob: &Ob, step: &Step, run: Option<&Run>) {
         settle(ob, step, failed(AGENT_MISSING));
         return;
     };
-    let files = step_graph(ob, step, run).map(|(g, latest)| agent_file_inputs(&g, &step.node_id, &latest)).unwrap_or_default();
+    let files = step_graph(ob, step, run)
+        .map(|(g, latest)| agent_file_inputs(&g, &step.node_id, &latest))
+        .unwrap_or_default();
     if !files.is_empty() {
         settle(ob, step, failed(MEDIA_INPUT_MISSING));
         return;
@@ -1235,13 +1596,19 @@ fn start_generation(ob: &Ob, step: &Step, node: &Value, run: Option<&Run>) {
     let pictures = if condition {
         Vec::new()
     } else {
-        step_graph(ob, step, run).map(|(g, latest)| media_inputs(&g, &step.node_id, &latest)).unwrap_or_default()
+        step_graph(ob, step, run)
+            .map(|(g, latest)| media_inputs(&g, &step.node_id, &latest))
+            .unwrap_or_default()
     };
     if !pictures.is_empty() {
         settle(ob, step, failed(MEDIA_INPUT_MISSING));
         return;
     }
-    let fields = if condition { Vec::new() } else { answers::fields_of(node) };
+    let fields = if condition {
+        Vec::new()
+    } else {
+        answers::fields_of(node)
+    };
     let prompt = if condition {
         condition_prompt(field_text(node, "rule"), &step.input)
     } else {
@@ -1252,7 +1619,11 @@ fn start_generation(ob: &Ob, step: &Step, node: &Value, run: Option<&Run>) {
             &step.input,
         )
     };
-    let prompt = if fields.is_empty() { prompt } else { format!("{prompt}\n\n{}", answers::model_answer_ask(&fields)) };
+    let prompt = if fields.is_empty() {
+        prompt
+    } else {
+        format!("{prompt}\n\n{}", answers::model_answer_ask(&fields))
+    };
     let provider = node["fields"]["provider"]
         .as_str()
         .filter(|p| crate::providers::PROVIDERS.iter().any(|d| d.id == *p))
@@ -1287,17 +1658,27 @@ fn start_generation(ob: &Ob, step: &Step, node: &Value, run: Option<&Run>) {
             Ok(text) if !fields.is_empty() => match answers::read_answer(&fields, &text) {
                 Ok(output) => done(output),
                 Err(problems) => {
-                    let again = format!("{prompt}\n\n--- your answer ---\n{text}\n\n{}", answers::answer_fix_ask(&fields, &problems));
+                    let again = format!(
+                        "{prompt}\n\n--- your answer ---\n{text}\n\n{}",
+                        answers::answer_fix_ask(&fields, &problems)
+                    );
                     match generated(&again).map(|t| answers::read_answer(&fields, &t)) {
                         Err(e) => failed(e),
                         Ok(Ok(output)) => done(output),
-                        Ok(Err(problems)) => failed(answer_invalid(&answers::problem_list(&problems))),
+                        Ok(Err(problems)) => {
+                            failed(answer_invalid(&answers::problem_list(&problems)))
+                        }
                     }
                 }
             },
             Ok(text) if !condition => done(text),
             Ok(text) => match condition_answer(&text) {
-                Some(branch) => End { status: "done", output: Some(step.input.clone()), branch: Some(branch), error: None },
+                Some(branch) => End {
+                    status: "done",
+                    output: Some(step.input.clone()),
+                    branch: Some(branch),
+                    error: None,
+                },
                 None => failed(CONDITION_UNCLEAR),
             },
         };
@@ -1315,9 +1696,18 @@ fn settle_any(step: &Step, end: End) {
 }
 
 /// `generateWorkflowText`: one answer of a model, without the agent's chat.
-fn generate(provider: &str, model: &str, prompt: &str, cancel: &crate::proc::Cancel) -> Res<String> {
-    let Ok(_one) = GENERATING.try_lock() else { return Err(MODEL_BUSY.into()) };
-    let workspace = crate::paths::root().join(".openrust").join("workflow-model");
+fn generate(
+    provider: &str,
+    model: &str,
+    prompt: &str,
+    cancel: &crate::proc::Cancel,
+) -> Res<String> {
+    let Ok(_one) = GENERATING.try_lock() else {
+        return Err(MODEL_BUSY.into());
+    };
+    let workspace = crate::paths::root()
+        .join(".openrust")
+        .join("workflow-model");
     let agent = crate::store::Agent {
         id: "workflow-model".into(),
         name: "Workflow".into(),
@@ -1334,10 +1724,19 @@ fn generate(provider: &str, model: &str, prompt: &str, cancel: &crate::proc::Can
         position: 0,
         meta: String::new(),
     };
-    let input = crate::providers::TurnInput { agent: &agent, prompt: prompt.to_string(), history: Vec::new(), mcp_exe: None };
+    let input = crate::providers::TurnInput {
+        agent: &agent,
+        prompt: prompt.to_string(),
+        history: Vec::new(),
+        mcp_exe: None,
+    };
     crate::providers::run_turn(&input, &mut |_| {}, cancel).map_err(|e| {
         let e = js_trim(&e).to_string();
-        if e.is_empty() { MODEL_FAILED.to_string() } else { e }
+        if e.is_empty() {
+            MODEL_FAILED.to_string()
+        } else {
+            e
+        }
     })
 }
 
@@ -1362,9 +1761,20 @@ fn execute(ob: &Ob, step: &Step, node: &Value, run: Option<&Run>) {
         "condition" if !js_trim(field_text(node, answers::CHECK_FIELD)).is_empty() => {
             let end = match graph::parse_check(field_text(node, answers::CHECK_FIELD)) {
                 Some(check) => {
-                    let answer = step_graph(ob, step, run).map(|(g, latest)| answers::step_answer(&g, &step.node_id, &latest)).unwrap_or_default();
-                    let branch = if answers::check_passes(&check, &answer) { "yes" } else { "no" };
-                    End { status: "done", output: Some(step.input.clone()), branch: Some(branch), error: None }
+                    let answer = step_graph(ob, step, run)
+                        .map(|(g, latest)| answers::step_answer(&g, &step.node_id, &latest))
+                        .unwrap_or_default();
+                    let branch = if answers::check_passes(&check, &answer) {
+                        "yes"
+                    } else {
+                        "no"
+                    };
+                    End {
+                        status: "done",
+                        output: Some(step.input.clone()),
+                        branch: Some(branch),
+                        error: None,
+                    }
                 }
                 None => failed(CHECK_INVALID),
             };
@@ -1382,8 +1792,17 @@ fn execute(ob: &Ob, step: &Step, node: &Value, run: Option<&Run>) {
         "approval" => {
             if await_approval(&ob.store.db(), &step.id, now_ms()) {
                 changed(ob, &step.workflow_id);
-                let question = answers::fill_template(field_text(node, "question"), &template_values_of(ob, step, run, "person"));
-                notify(ob, "approval", &step.workflow_id, &title_of(ob, &step.workflow_id), &question);
+                let question = answers::fill_template(
+                    field_text(node, "question"),
+                    &template_values_of(ob, step, run, "person"),
+                );
+                notify(
+                    ob,
+                    "approval",
+                    &step.workflow_id,
+                    &title_of(ob, &step.workflow_id),
+                    &question,
+                );
             }
         }
         "output" => send_output(ob, step, node, run),
@@ -1400,7 +1819,8 @@ fn send_output(ob: &Ob, step: &Step, node: &Value, run: Option<&Run>) {
     let empty = js_trim(&step.input).is_empty();
     match field_text(node, "target") {
         "channel" => {
-            if field_text(node, "connectionId").is_empty() || field_text(node, "placeId").is_empty() {
+            if field_text(node, "connectionId").is_empty() || field_text(node, "placeId").is_empty()
+            {
                 settle(ob, step, failed(OUTPUT_PLACE_MISSING));
             } else if empty {
                 settle(ob, step, done(""));
@@ -1430,7 +1850,11 @@ fn send_output(ob: &Ob, step: &Step, node: &Value, run: Option<&Run>) {
         _ => {
             let values = template_values_of(ob, step, run, "person");
             let title = answers::fill_template(field_text(node, "title"), &values);
-            let title = if js_trim(&title).is_empty() { title_of(ob, &step.workflow_id) } else { js_trim(&title).to_string() };
+            let title = if js_trim(&title).is_empty() {
+                title_of(ob, &step.workflow_id)
+            } else {
+                js_trim(&title).to_string()
+            };
             notify(ob, "output", &step.workflow_id, &title, &step.input);
             settle(ob, step, done(step.input.clone()));
         }
@@ -1442,13 +1866,25 @@ fn send_output(ob: &Ob, step: &Step, node: &Value, run: Option<&Run>) {
 fn notify(_ob: &Ob, _kind: &str, _workflow_id: &str, _title: &str, _text: &str) {}
 
 fn scope_of(run: &Run, latest: &Latest) -> HashSet<String> {
-    let answered: HashSet<String> = latest.values().filter(|s| s.status == "done").map(|s| s.node_id.clone()).collect();
-    run_scope(&run.graph, run.trigger_node_id.as_deref(), run.from_node_id.as_deref(), &answered).0
+    let answered: HashSet<String> = latest
+        .values()
+        .filter(|s| s.status == "done")
+        .map(|s| s.node_id.clone())
+        .collect();
+    run_scope(
+        &run.graph,
+        run.trigger_node_id.as_deref(),
+        run.from_node_id.as_deref(),
+        &answered,
+    )
+    .0
 }
 
 /// `advance`: adds the steps that can run now, then sets the run's status.
 fn advance(ob: &Ob, run_id: &str) {
-    let Some(run) = get_run(&ob.store.db(), run_id) else { return };
+    let Some(run) = get_run(&ob.store.db(), run_id) else {
+        return;
+    };
     let mut latest = latest_steps(&ob.store.db(), run_id);
     if run.status != "stopping" {
         loop {
@@ -1461,7 +1897,9 @@ fn advance(ob: &Ob, run_id: &str) {
                     Action::Run(id, inputs) => (id, Some(inputs)),
                     Action::Skip(id) => (id, None),
                 };
-                let Some(node) = find_node(&run.graph, id) else { return };
+                let Some(node) = find_node(&run.graph, id) else {
+                    return;
+                };
                 let attempt = latest.get(id).map_or(0, |s| s.attempt) + 1;
                 let (settings, sources) = match inputs {
                     Some(_) => {
@@ -1470,7 +1908,9 @@ fn advance(ob: &Ob, run_id: &str) {
                     }
                     None => (None, None),
                 };
-                let input = inputs.map(|i| step_input(ob, node, &run.workflow_id, i, &run.graph, &latest)).unwrap_or_default();
+                let input = inputs
+                    .map(|i| step_input(ob, node, &run.workflow_id, i, &run.graph, &latest))
+                    .unwrap_or_default();
                 let added = add_step(
                     &ob.store.db(),
                     NewStep {
@@ -1480,7 +1920,11 @@ fn advance(ob: &Ob, run_id: &str) {
                         kind: kind(node).into(),
                         request_id: format!("{}:{id}:{attempt}", run.id),
                         agent_id: graph::node_agent_id(node),
-                        status: if inputs.is_some() { "running" } else { "skipped" },
+                        status: if inputs.is_some() {
+                            "running"
+                        } else {
+                            "skipped"
+                        },
                         input,
                         settings,
                         sources,
@@ -1490,7 +1934,9 @@ fn advance(ob: &Ob, run_id: &str) {
                 );
                 changed(ob, &run.workflow_id);
                 match added {
-                    Ok(step) if inputs.is_some() && step.status == "running" => execute(ob, &step, node, Some(&run)),
+                    Ok(step) if inputs.is_some() && step.status == "running" => {
+                        execute(ob, &step, node, Some(&run))
+                    }
                     Ok(_) => {}
                     Err(_) => return,
                 }
@@ -1527,14 +1973,27 @@ fn advance(ob: &Ob, run_id: &str) {
 }
 
 /// `begin`: starts a run of a workflow from a trigger, a step, or every start.
-fn begin(ob: &Ob, detail: &Value, from: Option<&Value>, source: &str, scheduled_for: Option<String>, key: String, payload: Option<String>, earlier: Option<Latest>) -> Res<Run> {
+fn begin(
+    ob: &Ob,
+    detail: &Value,
+    from: Option<&Value>,
+    source: &str,
+    scheduled_for: Option<String>,
+    key: String,
+    payload: Option<String>,
+    earlier: Option<Latest>,
+) -> Res<Run> {
     if detail["needsNewerApp"] == true {
         return Err(NEWER_STEPS.into());
     }
     let workflow_id = detail["summary"]["id"].as_str().unwrap_or("").to_string();
     let g = &detail["graph"];
-    let trigger = from.filter(|n| kind(n) == "trigger").map(|n| node_id(n).to_string());
-    let from_id = from.filter(|n| kind(n) != "trigger").map(|n| node_id(n).to_string());
+    let trigger = from
+        .filter(|n| kind(n) == "trigger")
+        .map(|n| node_id(n).to_string());
+    let from_id = from
+        .filter(|n| kind(n) != "trigger")
+        .map(|n| node_id(n).to_string());
     let earlier = earlier.unwrap_or_else(|| latest_done(&ob.store.db(), &workflow_id));
     let answered = {
         let db = ob.store.db();
@@ -1543,18 +2002,25 @@ fn begin(ob: &Ob, detail: &Value, from: Option<&Value>, source: &str, scheduled_
             let run_id = step.run_id.as_ref()?;
             let found = read
                 .entry(run_id.clone())
-                .or_insert_with(|| get_run(&db, run_id).map(|r| (r.graph.clone(), run_steps(&db, run_id))))
+                .or_insert_with(|| {
+                    get_run(&db, run_id).map(|r| (r.graph.clone(), run_steps(&db, run_id)))
+                })
                 .clone();
             let (graph, steps) = found?;
             let retry = steps.iter().any(|e| {
-                e.node_id == step.node_id && e.attempt == step.attempt - 1 && (e.status == "failed" || e.status == "stopped")
+                e.node_id == step.node_id
+                    && e.attempt == step.attempt - 1
+                    && (e.status == "failed" || e.status == "stopped")
             });
             (!retry).then_some(graph)
         })
     };
     let answered_ids: HashSet<String> = answered.keys().cloned().collect();
     let (nodes, reused) = run_scope(g, trigger.as_deref(), from_id.as_deref(), &answered_ids);
-    if graph::nodes(g).iter().any(|n| nodes.contains(node_id(n)) && unsupported_node(n)) {
+    if graph::nodes(g)
+        .iter()
+        .any(|n| nodes.contains(node_id(n)) && unsupported_node(n))
+    {
         return Err(NODE_UNSUPPORTED.into());
     }
     let revision = detail["revision"].as_i64().unwrap_or(0);
@@ -1615,7 +2081,13 @@ fn shown_step(ob: &Ob, step_id: &str) -> Res<Value> {
 }
 
 /// `startRun`.
-fn start_run_now(ob: &Ob, workflow_id: &str, request_id: &str, from: Option<&str>, run_input: Option<&str>) -> Res<Value> {
+fn start_run_now(
+    ob: &Ob,
+    workflow_id: &str,
+    request_id: &str,
+    from: Option<&str>,
+    run_input: Option<&str>,
+) -> Res<Value> {
     let detail = detail_of(ob, workflow_id)?;
     let g = &detail["graph"];
     let from_node = match from {
@@ -1624,9 +2096,13 @@ fn start_run_now(ob: &Ob, workflow_id: &str, request_id: &str, from: Option<&str
     };
     let given = run_input.filter(|i| !js_trim(i).is_empty());
     if let Some(given) = given {
-        let triggers: Vec<&Value> = from_node.map_or_else(|| graph::nodes(g).iter().collect(), |n| vec![n]);
-        let problems: Vec<answers::ValueProblem> =
-            triggers.iter().filter(|n| kind(n) == "trigger").flat_map(|n| answers::run_input_problems(n, given)).collect();
+        let triggers: Vec<&Value> =
+            from_node.map_or_else(|| graph::nodes(g).iter().collect(), |n| vec![n]);
+        let problems: Vec<answers::ValueProblem> = triggers
+            .iter()
+            .filter(|n| kind(n) == "trigger")
+            .flat_map(|n| answers::run_input_problems(n, given))
+            .collect();
         if !problems.is_empty() {
             return Err(format!(
                 "The run input does not fit the answer fields of the trigger: {}. Send one JSON object with these fields.",
@@ -1634,21 +2110,49 @@ fn start_run_now(ob: &Ob, workflow_id: &str, request_id: &str, from: Option<&str
             ));
         }
     }
-    let run = begin(ob, &detail, from_node, "manual", None, format!("manual:{request_id}"), run_input.map(String::from), None)?;
+    let run = begin(
+        ob,
+        &detail,
+        from_node,
+        "manual",
+        None,
+        format!("manual:{request_id}"),
+        run_input.map(String::from),
+        None,
+    )?;
     run_detail(ob, &run.id)
 }
 
 /// `startScheduled`.
 fn start_scheduled(ob: &Ob, workflow_id: &str, node: &str, scheduled_for: &str) {
-    let Ok(detail) = detail_of(ob, workflow_id) else { return };
-    let Some(trigger) = find_node(&detail["graph"], node) else { return };
-    if kind(trigger) != "trigger" || trigger["fields"]["trigger"] != "schedule" || detail["summary"]["paused"] == true {
+    let Ok(detail) = detail_of(ob, workflow_id) else {
+        return;
+    };
+    let Some(trigger) = find_node(&detail["graph"], node) else {
+        return;
+    };
+    if kind(trigger) != "trigger"
+        || trigger["fields"]["trigger"] != "schedule"
+        || detail["summary"]["paused"] == true
+    {
         return;
     }
-    if open_runs(&ob.store.db()).iter().any(|r| r.workflow_id == workflow_id) {
+    if open_runs(&ob.store.db())
+        .iter()
+        .any(|r| r.workflow_id == workflow_id)
+    {
         return;
     }
-    let _ = begin(ob, &detail, Some(trigger), "schedule", Some(scheduled_for.into()), format!("workflow:{node}:{scheduled_for}"), None, None);
+    let _ = begin(
+        ob,
+        &detail,
+        Some(trigger),
+        "schedule",
+        Some(scheduled_for.into()),
+        format!("workflow:{node}:{scheduled_for}"),
+        None,
+        None,
+    );
 }
 
 /// `runStep`: one step alone, with the latest answers of the steps before it.
@@ -1667,9 +2171,21 @@ fn run_step(ob: &Ob, workflow_id: &str, node: &str, request_id: &str) -> Res<Val
     }
     let id = node_id(node);
     let settled = latest_settled(&ob.store.db(), workflow_id);
-    let mut sources: Vec<String> = edges(g).into_iter().filter(|e| e.to == id).map(|e| e.from).collect();
-    sources.extend(answers::sources(g, id).iter().map(|s| node_id(s.node).to_string()));
-    if sources.iter().any(|s| settled.get(s).is_some_and(|step| step.status == "failed" || step.status == "stopped")) {
+    let mut sources: Vec<String> = edges(g)
+        .into_iter()
+        .filter(|e| e.to == id)
+        .map(|e| e.from)
+        .collect();
+    sources.extend(
+        answers::sources(g, id)
+            .iter()
+            .map(|s| node_id(s.node).to_string()),
+    );
+    if sources.iter().any(|s| {
+        settled
+            .get(s)
+            .is_some_and(|step| step.status == "failed" || step.status == "stopped")
+    }) {
         return Err(SOURCE_NOT_DONE.into());
     }
     let answered = latest_done(&ob.store.db(), workflow_id);
@@ -1714,14 +2230,29 @@ fn stop_now(ob: &Ob, step: &Step) {
 
 /// `stopHandoff`: a queued message leaves the queue; a running one is interrupted.
 fn stop_delivery(ob: &Ob, agent_id: &str, delivery: &str) {
-    let Some(item) = delivery.strip_prefix('q').and_then(|n| n.parse::<i64>().ok()) else { return };
-    let state: Option<String> = ob.store.db().query_row("SELECT state FROM queue WHERE id = ?1", [item], |r| r.get(0)).optional().ok().flatten();
+    let Some(item) = delivery
+        .strip_prefix('q')
+        .and_then(|n| n.parse::<i64>().ok())
+    else {
+        return;
+    };
+    let state: Option<String> = ob
+        .store
+        .db()
+        .query_row("SELECT state FROM queue WHERE id = ?1", [item], |r| {
+            r.get(0)
+        })
+        .optional()
+        .ok()
+        .flatten();
     match state.as_deref() {
         Some("pending") => {
             ob.store.cancel_item(item);
             ob.event(json!({ "type": "queue-changed", "snapshot": ob.queue(agent_id) }));
         }
-        Some(_) if ob.rt.live(agent_id).is_some_and(|l| l.item_id == item) => ob.rt.cancel(agent_id),
+        Some(_) if ob.rt.live(agent_id).is_some_and(|l| l.item_id == item) => {
+            ob.rt.cancel(agent_id)
+        }
         _ => {}
     }
 }
@@ -1763,17 +2294,40 @@ fn retry_step(ob: &Ob, step_id: &str, request_id: &str) -> Res<Value> {
     if failed_step.status != "failed" && failed_step.status != "stopped" {
         return Err(NOT_RETRYABLE.into());
     }
-    let run = failed_step.run_id.as_ref().and_then(|id| get_run(&ob.store.db(), id));
+    let run = failed_step
+        .run_id
+        .as_ref()
+        .and_then(|id| get_run(&ob.store.db(), id));
     let detail = detail_of(ob, &failed_step.workflow_id)?;
     let current = &detail["graph"];
-    let ran_node = run.as_ref().and_then(|r| find_node(&r.graph, &failed_step.node_id).cloned());
-    let current_node = find_node(current, &failed_step.node_id).filter(|n| kind(n) == failed_step.kind).cloned();
+    let ran_node = run
+        .as_ref()
+        .and_then(|r| find_node(&r.graph, &failed_step.node_id).cloned());
+    let current_node = find_node(current, &failed_step.node_id)
+        .filter(|n| kind(n) == failed_step.kind)
+        .cloned();
     if let (Some(run), Some(node)) = (&run, &current_node) {
         if !is_open_run(&run.status) && !walks_alike(&run.graph, current, &failed_step.node_id) {
-            let done: Latest = latest_steps(&ob.store.db(), &run.id).into_iter().filter(|(_, s)| s.status == "done").collect();
-            let started = begin(ob, &detail, Some(node), &run.source, run.scheduled_for.clone(), format!("retry:{request_id}"), run.payload.clone(), Some(done))?;
+            let done: Latest = latest_steps(&ob.store.db(), &run.id)
+                .into_iter()
+                .filter(|(_, s)| s.status == "done")
+                .collect();
+            let started = begin(
+                ob,
+                &detail,
+                Some(node),
+                &run.source,
+                run.scheduled_for.clone(),
+                format!("retry:{request_id}"),
+                run.payload.clone(),
+                Some(done),
+            )?;
             let latest = latest_steps(&ob.store.db(), &started.id);
-            let step = latest.get(&failed_step.node_id).cloned().or_else(|| run_steps(&ob.store.db(), &started.id).pop()).ok_or(STEP_MISSING)?;
+            let step = latest
+                .get(&failed_step.node_id)
+                .cloned()
+                .or_else(|| run_steps(&ob.store.db(), &started.id).pop())
+                .ok_or(STEP_MISSING)?;
             return shown_step(ob, &step.id);
         }
     }
@@ -1786,13 +2340,22 @@ fn retry_step(ob: &Ob, step_id: &str, request_id: &str) -> Res<Value> {
             changed(ob, &run.workflow_id);
         }
     }
-    let g = run.as_ref().map_or_else(|| current.clone(), |r| r.graph.clone());
+    let g = run
+        .as_ref()
+        .map_or_else(|| current.clone(), |r| r.graph.clone());
     let latest = match &run {
         Some(r) => latest_steps(&ob.store.db(), &r.id),
         None => latest_done(&ob.store.db(), &failed_step.workflow_id),
     };
     let input = if kind(&node) == "agent" {
-        step_input(ob, &node, &failed_step.workflow_id, &solo_inputs(&g, &failed_step.node_id, &latest), &g, &latest)
+        step_input(
+            ob,
+            &node,
+            &failed_step.workflow_id,
+            &solo_inputs(&g, &failed_step.node_id, &latest),
+            &g,
+            &latest,
+        )
     } else {
         failed_step.input.clone()
     };
@@ -1830,8 +2393,22 @@ fn decide(ob: &Ob, step_id: &str, approved: bool) -> Res<()> {
     if step.status != "approval" {
         return Err(NO_DECISION.into());
     }
-    settle(ob, &step, if approved { done(step.input.clone()) } else { stopped(None) });
-    let Some(run) = step.run_id.as_ref().and_then(|id| get_run(&ob.store.db(), id)) else { return Ok(()) };
+    settle(
+        ob,
+        &step,
+        if approved {
+            done(step.input.clone())
+        } else {
+            stopped(None)
+        },
+    );
+    let Some(run) = step
+        .run_id
+        .as_ref()
+        .and_then(|id| get_run(&ob.store.db(), id))
+    else {
+        return Ok(());
+    };
     if approved {
         advance(ob, &run.id);
     } else {
@@ -1844,7 +2421,12 @@ fn decide(ob: &Ob, step_id: &str, approved: bool) -> Res<()> {
 
 fn agent_step_of(ob: &Ob, item_id: i64) -> Option<Step> {
     let delivery = format!("q{item_id}");
-    steps_where(&ob.store.db(), "WHERE delivery_id = ?1 AND status = 'running' AND kind = 'agent'", &[&delivery]).pop()
+    steps_where(
+        &ob.store.db(),
+        "WHERE delivery_id = ?1 AND status = 'running' AND kind = 'agent'",
+        &[&delivery],
+    )
+    .pop()
 }
 
 /// The agent took a workflow step from its queue: it no longer waits.
@@ -1855,25 +2437,48 @@ pub fn turn_started(ob: &Ob, item_id: i64) {
 }
 
 /// `settleFromDelivery`: the agent's turn for a step ended.
-pub fn turn_ended(ob: &Ob, item_id: i64, status: &str, answer: Option<&str>, error: Option<String>) {
+pub fn turn_ended(
+    ob: &Ob,
+    item_id: i64,
+    status: &str,
+    answer: Option<&str>,
+    error: Option<String>,
+) {
     let _one = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(step) = agent_step_of(ob, item_id) else { return };
+    let Some(step) = agent_step_of(ob, item_id) else {
+        return;
+    };
     let end = match status {
         "completed" => {
-            let output = answer.filter(|a| !crate::routines::is_no_update(a)).unwrap_or("").to_string();
+            let output = answer
+                .filter(|a| !crate::routines::is_no_update(a))
+                .unwrap_or("")
+                .to_string();
             let fields = answers::settings_fields(&step.settings);
             if fields.is_empty() {
                 done(output)
             } else {
-                let quiet = if output.is_empty() { answers::read_given(&fields, &json!({})).ok() } else { None };
+                let quiet = if output.is_empty() {
+                    answers::read_given(&fields, &json!({})).ok()
+                } else {
+                    None
+                };
                 match quiet.map_or_else(|| answers::read_answer(&fields, &output), Ok) {
                     Ok(output) => done(output),
                     Err(problems) => failed(answer_invalid(&answers::problem_list(&problems))),
                 }
             }
         }
-        "interrupted" => failed(error.filter(|e| !e.trim().is_empty()).unwrap_or_else(|| AGENT_STEP_STOPPED.into())),
-        _ => failed(error.filter(|e| !e.trim().is_empty()).unwrap_or_else(|| AGENT_STEP_STOPPED.into())),
+        "interrupted" => failed(
+            error
+                .filter(|e| !e.trim().is_empty())
+                .unwrap_or_else(|| AGENT_STEP_STOPPED.into()),
+        ),
+        _ => failed(
+            error
+                .filter(|e| !e.trim().is_empty())
+                .unwrap_or_else(|| AGENT_STEP_STOPPED.into()),
+        ),
     };
     settle(ob, &step, end);
     if let Some(run) = &step.run_id {
@@ -1884,7 +2489,9 @@ pub fn turn_ended(ob: &Ob, item_id: i64, status: &str, answer: Option<&str>, err
 /// A queued workflow step left its agent's queue before it ran.
 pub fn delivery_cancelled(ob: &Ob, item_id: i64) {
     let _one = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(step) = agent_step_of(ob, item_id) else { return };
+    let Some(step) = agent_step_of(ob, item_id) else {
+        return;
+    };
     settle(ob, &step, stopped(None));
     if let Some(run) = &step.run_id {
         advance(ob, run);
@@ -1894,8 +2501,16 @@ pub fn delivery_cancelled(ob: &Ob, item_id: i64) {
 /// What the agent reads for a workflow step: a routine run of the workflow (delivery-content.ts).
 pub fn prompt(store: &crate::store::Store, step_id: &str, text: &str) -> String {
     let db = store.db();
-    let Some(step) = get_step(&db, step_id) else { return text.to_string() };
-    let title: String = db.query_row("SELECT title FROM workflows WHERE workflow_id = ?1", [&step.workflow_id], |r| r.get(0)).unwrap_or_default();
+    let Some(step) = get_step(&db, step_id) else {
+        return text.to_string();
+    };
+    let title: String = db
+        .query_row(
+            "SELECT title FROM workflows WHERE workflow_id = ?1",
+            [&step.workflow_id],
+            |r| r.get(0),
+        )
+        .unwrap_or_default();
     let run = step.run_id.as_ref().and_then(|id| get_run(&db, id));
     drop(db);
     let source = run.as_ref().map_or("manual", |r| r.source.as_str());
@@ -1908,11 +2523,23 @@ pub fn prompt(store: &crate::store::Store, step_id: &str, text: &str) -> String 
         "slack" => "Slack message run",
         _ => "manual run",
     };
-    let scheduled_for = run.as_ref().map_or_else(|| step.created_at.clone(), |r| r.scheduled_for.clone().unwrap_or_else(|| r.started_at.clone()));
+    let scheduled_for = run.as_ref().map_or_else(
+        || step.created_at.clone(),
+        |r| {
+            r.scheduled_for
+                .clone()
+                .unwrap_or_else(|| r.started_at.clone())
+        },
+    );
     let feeds_work = run
         .as_ref()
         .map(|r| r.graph.clone())
-        .or_else(|| crate::workflows::detail_value(&store.db(), &step.workflow_id).ok().flatten().map(|d| d["graph"].clone()))
+        .or_else(|| {
+            crate::workflows::detail_value(&store.db(), &step.workflow_id)
+                .ok()
+                .flatten()
+                .map(|d| d["graph"].clone())
+        })
         .is_some_and(|g| feeds_working_step(&g, &step.node_id));
     let mut lines = vec![
         "Execute one run of an existing OpenBot routine now.".to_string(),
@@ -1920,7 +2547,10 @@ pub fn prompt(store: &crate::store::Store, step_id: &str, text: &str) -> String 
         format!("Run type: {kind}"),
         format!("Scheduled for: {scheduled_for}"),
     ];
-    lines.extend(crate::routines::local_time(&scheduled_for, &crate::timezone::effective(store)));
+    lines.extend(crate::routines::local_time(
+        &scheduled_for,
+        &crate::timezone::effective(store),
+    ));
     lines.extend(
         [
             "The routine already exists, and its schedule is already configured.",
@@ -1950,12 +2580,17 @@ pub fn prompt(store: &crate::store::Store, step_id: &str, text: &str) -> String 
 fn feeds_working_step(g: &Value, id: &str) -> bool {
     let es = edges(g);
     let next = edges_by(es.iter().filter(|e| e.kind == "text"), true);
-    let kinds: HashMap<&str, &str> = graph::nodes(g).iter().map(|n| (node_id(n), kind(n))).collect();
+    let kinds: HashMap<&str, &str> = graph::nodes(g)
+        .iter()
+        .map(|n| (node_id(n), kind(n)))
+        .collect();
     let mut seen = HashSet::from([id.to_string()]);
     let mut pending = vec![id.to_string()];
     while let Some(at) = pending.pop() {
         for e in next.get(at.as_str()).into_iter().flatten() {
-            let Some(reader) = kinds.get(e.to.as_str()) else { continue };
+            let Some(reader) = kinds.get(e.to.as_str()) else {
+                continue;
+            };
             if seen.contains(&e.to) {
                 continue;
             }
@@ -1982,23 +2617,46 @@ fn sweep(ob: &Ob) {
     for run in open_runs(&ob.store.db()) {
         runs.push(run.id.clone());
         if run.status == "stopping" {
-            for step in run_steps(&ob.store.db(), &run.id).iter().filter(|s| s.open()) {
+            for step in run_steps(&ob.store.db(), &run.id)
+                .iter()
+                .filter(|s| s.open())
+            {
                 stop_now(ob, step);
             }
         }
     }
     let unreadable = unreadable_open_runs(&ob.store.db());
-    let open = steps_where(&ob.store.db(), "WHERE status IN ('running', 'approval') ORDER BY created_at, step_id", &[]);
+    let open = steps_where(
+        &ob.store.db(),
+        "WHERE status IN ('running', 'approval') ORDER BY created_at, step_id",
+        &[],
+    );
     for step in open {
-        if step.status != "running" || step.run_id.as_ref().is_some_and(|r| unreadable.contains(r)) {
+        if step.status != "running" || step.run_id.as_ref().is_some_and(|r| unreadable.contains(r))
+        {
             continue;
         }
-        let run = step.run_id.as_ref().and_then(|id| get_run(&ob.store.db(), id));
+        let run = step
+            .run_id
+            .as_ref()
+            .and_then(|id| get_run(&ob.store.db(), id));
         match step.kind.as_str() {
-            "agent" => match step.delivery_id.as_deref().and_then(|d| d.strip_prefix('q')).and_then(|n| n.parse::<i64>().ok()) {
+            "agent" => match step
+                .delivery_id
+                .as_deref()
+                .and_then(|d| d.strip_prefix('q'))
+                .and_then(|n| n.parse::<i64>().ok())
+            {
                 None => send_agent_step(ob, &step, run.as_ref()),
                 Some(item) => {
-                    let alive = ob.store.db().query_row("SELECT 1 FROM queue WHERE id = ?1", [item], |_| Ok(())).optional().ok().flatten().is_some();
+                    let alive = ob
+                        .store
+                        .db()
+                        .query_row("SELECT 1 FROM queue WHERE id = ?1", [item], |_| Ok(()))
+                        .optional()
+                        .ok()
+                        .flatten()
+                        .is_some();
                     if !alive {
                         settle(ob, &step, failed(AGENT_STEP_ENDED));
                     }
@@ -2010,7 +2668,11 @@ fn sweep(ob: &Ob) {
                 }
             }
             _ => {
-                let g = run.as_ref().map(|r| r.graph.clone()).or_else(|| detail_of(ob, &step.workflow_id).ok().map(|d| d["graph"].clone()));
+                let g = run.as_ref().map(|r| r.graph.clone()).or_else(|| {
+                    detail_of(ob, &step.workflow_id)
+                        .ok()
+                        .map(|d| d["graph"].clone())
+                });
                 match g.as_ref().and_then(|g| find_node(g, &step.node_id)) {
                     Some(node) => execute(ob, &step, node, run.as_ref()),
                     None => {
@@ -2044,12 +2706,23 @@ fn process_due(ob: &Ob, now: i64) {
         )) else {
             return;
         };
-        st.query_map([iso(now)], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, Option<String>>(2)?.unwrap_or_default(), r.get(3)?, r.get(4)?)))
-            .map(|rows| rows.filter_map(Result::ok).collect())
-            .unwrap_or_default()
+        st.query_map([iso(now)], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                r.get(3)?,
+                r.get(4)?,
+            ))
+        })
+        .map(|rows| rows.filter_map(Result::ok).collect())
+        .unwrap_or_default()
     };
     for (workflow_id, node, schedule_json, zone, due_at) in due {
-        let Some(schedule) = serde_json::from_str::<Value>(&schedule_json).ok().filter(|s| crate::schedule::Schedule::parse(s).is_some()) else {
+        let Some(schedule) = serde_json::from_str::<Value>(&schedule_json)
+            .ok()
+            .filter(|s| crate::schedule::Schedule::parse(s).is_some())
+        else {
             continue;
         };
         let zone = zone.unwrap_or_else(|| crate::timezone::effective(&ob.store));
@@ -2066,7 +2739,9 @@ fn process_due(ob: &Ob, now: i64) {
         let scheduled_for = if schedule["kind"] == "once" {
             advance_to(None).then(|| due_at.clone())
         } else {
-            match crate::schedule::parse_instant(&due_at).map(|from| crate::schedule::collapse_missed(&schedule, &zone, from, now)) {
+            match crate::schedule::parse_instant(&due_at)
+                .map(|from| crate::schedule::collapse_missed(&schedule, &zone, from, now))
+            {
                 Some(Ok((scheduled, next))) => advance_to(Some(iso(next))).then(|| iso(scheduled)),
                 _ => advance_to(None).then(|| due_at.clone()),
             }
@@ -2102,10 +2777,16 @@ pub fn start(ob: Arc<Ob>) {
             sweep(&ob);
             loop {
                 process_due(&ob, now_ms());
-                let wait = next_due(&ob).map(|at| (at - now_ms()).clamp(0, 60_000)).unwrap_or(60_000) as u64;
+                let wait = next_due(&ob)
+                    .map(|at| (at - now_ms()).clamp(0, 60_000))
+                    .unwrap_or(60_000) as u64;
                 let mut woke = WAKE.0.lock().unwrap_or_else(|e| e.into_inner());
                 if !*woke {
-                    woke = WAKE.1.wait_timeout(woke, Duration::from_millis(wait.max(50))).unwrap_or_else(|e| e.into_inner()).0;
+                    woke = WAKE
+                        .1
+                        .wait_timeout(woke, Duration::from_millis(wait.max(50)))
+                        .unwrap_or_else(|e| e.into_inner())
+                        .0;
                 }
                 *woke = false;
             }
@@ -2121,7 +2802,10 @@ fn identifier<'a>(p: &'a Value, key: &str) -> Option<&'a str> {
 
 pub fn handle(ob: &Ob, channel: &str, p: &Value) -> Option<Result<Value, String>> {
     let id_of = |key: &str| -> Res<String> {
-        let s = p.as_str().filter(|s| !js_trim(s).is_empty()).ok_or_else(|| format!("{key} is required."))?;
+        let s = p
+            .as_str()
+            .filter(|s| !js_trim(s).is_empty())
+            .ok_or_else(|| format!("{key} is required."))?;
         if crate::js::len(s) > 128 {
             return Err(format!("{key} is too long."));
         }
@@ -2129,7 +2813,9 @@ pub fn handle(ob: &Ob, channel: &str, p: &Value) -> Option<Result<Value, String>
     };
     let result = match channel {
         "workflows:start-run" => {
-            let (Some(workflow), Some(request)) = (identifier(p, "workflowId"), identifier(p, "requestId")) else {
+            let (Some(workflow), Some(request)) =
+                (identifier(p, "workflowId"), identifier(p, "requestId"))
+            else {
                 return Some(Err("Invalid workflow run.".into()));
             };
             if p.get("fromNodeId").is_some() && identifier(p, "fromNodeId").is_none() {
@@ -2139,7 +2825,11 @@ pub fn handle(ob: &Ob, channel: &str, p: &Value) -> Option<Result<Value, String>
             start_run_now(ob, workflow, request, identifier(p, "fromNodeId"), None)
         }
         "workflows:run-step" => {
-            let (Some(workflow), Some(node), Some(request)) = (identifier(p, "workflowId"), identifier(p, "nodeId"), identifier(p, "requestId")) else {
+            let (Some(workflow), Some(node), Some(request)) = (
+                identifier(p, "workflowId"),
+                identifier(p, "nodeId"),
+                identifier(p, "requestId"),
+            ) else {
                 return Some(Err("Invalid workflow step.".into()));
             };
             let _one = LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -2154,14 +2844,18 @@ pub fn handle(ob: &Ob, channel: &str, p: &Value) -> Option<Result<Value, String>
             stop_run(ob, &id).map(|()| Value::Null)
         }),
         "workflows:retry-step" => {
-            let (Some(step), Some(request)) = (identifier(p, "stepId"), identifier(p, "requestId")) else {
+            let (Some(step), Some(request)) = (identifier(p, "stepId"), identifier(p, "requestId"))
+            else {
                 return Some(Err("Invalid workflow step.".into()));
             };
             let _one = LOCK.lock().unwrap_or_else(|e| e.into_inner());
             retry_step(ob, step, request)
         }
         "workflows:decide" => {
-            let (Some(step), Some(approved)) = (identifier(p, "stepId"), p.get("approved").and_then(Value::as_bool)) else {
+            let (Some(step), Some(approved)) = (
+                identifier(p, "stepId"),
+                p.get("approved").and_then(Value::as_bool),
+            ) else {
                 return Some(Err("Invalid workflow decision.".into()));
             };
             let _one = LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -2216,7 +2910,9 @@ mod tests {
         latest.insert("t".into(), step("t", "done", "", 1));
         latest.insert("p".into(), step("p", "done", "hi", 2));
         let next = next_actions(&graph, &scope, &latest);
-        assert!(matches!(next.as_slice(), [Action::Run(id, inputs)] if id == "o" && inputs == &["hi".to_string()]));
+        assert!(
+            matches!(next.as_slice(), [Action::Run(id, inputs)] if id == "o" && inputs == &["hi".to_string()])
+        );
     }
 
     #[test]

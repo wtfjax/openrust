@@ -29,7 +29,9 @@ pub fn show_window(app: &AppHandle) {
 /// Window close: hide instead when the app keeps running in the background.
 pub fn on_close(window: &tauri::Window, api: &tauri::CloseRequestApi) {
     let app = window.app_handle();
-    let Some(b) = app.try_state::<std::sync::Arc<Backend>>() else { return };
+    let Some(b) = app.try_state::<std::sync::Arc<Backend>>() else {
+        return;
+    };
     if !keep_running(&b) {
         return;
     }
@@ -74,7 +76,12 @@ fn create(app: &AppHandle, pt: bool) -> tauri::Result<()> {
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
                 show_window(tray.app_handle());
             }
         });
@@ -120,8 +127,23 @@ pub mod login {
 
     #[link(name = "advapi32")]
     unsafe extern "system" {
-        fn RegGetValueW(k: isize, sub: *const u16, v: *const u16, f: u32, t: *mut u32, d: *mut c_void, n: *mut u32) -> i32;
-        fn RegSetKeyValueW(k: isize, sub: *const u16, v: *const u16, t: u32, d: *const c_void, n: u32) -> i32;
+        fn RegGetValueW(
+            k: isize,
+            sub: *const u16,
+            v: *const u16,
+            f: u32,
+            t: *mut u32,
+            d: *mut c_void,
+            n: *mut u32,
+        ) -> i32;
+        fn RegSetKeyValueW(
+            k: isize,
+            sub: *const u16,
+            v: *const u16,
+            t: u32,
+            d: *const c_void,
+            n: u32,
+        ) -> i32;
         fn RegDeleteKeyValueW(k: isize, sub: *const u16, v: *const u16) -> i32;
     }
 
@@ -136,7 +158,15 @@ pub mod login {
         let (sub, name) = (wide(RUN), wide(NAME));
         // SAFETY: valid NUL-terminated strings; only the value's existence is queried.
         unsafe {
-            RegGetValueW(HKCU, sub.as_ptr(), name.as_ptr(), RRF_RT_REG_SZ, core::ptr::null_mut(), core::ptr::null_mut(), core::ptr::null_mut()) == 0
+            RegGetValueW(
+                HKCU,
+                sub.as_ptr(),
+                name.as_ptr(),
+                RRF_RT_REG_SZ,
+                core::ptr::null_mut(),
+                core::ptr::null_mut(),
+                core::ptr::null_mut(),
+            ) == 0
         }
     }
 
@@ -146,7 +176,16 @@ pub mod login {
             let exe = std::env::current_exe().map_err(|e| e.to_string())?;
             let data = wide(&format!("\"{}\"", exe.display()));
             // SAFETY: data is a NUL-terminated UTF-16 string; size in bytes includes the NUL.
-            unsafe { RegSetKeyValueW(HKCU, sub.as_ptr(), name.as_ptr(), REG_SZ, data.as_ptr().cast(), (data.len() * 2) as u32) }
+            unsafe {
+                RegSetKeyValueW(
+                    HKCU,
+                    sub.as_ptr(),
+                    name.as_ptr(),
+                    REG_SZ,
+                    data.as_ptr().cast(),
+                    (data.len() * 2) as u32,
+                )
+            }
         } else {
             // SAFETY: valid NUL-terminated strings.
             match unsafe { RegDeleteKeyValueW(HKCU, sub.as_ptr(), name.as_ptr()) } {
@@ -154,7 +193,11 @@ pub mod login {
                 c => c,
             }
         };
-        if code == 0 { Ok(()) } else { Err(format!("Registro do Windows: erro {code}")) }
+        if code == 0 {
+            Ok(())
+        } else {
+            Err(format!("Registro do Windows: erro {code}"))
+        }
     }
 }
 

@@ -17,9 +17,18 @@ pub fn serve(agent_id: &str) -> i32 {
     let mut out = std::io::stdout().lock();
     for line in stdin.lock().lines() {
         let Ok(line) = line else { break };
-        let Ok(msg) = serde_json::from_str::<Value>(line.trim()) else { continue };
-        let Some(id) = msg.get("id").cloned() else { continue }; // notifications need no reply
-        let reply = match handle(&store, agent_id, msg["method"].as_str().unwrap_or(""), &msg["params"]) {
+        let Ok(msg) = serde_json::from_str::<Value>(line.trim()) else {
+            continue;
+        };
+        let Some(id) = msg.get("id").cloned() else {
+            continue;
+        }; // notifications need no reply
+        let reply = match handle(
+            &store,
+            agent_id,
+            msg["method"].as_str().unwrap_or(""),
+            &msg["params"],
+        ) {
             Ok(result) => json!({"jsonrpc":"2.0","id":id,"result":result}),
             Err(m) => json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":m}}),
         };
@@ -131,14 +140,27 @@ pub fn handle(store: &Store, me: &str, method: &str, params: &Value) -> Result<V
             let name = params["name"].as_str().unwrap_or("");
             if let Some(agent) = store.agent(me) {
                 static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-                let call = format!("{}-{}", std::process::id(), CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
-                if let Some((text, is_error)) = crate::memories::tool(&store.db(), &agent, &call, name, args) {
-                    return Ok(json!({"content": [{"type": "text", "text": text}], "isError": is_error}));
+                let call = format!(
+                    "{}-{}",
+                    std::process::id(),
+                    CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                );
+                if let Some((text, is_error)) =
+                    crate::memories::tool(&store.db(), &agent, &call, name, args)
+                {
+                    return Ok(
+                        json!({"content": [{"type": "text", "text": text}], "isError": is_error}),
+                    );
                 }
             }
             let (text, is_error) = match name {
                 "list_agents" => (list_agents(store, me), false),
-                "send_message" => send_message(store, me, args["to"].as_str().unwrap_or(""), args["text"].as_str().unwrap_or("")),
+                "send_message" => send_message(
+                    store,
+                    me,
+                    args["to"].as_str().unwrap_or(""),
+                    args["text"].as_str().unwrap_or(""),
+                ),
                 other => (format!("Unknown tool: {other}"), true),
             };
             Ok(json!({"content": [{"type": "text", "text": text}], "isError": is_error}))
@@ -181,9 +203,17 @@ fn send_message(store: &Store, me: &str, to: &str, text: &str) -> (String, bool)
     if target.id == me {
         return ("You cannot message yourself.".into(), true);
     }
-    let sender = store.agent(me).map(|a| a.name).unwrap_or_else(|| "agent".into());
+    let sender = store
+        .agent(me)
+        .map(|a| a.name)
+        .unwrap_or_else(|| "agent".into());
     store.enqueue(&target.id, &sender, "agent", text.trim());
-    store.add_message(me, "tool", "", &format!("› mensagem enviada para {}", target.name));
+    store.add_message(
+        me,
+        "tool",
+        "",
+        &format!("› mensagem enviada para {}", target.name),
+    );
     (format!("Queued for {}.", target.name), false)
 }
 
@@ -195,17 +225,54 @@ mod tests {
     #[test]
     fn agents_can_message_each_other() {
         let s = Store::memory();
-        let mk = |n: &str| Agent { id: new_id(), name: n.into(), provider: "codex".into(), workspace: ".".into(), created_at: now_ms(), ..Default::default() };
+        let mk = |n: &str| Agent {
+            id: new_id(),
+            name: n.into(),
+            provider: "codex".into(),
+            workspace: ".".into(),
+            created_at: now_ms(),
+            ..Default::default()
+        };
         let (a, b) = (mk("Ana"), mk("Beto"));
         s.insert_agent(&a).unwrap();
         s.insert_agent(&b).unwrap();
-        let list = handle(&s, &a.id, "tools/call", &json!({"name":"list_agents","arguments":{}})).unwrap();
-        assert!(list["content"][0]["text"].as_str().unwrap().contains("Beto"));
-        let r = handle(&s, &a.id, "tools/call", &json!({"name":"send_message","arguments":{"to":"beto","text":"oi"}})).unwrap();
+        let list = handle(
+            &s,
+            &a.id,
+            "tools/call",
+            &json!({"name":"list_agents","arguments":{}}),
+        )
+        .unwrap();
+        assert!(
+            list["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("Beto")
+        );
+        let r = handle(
+            &s,
+            &a.id,
+            "tools/call",
+            &json!({"name":"send_message","arguments":{"to":"beto","text":"oi"}}),
+        )
+        .unwrap();
         assert_eq!(r["isError"], false);
         let q = s.queue(&b.id);
-        assert_eq!((q[0].author.as_str(), q[0].kind.as_str(), q[0].content.as_str()), ("Ana", "agent", "oi"));
-        let r = handle(&s, &a.id, "tools/call", &json!({"name":"send_message","arguments":{"to":"Ana","text":"x"}})).unwrap();
+        assert_eq!(
+            (
+                q[0].author.as_str(),
+                q[0].kind.as_str(),
+                q[0].content.as_str()
+            ),
+            ("Ana", "agent", "oi")
+        );
+        let r = handle(
+            &s,
+            &a.id,
+            "tools/call",
+            &json!({"name":"send_message","arguments":{"to":"Ana","text":"x"}}),
+        )
+        .unwrap();
         assert_eq!(r["isError"], true);
     }
 }

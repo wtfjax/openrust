@@ -22,7 +22,9 @@ pub fn new_id() -> String {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let mut x = (now_ms() as u64)
         ^ ((std::process::id() as u64) << 32)
-        ^ COUNTER.fetch_add(1, Ordering::Relaxed).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        ^ COUNTER
+            .fetch_add(1, Ordering::Relaxed)
+            .wrapping_mul(0x9E37_79B9_7F4A_7C15);
     x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
     x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
@@ -173,9 +175,7 @@ fn migrate(conn: &Connection) {
     if let Err(e) = conn.execute_batch(crate::memories::SCHEMA) {
         eprintln!("memories schema: {e}");
     }
-    let has_meta = conn
-        .prepare("SELECT meta FROM agents LIMIT 0")
-        .is_ok();
+    let has_meta = conn.prepare("SELECT meta FROM agents LIMIT 0").is_ok();
     if !has_meta {
         let _ = conn.execute_batch("ALTER TABLE agents ADD COLUMN meta TEXT NOT NULL DEFAULT '{}'");
     }
@@ -220,10 +220,14 @@ impl Store {
     pub fn open(path: &Path) -> rusqlite::Result<Store> {
         let conn = Connection::open(path)?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
-        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;")?;
+        conn.execute_batch(
+            "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;",
+        )?;
         conn.execute_batch(SCHEMA)?;
         migrate(&conn);
-        Ok(Store { conn: Mutex::new(conn) })
+        Ok(Store {
+            conn: Mutex::new(conn),
+        })
     }
 
     #[cfg(test)]
@@ -231,7 +235,9 @@ impl Store {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(SCHEMA).unwrap();
         migrate(&conn);
-        Store { conn: Mutex::new(conn) }
+        Store {
+            conn: Mutex::new(conn),
+        }
     }
 
     pub(crate) fn db(&self) -> std::sync::MutexGuard<'_, Connection> {
@@ -257,7 +263,9 @@ impl Store {
     pub fn agents(&self) -> Vec<Agent> {
         let db = self.db();
         let mut st = db
-            .prepare(&format!("SELECT {AGENT_COLS} FROM agents ORDER BY position, created_at"))
+            .prepare(&format!(
+                "SELECT {AGENT_COLS} FROM agents ORDER BY position, created_at"
+            ))
             .unwrap();
         st.query_map([], row_agent)
             .map(|rows| rows.filter_map(Result::ok).collect())
@@ -286,7 +294,9 @@ impl Store {
     pub fn insert_agent(&self, a: &Agent) -> rusqlite::Result<()> {
         let db = self.db();
         let pos: i64 = db
-            .query_row("SELECT COALESCE(MAX(position),0)+1 FROM agents", [], |r| r.get(0))
+            .query_row("SELECT COALESCE(MAX(position),0)+1 FROM agents", [], |r| {
+                r.get(0)
+            })
             .unwrap_or(0);
         db.execute(
             &format!("INSERT INTO agents ({AGENT_COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)"),
@@ -318,7 +328,10 @@ impl Store {
         let _ = db.execute("DELETE FROM messages WHERE agent_id=?1", [id]);
         let _ = db.execute("DELETE FROM routine_runs WHERE agent_id=?1", [id]);
         let _ = db.execute("DELETE FROM routines WHERE agent_id=?1", [id]);
-        let _ = db.execute("DELETE FROM projection_agent_memories WHERE agent_id=?1", [id]);
+        let _ = db.execute(
+            "DELETE FROM projection_agent_memories WHERE agent_id=?1",
+            [id],
+        );
         crate::memories::discard_pending(&db, id);
         crate::message_marks::forget(&db, id);
         crate::conversation_reads::forget(&db, id);
@@ -326,9 +339,10 @@ impl Store {
     }
 
     pub fn set_session(&self, id: &str, session: Option<&str>) {
-        let _ = self
-            .db()
-            .execute("UPDATE agents SET session_id=?2 WHERE id=?1", params![id, session]);
+        let _ = self.db().execute(
+            "UPDATE agents SET session_id=?2 WHERE id=?1",
+            params![id, session],
+        );
     }
 
     // ---- messages -----------------------------------------------------------
@@ -361,11 +375,22 @@ impl Store {
         self.add_message_ext(agent_id, role, author, content, None)
     }
 
-    pub fn add_message_ext(&self, agent_id: &str, role: &str, author: &str, content: &str, ext_id: Option<&str>) -> i64 {
+    pub fn add_message_ext(
+        &self,
+        agent_id: &str,
+        role: &str,
+        author: &str,
+        content: &str,
+        ext_id: Option<&str>,
+    ) -> i64 {
         let db = self.db();
         // A retried message is already in the chat.
         if let Some(ext) = ext_id {
-            let kept = db.query_row("SELECT id FROM messages WHERE agent_id = ?1 AND ext_id = ?2", params![agent_id, ext], |r| r.get(0));
+            let kept = db.query_row(
+                "SELECT id FROM messages WHERE agent_id = ?1 AND ext_id = ?2",
+                params![agent_id, ext],
+                |r| r.get(0),
+            );
             if let Ok(row) = kept {
                 return row;
             }
@@ -422,9 +447,11 @@ impl Store {
         let mut st = db
             .prepare("SELECT agent_id, COUNT(*) FROM queue WHERE state='pending' GROUP BY agent_id")
             .unwrap();
-        st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as usize)))
-            .map(|rows| rows.filter_map(Result::ok).collect())
-            .unwrap_or_default()
+        st.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as usize))
+        })
+        .map(|rows| rows.filter_map(Result::ok).collect())
+        .unwrap_or_default()
     }
 
     /// Atomically claims the oldest pending item of an agent (FIFO).
@@ -474,7 +501,9 @@ impl Store {
 
     pub fn setting(&self, key: &str) -> Option<String> {
         self.db()
-            .query_row("SELECT value FROM settings WHERE key=?1", [key], |r| r.get(0))
+            .query_row("SELECT value FROM settings WHERE key=?1", [key], |r| {
+                r.get(0)
+            })
             .optional()
             .ok()
             .flatten()
@@ -558,6 +587,9 @@ mod tests {
             s.add_message(&a.id, "user", "you", &i.to_string());
         }
         let m = s.messages(&a.id, 2);
-        assert_eq!(m.iter().map(|m| m.content.as_str()).collect::<Vec<_>>(), ["3", "4"]);
+        assert_eq!(
+            m.iter().map(|m| m.content.as_str()).collect::<Vec<_>>(),
+            ["3", "4"]
+        );
     }
 }

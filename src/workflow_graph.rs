@@ -8,9 +8,23 @@ use crate::js;
 use serde_json::{Map, Value};
 use std::collections::HashSet;
 
-pub const NODE_KINDS: [&str; 12] =
-    ["text", "prompt", "asset", "llm", "agent", "image", "trigger", "condition", "approval", "output", "note", "shape"];
-pub const RUN_STATUSES: [&str; 6] = ["running", "approval", "stopping", "done", "failed", "stopped"];
+pub const NODE_KINDS: [&str; 12] = [
+    "text",
+    "prompt",
+    "asset",
+    "llm",
+    "agent",
+    "image",
+    "trigger",
+    "condition",
+    "approval",
+    "output",
+    "note",
+    "shape",
+];
+pub const RUN_STATUSES: [&str; 6] = [
+    "running", "approval", "stopping", "done", "failed", "stopped",
+];
 /// `WORKFLOW_FORMAT`: the newest graph format this OpenRust reads.
 pub const FORMAT: i64 = 4;
 pub const TITLE_LIMIT: usize = 160;
@@ -39,11 +53,13 @@ fn one_of(list: &[&str], v: Option<&Value>) -> bool {
 
 /// `isIdentifier`.
 pub fn is_identifier(v: Option<&Value>) -> bool {
-    v.and_then(Value::as_str).is_some_and(|s| !s.is_empty() && js::len(s) <= IDENTIFIER)
+    v.and_then(Value::as_str)
+        .is_some_and(|s| !s.is_empty() && js::len(s) <= IDENTIFIER)
 }
 
 fn is_coordinate(v: Option<&Value>) -> bool {
-    v.and_then(Value::as_f64).is_some_and(|n| n.abs() <= MAX_COORDINATE)
+    v.and_then(Value::as_f64)
+        .is_some_and(|n| n.abs() <= MAX_COORDINATE)
 }
 
 fn is_point(v: &Value) -> bool {
@@ -65,7 +81,10 @@ fn is_field_value(v: &Value) -> bool {
 /// `isWorkflowFields`.
 pub fn is_fields(v: &Value) -> bool {
     record(v).is_some_and(|f| {
-        f.len() <= NODE_FIELDS && f.iter().all(|(name, value)| !name.is_empty() && js::len(name) <= FIELD_NAME && is_field_value(value))
+        f.len() <= NODE_FIELDS
+            && f.iter().all(|(name, value)| {
+                !name.is_empty() && js::len(name) <= FIELD_NAME && is_field_value(value)
+            })
     })
 }
 
@@ -76,11 +95,16 @@ pub fn is_node(v: &Value) -> bool {
         && one_of(&NODE_KINDS, n.get("kind"))
         && n.get("at").is_some_and(is_point)
         && n.get("size").is_none_or(|s| {
-            record(s).is_some_and(|s| is_optional_size(s.get("width")) && is_optional_size(s.get("height")) && is_optional_size(s.get("font")))
+            record(s).is_some_and(|s| {
+                is_optional_size(s.get("width"))
+                    && is_optional_size(s.get("height"))
+                    && is_optional_size(s.get("font"))
+            })
         })
         && n.get("locked").is_none_or(Value::is_boolean)
         && n.get("fields").is_some_and(is_fields)
-        && n.get("schedule").is_none_or(|s| n["kind"] == "trigger" && crate::schedule::Schedule::parse(s).is_some())
+        && n.get("schedule")
+            .is_none_or(|s| n["kind"] == "trigger" && crate::schedule::Schedule::parse(s).is_some())
 }
 
 /// `isWorkflowEdge`.
@@ -99,12 +123,23 @@ fn is_stroke(v: &Value) -> bool {
     is_identifier(s.get("id"))
         && is_identifier(s.get("brush"))
         && is_identifier(s.get("color"))
-        && s.get("width").and_then(Value::as_f64).is_some_and(|w| w > 0.0 && w <= MAX_SIZE)
-        && s.get("points").and_then(Value::as_array).is_some_and(|p| p.len() <= STROKE_POINTS && p.iter().all(is_point))
+        && s.get("width")
+            .and_then(Value::as_f64)
+            .is_some_and(|w| w > 0.0 && w <= MAX_SIZE)
+        && s.get("points")
+            .and_then(Value::as_array)
+            .is_some_and(|p| p.len() <= STROKE_POINTS && p.iter().all(is_point))
 }
 
-fn list<'a>(g: &'a Map<String, Value>, key: &str, max: usize, each: fn(&Value) -> bool) -> Option<&'a Vec<Value>> {
-    g.get(key).and_then(Value::as_array).filter(|items| items.len() <= max && items.iter().all(each))
+fn list<'a>(
+    g: &'a Map<String, Value>,
+    key: &str,
+    max: usize,
+    each: fn(&Value) -> bool,
+) -> Option<&'a Vec<Value>> {
+    g.get(key)
+        .and_then(Value::as_array)
+        .filter(|items| items.len() <= max && items.iter().all(each))
 }
 
 fn unique_ids(items: &[Value]) -> bool {
@@ -114,21 +149,27 @@ fn unique_ids(items: &[Value]) -> bool {
 /// `isWorkflowGraph`.
 pub fn is_graph(v: &Value) -> bool {
     let Some(g) = record(v) else { return false };
-    let (Some(nodes), Some(edges), Some(strokes)) =
-        (list(g, "nodes", NODES, is_node), list(g, "edges", EDGES, is_edge), list(g, "strokes", STROKES, is_stroke))
-    else {
+    let (Some(nodes), Some(edges), Some(strokes)) = (
+        list(g, "nodes", NODES, is_node),
+        list(g, "edges", EDGES, is_edge),
+        list(g, "strokes", STROKES, is_stroke),
+    ) else {
         return false;
     };
     let ids: HashSet<&str> = nodes.iter().filter_map(|n| n["id"].as_str()).collect();
     ids.len() == nodes.len()
         && unique_ids(edges)
         && unique_ids(strokes)
-        && edges.iter().all(|e| e["from"].as_str().is_some_and(|f| ids.contains(f)) && e["to"].as_str().is_some_and(|t| ids.contains(t)))
+        && edges.iter().all(|e| {
+            e["from"].as_str().is_some_and(|f| ids.contains(f))
+                && e["to"].as_str().is_some_and(|t| ids.contains(t))
+        })
 }
 
 /// `isTitle`: at most 160 UTF-16 units and not blank.
 pub fn is_title(v: Option<&Value>) -> bool {
-    v.and_then(Value::as_str).is_some_and(|s| js::len(s) <= TITLE_LIMIT && !js::trim(s).is_empty())
+    v.and_then(Value::as_str)
+        .is_some_and(|s| js::len(s) <= TITLE_LIMIT && !js::trim(s).is_empty())
 }
 
 pub fn empty() -> Value {
@@ -156,7 +197,10 @@ fn ports(kind: &str) -> (&'static [&'static str], &'static [&'static str]) {
 }
 
 fn edge_problem(from: &Value, to: &Value, edge: &Value) -> Option<&'static str> {
-    let (fk, tk) = (from["kind"].as_str().unwrap_or(""), to["kind"].as_str().unwrap_or(""));
+    let (fk, tk) = (
+        from["kind"].as_str().unwrap_or(""),
+        to["kind"].as_str().unwrap_or(""),
+    );
     if !is_step_kind(fk) || !is_step_kind(tk) {
         return Some("annotation");
     }
@@ -178,11 +222,18 @@ pub fn graph_problem(graph: &Value) -> Option<&'static str> {
     let find = |id: &Value| nodes.iter().find(|n| &n["id"] == id);
     let mut seen = HashSet::new();
     for edge in graph["edges"].as_array().into_iter().flatten() {
-        let (Some(from), Some(to)) = (find(&edge["from"]), find(&edge["to"])) else { return Some("port") };
+        let (Some(from), Some(to)) = (find(&edge["from"]), find(&edge["to"])) else {
+            return Some("port");
+        };
         if let Some(problem) = edge_problem(from, to, edge) {
             return Some(problem);
         }
-        let key = (edge["from"].clone(), edge["to"].clone(), edge["type"].clone(), edge.get("branch").cloned());
+        let key = (
+            edge["from"].clone(),
+            edge["to"].clone(),
+            edge["type"].clone(),
+            edge.get("branch").cloned(),
+        );
         if !seen.insert(key.clone()) {
             return Some("duplicate");
         }
@@ -191,7 +242,10 @@ pub fn graph_problem(graph: &Value) -> Option<&'static str> {
 }
 
 pub fn nodes(graph: &Value) -> &[Value] {
-    graph["nodes"].as_array().map(Vec::as_slice).unwrap_or_default()
+    graph["nodes"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
 }
 
 fn text_field<'a>(node: &'a Value, name: &str) -> &'a str {
@@ -213,14 +267,37 @@ pub fn node_timezone(node: &Value) -> Option<String> {
 // ---- known values -------------------------------------------------------------
 
 const GITHUB_EVENTS: &[&str] = &[
-    "issue.opened", "issue.closed", "issue.labeled", "pr.opened", "pr.updated", "pr.reviewRequested",
-    "pr.reviewSubmitted", "pr.checksFailed", "pr.merged", "comment", "mention", "assigned",
+    "issue.opened",
+    "issue.closed",
+    "issue.labeled",
+    "pr.opened",
+    "pr.updated",
+    "pr.reviewRequested",
+    "pr.reviewSubmitted",
+    "pr.checksFailed",
+    "pr.merged",
+    "comment",
+    "mention",
+    "assigned",
 ];
 const GITHUB_ACTIONS: &[&str] = &[
-    "comment", "label.add", "label.remove", "assign", "review.request", "review.approve", "review.changes", "close",
-    "reopen", "issue.create", "reply", "post", "react",
+    "comment",
+    "label.add",
+    "label.remove",
+    "assign",
+    "review.request",
+    "review.approve",
+    "review.changes",
+    "close",
+    "reopen",
+    "issue.create",
+    "reply",
+    "post",
+    "react",
 ];
-const EFFORTS: &[&str] = &["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+const EFFORTS: &[&str] = &[
+    "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
+];
 const EMOJI: &[&str] = &["✅", "👀", "🎉", "❌", "👍", "👌"];
 
 /// The fields of `WORKFLOW_NODE_REGISTRY` that only take listed values, and whether a field is a
@@ -228,13 +305,33 @@ const EMOJI: &[&str] = &["✅", "👀", "🎉", "❌", "👍", "👌"];
 fn value_fields(kind: &str) -> &'static [(&'static str, &'static [&'static str], bool)] {
     match kind {
         "trigger" => &[
-            ("trigger", &["manual", "schedule", "webhook", "message", "github", "discord", "telegram", "slack"], false),
+            (
+                "trigger",
+                &[
+                    "manual", "schedule", "webhook", "message", "github", "discord", "telegram",
+                    "slack",
+                ],
+                false,
+            ),
             ("event", GITHUB_EVENTS, false),
             ("filters", &["notBot", "firstTime", "title", "branch"], true),
         ],
         "llm" | "condition" => &[("effort", EFFORTS, false)],
         "output" => &[
-            ("target", &["notify", "channel", "file", "github", "discord", "telegram", "slack", "chat-channel"], false),
+            (
+                "target",
+                &[
+                    "notify",
+                    "channel",
+                    "file",
+                    "github",
+                    "discord",
+                    "telegram",
+                    "slack",
+                    "chat-channel",
+                ],
+                false,
+            ),
             ("item", &["event", "input"], false),
             ("action", GITHUB_ACTIONS, false),
             ("labelsFrom", &["agent", "list"], false),
@@ -244,7 +341,13 @@ fn value_fields(kind: &str) -> &'static [(&'static str, &'static [&'static str],
         "asset" => &[("media", &["video", "audio"], false)],
         "image" => &[
             ("media", &["image", "video"], false),
-            ("aspect", &["1:1", "4:3", "16:9", "9:16", "4:5", "5:4", "21:9", "3:4", "custom"], false),
+            (
+                "aspect",
+                &[
+                    "1:1", "4:3", "16:9", "9:16", "4:5", "5:4", "21:9", "3:4", "custom",
+                ],
+                false,
+            ),
             ("background", &["solid", "transparent"], false),
             ("voice", &["ara", "eve", "leo", "rex"], false),
         ],
@@ -254,7 +357,10 @@ fn value_fields(kind: &str) -> &'static [(&'static str, &'static [&'static str],
 
 /// `workflowListField`.
 pub fn list_field(v: &str) -> Vec<&str> {
-    v.split('\n').map(js::trim).filter(|l| !l.is_empty()).collect()
+    v.split('\n')
+        .map(js::trim)
+        .filter(|l| !l.is_empty())
+        .collect()
 }
 
 /// `workflowUnknownFields`: the names of fields whose value this OpenRust does not know.
@@ -262,12 +368,18 @@ pub fn unknown_fields(node: &Value) -> Vec<&'static str> {
     let kind = node["kind"].as_str().unwrap_or("");
     value_fields(kind)
         .iter()
-        .filter(|(name, values, is_list)| match node["fields"][*name].as_str() {
-            Some(v) if !v.is_empty() => {
-                if *is_list { !list_field(v).iter().all(|i| values.contains(i)) } else { !values.contains(&v) }
-            }
-            _ => false,
-        })
+        .filter(
+            |(name, values, is_list)| match node["fields"][*name].as_str() {
+                Some(v) if !v.is_empty() => {
+                    if *is_list {
+                        !list_field(v).iter().all(|i| values.contains(i))
+                    } else {
+                        !values.contains(&v)
+                    }
+                }
+                _ => false,
+            },
+        )
         .map(|(name, ..)| *name)
         .collect()
 }
@@ -278,11 +390,15 @@ pub fn unknown_fields(node: &Value) -> Vec<&'static str> {
 /// (a regex with the `i` and `u` flags) "ſ" and the Kelvin sign also match, as in JavaScript.
 fn name_end(c: &[char], i: usize, fold: bool) -> Option<usize> {
     let folds = |ch: char| fold && matches!(ch, 'ſ' | '\u{212A}');
-    let first = c.get(i).is_some_and(|&ch| ch.is_ascii_alphabetic() || ch == '_' || folds(ch));
+    let first = c
+        .get(i)
+        .is_some_and(|&ch| ch.is_ascii_alphabetic() || ch == '_' || folds(ch));
     if !first {
         return None;
     }
-    let end = (i..c.len()).find(|&j| !(c[j].is_ascii_alphanumeric() || c[j] == '_' || folds(c[j]))).unwrap_or(c.len());
+    let end = (i..c.len())
+        .find(|&j| !(c[j].is_ascii_alphanumeric() || c[j] == '_' || folds(c[j])))
+        .unwrap_or(c.len());
     (end - i <= 40).then_some(end)
 }
 
@@ -301,7 +417,8 @@ pub(crate) fn template_at(c: &[char], i: usize) -> Option<(String, usize)> {
     let start = skip_space(c, i + 2);
     let end = name_end(c, start, false)?;
     let close = skip_space(c, end);
-    (c.get(close) == Some(&'}') && c.get(close + 1) == Some(&'}')).then(|| (c[start..end].iter().collect(), close + 2))
+    (c.get(close) == Some(&'}') && c.get(close + 1) == Some(&'}'))
+        .then(|| (c[start..end].iter().collect(), close + 2))
 }
 
 /// `workflowTemplateNames`.
@@ -331,8 +448,21 @@ fn has_template(text: &str) -> bool {
 fn type_word(word: &str) -> bool {
     matches!(
         word,
-        "text" | "string" | "number" | "integer" | "int" | "float" | "yes/no" | "yesno" | "boolean" | "bool" | "list"
-            | "list of text" | "text[]" | "string[]" | "array"
+        "text"
+            | "string"
+            | "number"
+            | "integer"
+            | "int"
+            | "float"
+            | "yes/no"
+            | "yesno"
+            | "boolean"
+            | "bool"
+            | "list"
+            | "list of text"
+            | "text[]"
+            | "string[]"
+            | "array"
     )
 }
 
@@ -353,8 +483,18 @@ fn answer_type_refused(text: &str) -> Option<bool> {
     }
     let one_of = word.starts_with("one of ");
     let trimmed = js::trim(text);
-    let listed: String = if one_of { utf16_from(trimmed, 7) } else { text.to_string() };
-    let separator = if listed.contains('|') { '|' } else if one_of { ',' } else { return None };
+    let listed: String = if one_of {
+        utf16_from(trimmed, 7)
+    } else {
+        text.to_string()
+    };
+    let separator = if listed.contains('|') {
+        '|'
+    } else if one_of {
+        ','
+    } else {
+        return None;
+    };
     let mut labels: Vec<&str> = Vec::new();
     for label in listed.split(separator) {
         let label = js::trim(label);
@@ -386,7 +526,11 @@ fn is_field_name(name: &str) -> bool {
 /// The field names of `parseWorkflowAnswerSpec`.
 fn answer_spec_names(text: &str) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
-    for line in text.split(['\n', ';']).map(js::trim).filter(|l| !l.is_empty()) {
+    for line in text
+        .split(['\n', ';'])
+        .map(js::trim)
+        .filter(|l| !l.is_empty())
+    {
         let colon = line.find(':');
         let raw = js::trim(colon.map_or(line, |c| &line[..c]));
         let name = raw.strip_suffix('?').map_or(raw, js::trim);
@@ -405,9 +549,15 @@ fn answer_spec_names(text: &str) -> Vec<String> {
 /// The names of `workflowAnswerFieldsOf`.
 fn answer_names_of(node: &Value) -> Vec<String> {
     let kind = node["kind"].as_str().unwrap_or("");
-    let can = kind == "agent" || kind == "llm" || (kind == "trigger" && node["fields"]["trigger"] == "webhook");
+    let can = kind == "agent"
+        || kind == "llm"
+        || (kind == "trigger" && node["fields"]["trigger"] == "webhook");
     let answer = text_field(node, "answer");
-    if can && !js::trim(answer).is_empty() { answer_spec_names(answer) } else { Vec::new() }
+    if can && !js::trim(answer).is_empty() {
+        answer_spec_names(answer)
+    } else {
+        Vec::new()
+    }
 }
 
 /// The names of `workflowTriggerFields`.
@@ -419,13 +569,53 @@ fn trigger_field_names(node: &Value) -> &'static [&'static str] {
     match node["fields"]["trigger"].as_str() {
         Some("schedule") => &["run_time", "local_date", "local_time", "weekday"],
         Some("github") => &[
-            "repository", "actor", "action", "number", "pull_request", "url", "title", "body", "author", "state", "labels",
-            "label", "assignee", "reviewer", "comment_author", "comment_body", "comment_url", "review_author",
-            "review_state", "review_body", "review_url", "check_conclusion", "check_app", "head_branch",
+            "repository",
+            "actor",
+            "action",
+            "number",
+            "pull_request",
+            "url",
+            "title",
+            "body",
+            "author",
+            "state",
+            "labels",
+            "label",
+            "assignee",
+            "reviewer",
+            "comment_author",
+            "comment_body",
+            "comment_url",
+            "review_author",
+            "review_state",
+            "review_body",
+            "review_url",
+            "check_conclusion",
+            "check_app",
+            "head_branch",
         ],
-        Some("discord") => &[MESSAGE[0], MESSAGE[1], MESSAGE[2], MESSAGE[3], "channel", "channel_id", "server"],
-        Some("telegram") => &[MESSAGE[0], MESSAGE[1], MESSAGE[2], MESSAGE[3], "chat", "chat_id"],
-        Some("slack") => &[MESSAGE[0], MESSAGE[1], MESSAGE[2], MESSAGE[3], "channel", "channel_id", "workspace", "thread_id"],
+        Some("discord") => &[
+            MESSAGE[0],
+            MESSAGE[1],
+            MESSAGE[2],
+            MESSAGE[3],
+            "channel",
+            "channel_id",
+            "server",
+        ],
+        Some("telegram") => &[
+            MESSAGE[0], MESSAGE[1], MESSAGE[2], MESSAGE[3], "chat", "chat_id",
+        ],
+        Some("slack") => &[
+            MESSAGE[0],
+            MESSAGE[1],
+            MESSAGE[2],
+            MESSAGE[3],
+            "channel",
+            "channel_id",
+            "workspace",
+            "thread_id",
+        ],
         _ => &[],
     }
 }
@@ -456,7 +646,8 @@ fn split_words(text: &[char], word: &str) -> Vec<Vec<char>> {
     let mut quote: Option<char> = None;
     let mut start = 0;
     let mut i = 0;
-    let trimmed = |s: &[char]| -> Vec<char> { js::trim(&s.iter().collect::<String>()).chars().collect() };
+    let trimmed =
+        |s: &[char]| -> Vec<char> { js::trim(&s.iter().collect::<String>()).chars().collect() };
     while i < text.len() {
         let ch = text[i];
         if let Some(q) = quote {
@@ -466,7 +657,9 @@ fn split_words(text: &[char], word: &str) -> Vec<Vec<char>> {
             i += 1;
             continue;
         }
-        if (ch == '"' || ch == '\'') && (i == 0 || js::is_space(text[i - 1]) || "=<>!".contains(text[i - 1])) {
+        if (ch == '"' || ch == '\'')
+            && (i == 0 || js::is_space(text[i - 1]) || "=<>!".contains(text[i - 1]))
+        {
             quote = Some(ch);
             i += 1;
             continue;
@@ -486,7 +679,11 @@ fn split_words(text: &[char], word: &str) -> Vec<Vec<char>> {
         i += 1;
     }
     parts.push(trimmed(&text[start..]));
-    if parts.iter().all(|p| !p.is_empty()) { parts } else { Vec::new() }
+    if parts.iter().all(|p| !p.is_empty()) {
+        parts
+    } else {
+        Vec::new()
+    }
 }
 
 fn rest_is_line(c: &[char], from: usize) -> bool {
@@ -508,8 +705,14 @@ fn unquote(text: &[char]) -> String {
     let quoted = value.len() >= 2
         && (value[0] == '"' || value[0] == '\'')
         && value[value.len() - 1] == value[0]
-        && !value[1..value.len() - 1].iter().any(|&c| js::is_line_end(c));
-    if quoted { value[1..value.len() - 1].iter().collect() } else { value.iter().collect() }
+        && !value[1..value.len() - 1]
+            .iter()
+            .any(|&c| js::is_line_end(c));
+    if quoted {
+        value[1..value.len() - 1].iter().collect()
+    } else {
+        value.iter().collect()
+    }
 }
 
 /// `parseTest`, or `None` when it is not a test.
@@ -518,20 +721,37 @@ fn parse_test(t: &[char]) -> Option<Test> {
     if let Some(after) = word_at(t, 0, "not") {
         let start = skip_space(t, after);
         if start > after && name_end(t, start, true) == Some(t.len()) {
-            return Some(Test { name: name(start, t.len()), operator: "unset", value: String::new() });
+            return Some(Test {
+                name: name(start, t.len()),
+                operator: "unset",
+                value: String::new(),
+            });
         }
     }
     if name_end(t, 0, true) == Some(t.len()) {
-        return Some(Test { name: name(0, t.len()), operator: "set", value: String::new() });
+        return Some(Test {
+            name: name(0, t.len()),
+            operator: "set",
+            value: String::new(),
+        });
     }
     if let Some(end) = name_end(t, 0, false) {
         let op_at = skip_space(t, end);
         for op in ["!=", ">=", "<=", "==", "=", ">", "<"] {
-            let Some(after) = word_at(t, op_at, op) else { continue };
+            let Some(after) = word_at(t, op_at, op) else {
+                continue;
+            };
             let value = skip_space(t, after);
-            if t.get(value).is_some_and(|&ch| !js::is_space(ch) && !"=<>!".contains(ch)) && rest_is_line(t, value + 1) {
+            if t.get(value)
+                .is_some_and(|&ch| !js::is_space(ch) && !"=<>!".contains(ch))
+                && rest_is_line(t, value + 1)
+            {
                 let operator = if op == "==" { "=" } else { op };
-                return Some(Test { name: name(0, end), operator, value: unquote(&t[value..]) });
+                return Some(Test {
+                    name: name(0, end),
+                    operator,
+                    value: unquote(&t[value..]),
+                });
             }
         }
     }
@@ -541,7 +761,9 @@ fn parse_test(t: &[char]) -> Option<Test> {
         return None;
     }
     for word in ["contains", "is not", "is"] {
-        let Some(after) = word_at(t, word_start, word) else { continue };
+        let Some(after) = word_at(t, word_start, word) else {
+            continue;
+        };
         let spaces = skip_space(t, after);
         if spaces == after {
             continue;
@@ -549,7 +771,10 @@ fn parse_test(t: &[char]) -> Option<Test> {
         let (fits, value_at) = if spaces < t.len() {
             (rest_is_line(t, spaces), spaces)
         } else {
-            (spaces - after >= 2 && !js::is_line_end(t[spaces - 1]), spaces - 1)
+            (
+                spaces - after >= 2 && !js::is_line_end(t[spaces - 1]),
+                spaces - 1,
+            )
         };
         if fits {
             let operator = match word {
@@ -557,7 +782,11 @@ fn parse_test(t: &[char]) -> Option<Test> {
                 "is" => "=",
                 _ => "!=",
             };
-            return Some(Test { name: name(0, end), operator, value: unquote(&t[value_at..]) });
+            return Some(Test {
+                name: name(0, end),
+                operator,
+                value: unquote(&t[value_at..]),
+            });
         }
     }
     None
@@ -566,16 +795,28 @@ fn parse_test(t: &[char]) -> Option<Test> {
 /// `parseWorkflowCheck`: groups joined with `or`, each a list of tests joined with `and`.
 pub fn parse_check(text: &str) -> Option<Vec<Vec<Test>>> {
     let text: Vec<char> = js::trim(text).chars().collect();
-    let groups: Vec<Vec<Vec<char>>> = split_words(&text, "or").iter().map(|g| split_words(g, "and")).collect();
+    let groups: Vec<Vec<Vec<char>>> = split_words(&text, "or")
+        .iter()
+        .map(|g| split_words(g, "and"))
+        .collect();
     if groups.is_empty() || groups.iter().any(Vec::is_empty) {
         return None;
     }
-    groups.iter().map(|g| g.iter().map(|t| parse_test(t)).collect()).collect()
+    groups
+        .iter()
+        .map(|g| g.iter().map(|t| parse_test(t)).collect())
+        .collect()
 }
 
 /// The names of `parseWorkflowCheck`, or `None` when the check does not parse.
 fn check_names(text: &str) -> Option<Vec<String>> {
-    Some(parse_check(text)?.into_iter().flatten().map(|t| t.name).collect())
+    Some(
+        parse_check(text)?
+            .into_iter()
+            .flatten()
+            .map(|t| t.name)
+            .collect(),
+    )
 }
 
 /// `workflowNodeAnswerNames`.
@@ -588,8 +829,16 @@ fn node_answer_names(node: &Value) -> Vec<String> {
         _ => &[],
     };
     let mut names: Vec<String> = Vec::new();
-    let checked = if node["kind"] == "condition" { check_names(text_field(node, "check")).unwrap_or_default() } else { Vec::new() };
-    for name in templated.iter().flat_map(|f| template_names(text_field(node, f))).chain(checked) {
+    let checked = if node["kind"] == "condition" {
+        check_names(text_field(node, "check")).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    for name in templated
+        .iter()
+        .flat_map(|f| template_names(text_field(node, f)))
+        .chain(checked)
+    {
         if !names.contains(&name) {
             names.push(name);
         }
@@ -600,14 +849,21 @@ fn node_answer_names(node: &Value) -> Vec<String> {
 /// `workflowAnswerSources` with the host scope: for each source, its names and whether they are
 /// the trigger's built-in fields.
 fn answer_sources(graph: &Value, node_id: &str) -> Vec<(Vec<String>, bool)> {
-    fn visit(graph: &Value, id: &str, seen: &mut HashSet<String>, out: &mut Vec<(Vec<String>, bool)>) {
+    fn visit(
+        graph: &Value,
+        id: &str,
+        seen: &mut HashSet<String>,
+        out: &mut Vec<(Vec<String>, bool)>,
+    ) {
         for edge in graph["edges"].as_array().into_iter().flatten() {
             let from = edge["from"].as_str().unwrap_or("");
             if edge["to"] != id || edge["type"] != "text" || seen.contains(from) {
                 continue;
             }
             seen.insert(from.to_string());
-            let Some(node) = nodes(graph).iter().find(|n| n["id"] == from) else { continue };
+            let Some(node) = nodes(graph).iter().find(|n| n["id"] == from) else {
+                continue;
+            };
             let fields = answer_names_of(node);
             let built_in = trigger_field_names(node);
             if !fields.is_empty() {
@@ -628,7 +884,9 @@ fn answer_sources(graph: &Value, node_id: &str) -> Vec<(Vec<String>, bool)> {
 fn output_uses_names(node: &Value) -> bool {
     node["kind"] == "output"
         && (!js::trim(text_field(node, "message")).is_empty()
-            || ["title", "labels", "person"].iter().any(|f| node["fields"][*f].as_str().is_some_and(has_template)))
+            || ["title", "labels", "person"]
+                .iter()
+                .any(|f| node["fields"][*f].as_str().is_some_and(has_template)))
 }
 
 fn reads_trigger_fields(graph: &Value, node: &Value) -> bool {
@@ -638,10 +896,15 @@ fn reads_trigger_fields(graph: &Value, node: &Value) -> bool {
     }
     let sources = answer_sources(graph, node["id"].as_str().unwrap_or(""));
     let names = |built_in: bool| -> HashSet<&String> {
-        sources.iter().filter(|(_, b)| *b == built_in).flat_map(|(n, _)| n).collect()
+        sources
+            .iter()
+            .filter(|(_, b)| *b == built_in)
+            .flat_map(|(n, _)| n)
+            .collect()
     };
     let (declared, built_in) = (names(false), names(true));
-    used.iter().any(|n| built_in.contains(n) && !declared.contains(n))
+    used.iter()
+        .any(|n| built_in.contains(n) && !declared.contains(n))
 }
 
 /// `workflowGraphFormat`: the oldest format that can read this graph.
@@ -654,7 +917,9 @@ pub fn graph_format(graph: &Value) -> i64 {
     if n.iter().any(|node| reads_trigger_fields(graph, node)) {
         format = format.max(3);
     }
-    if n.iter().any(|node| node["kind"] == "asset" && one_of(&["video", "audio"], node["fields"].get("media"))) {
+    if n.iter().any(|node| {
+        node["kind"] == "asset" && one_of(&["video", "audio"], node["fields"].get("media"))
+    }) {
         format = format.max(4);
     }
     format
@@ -688,14 +953,26 @@ mod tests {
 
     #[test]
     fn names_and_format() {
-        assert_eq!(template_names("{{ a }} {{b}} {{{c}} {{a}} {{1x}}"), ["a", "b", "c"]);
-        assert_eq!(check_names("score >= 3 and not done or status is 'open'"), Some(vec!["score".into(), "done".into(), "status".into()]));
+        assert_eq!(
+            template_names("{{ a }} {{b}} {{{c}} {{a}} {{1x}}"),
+            ["a", "b", "c"]
+        );
+        assert_eq!(
+            check_names("score >= 3 and not done or status is 'open'"),
+            Some(vec!["score".into(), "done".into(), "status".into()])
+        );
         assert_eq!(check_names("a and"), None);
-        assert_eq!(answer_spec_names("score: number; tag: one of a, b; bad: one of a; x"), ["score", "tag", "x"]);
+        assert_eq!(
+            answer_spec_names("score: number; tag: one of a, b; bad: one of a; x"),
+            ["score", "tag", "x"]
+        );
         let trigger = node("t", "trigger", json!({ "trigger": "github" }));
         let agent = node("s", "agent", json!({ "task": "Look at {{title}}" }));
         let g = json!({ "nodes": [trigger, agent], "edges": [{ "id": "e", "from": "t", "to": "s", "type": "text" }], "strokes": [] });
         assert_eq!(graph_format(&g), 3);
-        assert_eq!(unknown_fields(&node("o", "output", json!({ "target": "fax" }))), ["target"]);
+        assert_eq!(
+            unknown_fields(&node("o", "output", json!({ "target": "fax" }))),
+            ["target"]
+        );
     }
 }

@@ -25,15 +25,20 @@ fn err(text: &str) -> Error {
 fn too_short(fixed: bool) -> Error {
     let m = MINIMUM_INTERVAL_MINUTES;
     if fixed {
-        format!("Routine intervals must be at least {m} minutes. Use {m} minutes or more, or a fixed time.")
+        format!(
+            "Routine intervals must be at least {m} minutes. Use {m} minutes or more, or a fixed time."
+        )
     } else {
-        format!("Routine intervals must be at least {m} minutes. Use {m} minutes or more, or a daily, weekly, or cron schedule.")
+        format!(
+            "Routine intervals must be at least {m} minutes. Use {m} minutes or more, or a daily, weekly, or cron schedule."
+        )
     }
 }
 
 const SCHEDULE_INVALID: &str = "The routine schedule is invalid.";
 const NO_OCCURRENCE: &str = "The schedule has no occurrence within the next five years.";
-const ONCE_PASSED: &str = "The time of this one-time routine is in the past. Choose a later date or time.";
+const ONCE_PASSED: &str =
+    "The time of this one-time routine is in the past. Choose a later date or time.";
 const TIMEZONE_INVALID: &str = "The routine timezone is invalid.";
 const ANCHOR_INVALID: &str = "The routine interval anchor is invalid.";
 const CRON_FIELDS: &str = "Custom schedules must use five cron fields.";
@@ -59,15 +64,45 @@ pub enum TimeSel {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Schedule {
-    Hourly { minute: u32 },
-    Daily { hour: u32, minute: u32 },
-    Weekdays { hour: u32, minute: u32 },
-    Weekly { weekday: u32, hour: u32, minute: u32 },
-    Monthly { day: u32, hour: u32, minute: u32 },
-    Interval { amount: i64, unit_ms: i64, anchor: Option<i64> },
-    Advanced { months: Vec<u32>, days: Days, time: TimeSel },
-    Custom { expression: String },
-    Once { date: NaiveDate, hour: u32, minute: u32 },
+    Hourly {
+        minute: u32,
+    },
+    Daily {
+        hour: u32,
+        minute: u32,
+    },
+    Weekdays {
+        hour: u32,
+        minute: u32,
+    },
+    Weekly {
+        weekday: u32,
+        hour: u32,
+        minute: u32,
+    },
+    Monthly {
+        day: u32,
+        hour: u32,
+        minute: u32,
+    },
+    Interval {
+        amount: i64,
+        unit_ms: i64,
+        anchor: Option<i64>,
+    },
+    Advanced {
+        months: Vec<u32>,
+        days: Days,
+        time: TimeSel,
+    },
+    Custom {
+        expression: String,
+    },
+    Once {
+        date: NaiveDate,
+        hour: u32,
+        minute: u32,
+    },
 }
 
 fn int_in(v: &Value, lo: i64, hi: i64) -> Option<i64> {
@@ -79,7 +114,13 @@ fn int_in(v: &Value, lo: i64, hi: i64) -> Option<i64> {
 pub fn parse_time(v: &Value) -> Option<(u32, u32)> {
     let s = v.as_str()?;
     let b = s.as_bytes();
-    if b.len() != 5 || b[2] != b':' || !b.iter().enumerate().all(|(i, c)| i == 2 || c.is_ascii_digit()) {
+    if b.len() != 5
+        || b[2] != b':'
+        || !b
+            .iter()
+            .enumerate()
+            .all(|(i, c)| i == 2 || c.is_ascii_digit())
+    {
         return None;
     }
     let h: u32 = s[..2].parse().ok()?;
@@ -97,13 +138,21 @@ pub fn parse_date(v: &Value) -> Option<NaiveDate> {
 
 /// JavaScript's `Date.parse` for the ISO strings OpenBot stores.
 pub fn parse_instant(s: &str) -> Option<i64> {
-    chrono::DateTime::parse_from_rfc3339(s).ok().map(|d| d.timestamp_millis()).or_else(|| {
-        NaiveDate::parse_from_str(s, "%Y-%m-%d").ok().map(|d| d.and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp_millis())
-    })
+    chrono::DateTime::parse_from_rfc3339(s)
+        .ok()
+        .map(|d| d.timestamp_millis())
+        .or_else(|| {
+            NaiveDate::parse_from_str(s, "%Y-%m-%d")
+                .ok()
+                .map(|d| d.and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp_millis())
+        })
 }
 
 pub fn iso(ms: i64) -> String {
-    Utc.timestamp_millis_opt(ms).single().map(|d| d.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()).unwrap_or_default()
+    Utc.timestamp_millis_opt(ms)
+        .single()
+        .map(|d| d.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())
+        .unwrap_or_default()
 }
 
 fn int_list(v: &Value, lo: i64, hi: i64) -> Option<Vec<u32>> {
@@ -111,7 +160,9 @@ fn int_list(v: &Value, lo: i64, hi: i64) -> Option<Vec<u32>> {
     if a.is_empty() {
         return None;
     }
-    a.iter().map(|x| int_in(x, lo, hi).map(|n| n as u32)).collect()
+    a.iter()
+        .map(|x| int_in(x, lo, hi).map(|n| n as u32))
+        .collect()
 }
 
 impl Schedule {
@@ -119,7 +170,9 @@ impl Schedule {
     pub fn parse(v: &Value) -> Option<Schedule> {
         let time = |key: &str| parse_time(&v[key]);
         Some(match v["kind"].as_str()? {
-            "hourly" => Schedule::Hourly { minute: int_in(&v["minute"], 0, 59)? as u32 },
+            "hourly" => Schedule::Hourly {
+                minute: int_in(&v["minute"], 0, 59)? as u32,
+            },
             "daily" => {
                 let (hour, minute) = time("time")?;
                 Schedule::Daily { hour, minute }
@@ -131,7 +184,11 @@ impl Schedule {
             "weekly" => {
                 let weekday = int_in(&v["weekday"], 0, 6)? as u32;
                 let (hour, minute) = time("time")?;
-                Schedule::Weekly { weekday, hour, minute }
+                Schedule::Weekly {
+                    weekday,
+                    hour,
+                    minute,
+                }
             }
             "monthly" => {
                 let day = int_in(&v["day"], 1, 31)? as u32;
@@ -148,7 +205,11 @@ impl Schedule {
                 };
                 let anchor = parse_instant(v["anchorAt"].as_str()?);
                 anchor?;
-                Schedule::Interval { amount, unit_ms, anchor }
+                Schedule::Interval {
+                    amount,
+                    unit_ms,
+                    anchor,
+                }
             }
             "advanced" => {
                 let months = int_list(&v["months"], 1, 12)?;
@@ -182,7 +243,9 @@ impl Schedule {
                 if expression.is_empty() || expression.encode_utf16().count() > CRON_LIMIT {
                     return None;
                 }
-                Schedule::Custom { expression: expression.to_string() }
+                Schedule::Custom {
+                    expression: expression.to_string(),
+                }
             }
             "once" => {
                 let date = parse_date(&v["date"])?;
@@ -218,12 +281,17 @@ pub fn validate_stored(v: &Value, tz_name: &str) -> Result<(Schedule, Tz), Error
     let schedule = Schedule::parse(v).ok_or_else(|| err(SCHEDULE_INVALID))?;
     let tz = timezone(tz_name)?;
     match &schedule {
-        Schedule::Interval { amount, unit_ms, .. } => {
+        Schedule::Interval {
+            amount, unit_ms, ..
+        } => {
             if amount * unit_ms < MINIMUM_INTERVAL_MS {
                 return Err(too_short(false));
             }
         }
-        Schedule::Advanced { time: TimeSel::Every { amount, hours }, .. } => {
+        Schedule::Advanced {
+            time: TimeSel::Every { amount, hours },
+            ..
+        } => {
             if amount * if *hours { 3_600_000 } else { 60_000 } < MINIMUM_INTERVAL_MS {
                 return Err(too_short(true));
             }
@@ -246,7 +314,11 @@ pub fn validate(v: &Value, tz_name: &str) -> Result<(Schedule, Tz), Error> {
     if let Schedule::Custom { expression } = &schedule {
         validate_cron_save_syntax(expression)?;
     }
-    if let Schedule::Advanced { time: TimeSel::Every { .. }, .. } = &schedule {
+    if let Schedule::Advanced {
+        time: TimeSel::Every { .. },
+        ..
+    } = &schedule
+    {
         if runs_too_close(&cron_spec(&schedule)?, tz) {
             return Err(too_short(true));
         }
@@ -256,9 +328,13 @@ pub fn validate(v: &Value, tz_name: &str) -> Result<(Schedule, Tz), Error> {
 
 fn runs_too_close(spec: &CronSpec, tz: Tz) -> bool {
     let reference = parse_instant("2026-01-01T00:00:00.000Z").unwrap_or(0);
-    let Ok(mut previous) = next_cron(spec, tz, reference) else { return false };
+    let Ok(mut previous) = next_cron(spec, tz, reference) else {
+        return false;
+    };
     for _ in 0..200 {
-        let Ok(next) = next_cron(spec, tz, previous) else { return false };
+        let Ok(next) = next_cron(spec, tz, previous) else {
+            return false;
+        };
         if next - previous < MINIMUM_INTERVAL_MS {
             return true;
         }
@@ -280,9 +356,17 @@ pub fn next_valid(schedule: &Schedule, tz: Tz, after: i64) -> Result<i64, Error>
     match schedule {
         Schedule::Once { .. } => {
             let due = once_instant(schedule, tz)?;
-            if after < due { Ok(due) } else { Err(err(ONCE_PASSED)) }
+            if after < due {
+                Ok(due)
+            } else {
+                Err(err(ONCE_PASSED))
+            }
         }
-        Schedule::Interval { amount, unit_ms, anchor } => {
+        Schedule::Interval {
+            amount,
+            unit_ms,
+            anchor,
+        } => {
             let duration = amount * unit_ms;
             let anchor = anchor.ok_or_else(|| err(ANCHOR_INVALID))?;
             if after < anchor {
@@ -297,8 +381,12 @@ pub fn next_valid(schedule: &Schedule, tz: Tz, after: i64) -> Result<i64, Error>
 
 /// `routineOnceInstant`: the date and time in the zone, moved past a DST gap.
 pub fn once_instant(schedule: &Schedule, tz: Tz) -> Result<i64, Error> {
-    let Schedule::Once { date, hour, minute } = schedule else { return Err(err(SCHEDULE_INVALID)) };
-    let start = date.and_hms_opt(*hour, *minute, 0).ok_or_else(|| err(SCHEDULE_INVALID))?;
+    let Schedule::Once { date, hour, minute } = schedule else {
+        return Err(err(SCHEDULE_INVALID));
+    };
+    let start = date
+        .and_hms_opt(*hour, *minute, 0)
+        .ok_or_else(|| err(SCHEDULE_INVALID))?;
     for step in 0..=MAX_GAP_MINUTES {
         let local = start + chrono::Duration::minutes(step);
         if let Some(first) = candidates_naive(local, tz).first() {
@@ -339,11 +427,17 @@ struct CronSpec {
 
 fn field(values: impl IntoIterator<Item = u32>) -> Field {
     let set: BTreeSet<u32> = values.into_iter().collect();
-    Field { values: set.into_iter().collect(), wildcard: false }
+    Field {
+        values: set.into_iter().collect(),
+        wildcard: false,
+    }
 }
 
 fn wildcard(lo: u32, hi: u32) -> Field {
-    Field { values: (lo..=hi).collect(), wildcard: true }
+    Field {
+        values: (lo..=hi).collect(),
+        wildcard: true,
+    }
 }
 
 fn stepped(lo: u32, hi: u32, step: i64) -> Vec<u32> {
@@ -351,17 +445,54 @@ fn stepped(lo: u32, hi: u32, step: i64) -> Vec<u32> {
 }
 
 fn cron_spec(schedule: &Schedule) -> Result<CronSpec, Error> {
-    let spec = |minute, hour, day, month, weekday| CronSpec { minute, hour, day, month, weekday, exact: None };
+    let spec = |minute, hour, day, month, weekday| CronSpec {
+        minute,
+        hour,
+        day,
+        month,
+        weekday,
+        exact: None,
+    };
     Ok(match schedule {
-        Schedule::Hourly { minute } => spec(field([*minute]), wildcard(0, 23), wildcard(1, 31), wildcard(1, 12), wildcard(0, 6)),
-        Schedule::Daily { hour, minute } => spec(field([*minute]), field([*hour]), wildcard(1, 31), wildcard(1, 12), wildcard(0, 6)),
-        Schedule::Weekdays { hour, minute } => {
-            spec(field([*minute]), field([*hour]), wildcard(1, 31), wildcard(1, 12), field([1, 2, 3, 4, 5]))
-        }
-        Schedule::Weekly { weekday, hour, minute } => {
-            spec(field([*minute]), field([*hour]), wildcard(1, 31), wildcard(1, 12), field([*weekday]))
-        }
-        Schedule::Monthly { day, hour, minute } => spec(field([*minute]), field([*hour]), field([*day]), wildcard(1, 12), wildcard(0, 6)),
+        Schedule::Hourly { minute } => spec(
+            field([*minute]),
+            wildcard(0, 23),
+            wildcard(1, 31),
+            wildcard(1, 12),
+            wildcard(0, 6),
+        ),
+        Schedule::Daily { hour, minute } => spec(
+            field([*minute]),
+            field([*hour]),
+            wildcard(1, 31),
+            wildcard(1, 12),
+            wildcard(0, 6),
+        ),
+        Schedule::Weekdays { hour, minute } => spec(
+            field([*minute]),
+            field([*hour]),
+            wildcard(1, 31),
+            wildcard(1, 12),
+            field([1, 2, 3, 4, 5]),
+        ),
+        Schedule::Weekly {
+            weekday,
+            hour,
+            minute,
+        } => spec(
+            field([*minute]),
+            field([*hour]),
+            wildcard(1, 31),
+            wildcard(1, 12),
+            field([*weekday]),
+        ),
+        Schedule::Monthly { day, hour, minute } => spec(
+            field([*minute]),
+            field([*hour]),
+            field([*day]),
+            wildcard(1, 12),
+            wildcard(0, 6),
+        ),
         Schedule::Advanced { months, days, time } => {
             let day = match days {
                 Days::OfMonth(d) => field(d.iter().copied()),
@@ -373,9 +504,23 @@ fn cron_spec(schedule: &Schedule) -> Result<CronSpec, Error> {
             };
             match time {
                 TimeSel::Every { amount, hours } => {
-                    let minutes = if *hours { vec![0] } else { stepped(0, 59, *amount) };
-                    let hrs = if *hours { stepped(0, 23, *amount) } else { stepped(0, 23, 1) };
-                    spec(field(minutes), field(hrs), day, field(months.iter().copied()), weekday)
+                    let minutes = if *hours {
+                        vec![0]
+                    } else {
+                        stepped(0, 59, *amount)
+                    };
+                    let hrs = if *hours {
+                        stepped(0, 23, *amount)
+                    } else {
+                        stepped(0, 23, 1)
+                    };
+                    spec(
+                        field(minutes),
+                        field(hrs),
+                        day,
+                        field(months.iter().copied()),
+                        weekday,
+                    )
                 }
                 TimeSel::At(h, m) => CronSpec {
                     minute: field([*m]),
@@ -394,7 +539,11 @@ fn cron_spec(schedule: &Schedule) -> Result<CronSpec, Error> {
 
 fn five_fields(expression: &str) -> Result<Vec<&str>, Error> {
     let values: Vec<&str> = expression.split_whitespace().collect();
-    if values.len() != 5 { Err(err(CRON_FIELDS)) } else { Ok(values) }
+    if values.len() != 5 {
+        Err(err(CRON_FIELDS))
+    } else {
+        Ok(values)
+    }
 }
 
 fn parse_cron(expression: &str) -> Result<CronSpec, Error> {
@@ -421,7 +570,11 @@ fn validate_cron_save_syntax(expression: &str) -> Result<(), Error> {
             let range = parts.next().unwrap_or("");
             let step = parts.next();
             let extra = parts.next().is_some();
-            let bounds: Vec<&str> = if range == "*" { vec![] } else { range.split('-').collect() };
+            let bounds: Vec<&str> = if range == "*" {
+                vec![]
+            } else {
+                range.split('-').collect()
+            };
             if extra || !bounds.iter().chain(step.iter()).all(|x| decimal(x)) {
                 return Err(cron_value_invalid(label));
             }
@@ -443,7 +596,13 @@ fn js_int(s: &str) -> Option<i64> {
     js_number(s).filter(|n| n.fract() == 0.0).map(|n| n as i64)
 }
 
-fn parse_cron_field(source: &str, lo: i64, hi: i64, label: &str, sunday_alias: bool) -> Result<Field, Error> {
+fn parse_cron_field(
+    source: &str,
+    lo: i64,
+    hi: i64,
+    label: &str,
+    sunday_alias: bool,
+) -> Result<Field, Error> {
     let wildcard = source == "*";
     let mut result = BTreeSet::new();
     for segment in source.split(',') {
@@ -469,20 +628,29 @@ fn parse_cron_field(source: &str, lo: i64, hi: i64, label: &str, sunday_alias: b
             (n, n)
         };
         let max = if sunday_alias { 7 } else { hi };
-        let (Some(start), Some(end)) = (start, end) else { return Err(cron_value_invalid(label)) };
+        let (Some(start), Some(end)) = (start, end) else {
+            return Err(cron_value_invalid(label));
+        };
         if start < lo || end > max || end < start {
             return Err(cron_value_invalid(label));
         }
         let mut value = start;
         while value <= end {
-            result.insert(if sunday_alias && value == 7 { 0 } else { value as u32 });
+            result.insert(if sunday_alias && value == 7 {
+                0
+            } else {
+                value as u32
+            });
             value += step;
         }
     }
     if result.is_empty() {
         return Err(format!("The cron {label} field is empty."));
     }
-    Ok(Field { values: result.into_iter().collect(), wildcard })
+    Ok(Field {
+        values: result.into_iter().collect(),
+        wildcard,
+    })
 }
 
 struct Parts {
@@ -492,8 +660,16 @@ struct Parts {
 }
 
 fn zoned(ms: i64, tz: Tz) -> Parts {
-    let d = Utc.timestamp_millis_opt(ms).single().unwrap_or_default().with_timezone(&tz);
-    Parts { date: d.date_naive(), hour: d.hour(), minute: d.minute() }
+    let d = Utc
+        .timestamp_millis_opt(ms)
+        .single()
+        .unwrap_or_default()
+        .with_timezone(&tz);
+    Parts {
+        date: d.date_naive(),
+        hour: d.hour(),
+        minute: d.minute(),
+    }
 }
 
 /// The instants that show this wall-clock minute in the zone, earliest first:
@@ -510,15 +686,26 @@ fn candidates_naive(local: chrono::NaiveDateTime, tz: Tz) -> Vec<i64> {
 }
 
 fn candidates(date: NaiveDate, hour: u32, minute: u32, tz: Tz) -> Vec<i64> {
-    date.and_hms_opt(hour, minute, 0).map(|l| candidates_naive(l, tz)).unwrap_or_default()
+    date.and_hms_opt(hour, minute, 0)
+        .map(|l| candidates_naive(l, tz))
+        .unwrap_or_default()
 }
 
 fn next_cron(spec: &CronSpec, tz: Tz, after: i64) -> Result<i64, Error> {
     let start = zoned(after, tz);
     let repeated_start = candidates(start.date, start.hour, start.minute, tz).len() > 1;
     for offset in 0..=MAX_SEARCH_DAYS {
-        let Some(current) = start.date.checked_add_signed(chrono::Duration::days(offset)) else { break };
-        let (month, day, weekday) = (current.month(), current.day(), current.weekday().num_days_from_sunday());
+        let Some(current) = start
+            .date
+            .checked_add_signed(chrono::Duration::days(offset))
+        else {
+            break;
+        };
+        let (month, day, weekday) = (
+            current.month(),
+            current.day(),
+            current.weekday().num_days_from_sunday(),
+        );
         if !spec.month.values.contains(&month) {
             continue;
         }
@@ -536,13 +723,23 @@ fn next_cron(spec: &CronSpec, tz: Tz, after: i64) -> Result<i64, Error> {
         let mut repeated: Option<i64> = None;
         for &hour in &spec.hour.values {
             for &minute in &spec.minute.values {
-                if spec.exact.as_ref().is_some_and(|e| !e.contains(&(hour, minute))) {
+                if spec
+                    .exact
+                    .as_ref()
+                    .is_some_and(|e| !e.contains(&(hour, minute)))
+                {
                     continue;
                 }
-                if offset == 0 && (hour < start.hour || (hour == start.hour && minute < start.minute)) && !repeated_start {
+                if offset == 0
+                    && (hour < start.hour || (hour == start.hour && minute < start.minute))
+                    && !repeated_start
+                {
                     continue;
                 }
-                for (index, candidate) in candidates(current, hour, minute, tz).into_iter().enumerate() {
+                for (index, candidate) in candidates(current, hour, minute, tz)
+                    .into_iter()
+                    .enumerate()
+                {
                     if candidate <= after {
                         continue;
                     }
@@ -577,7 +774,8 @@ mod tests {
     #[test]
     fn daily_in_sao_paulo() {
         let s = json!({"kind": "daily", "time": "09:00"});
-        let next = next_occurrence(&s, "America/Sao_Paulo", at("2026-03-10T13:00:00.000Z")).unwrap();
+        let next =
+            next_occurrence(&s, "America/Sao_Paulo", at("2026-03-10T13:00:00.000Z")).unwrap();
         assert_eq!(iso(next), "2026-03-11T12:00:00.000Z");
     }
 
@@ -592,9 +790,16 @@ mod tests {
     #[test]
     fn interval_from_anchor() {
         let s = json!({"kind": "interval", "amount": 2, "unit": "hours", "anchorAt": "2026-01-01T00:00:00.000Z"});
-        assert_eq!(iso(next_occurrence(&s, "UTC", at("2026-01-01T05:00:00.000Z")).unwrap()), "2026-01-01T06:00:00.000Z");
+        assert_eq!(
+            iso(next_occurrence(&s, "UTC", at("2026-01-01T05:00:00.000Z")).unwrap()),
+            "2026-01-01T06:00:00.000Z"
+        );
         let short = json!({"kind": "interval", "amount": 2, "unit": "minutes", "anchorAt": "2026-01-01T00:00:00.000Z"});
-        assert!(validate(&short, "UTC").unwrap_err().contains("at least 3 minutes"));
+        assert!(
+            validate(&short, "UTC")
+                .unwrap_err()
+                .contains("at least 3 minutes")
+        );
     }
 
     #[test]
@@ -604,28 +809,49 @@ mod tests {
         let next = next_occurrence(&s, "America/New_York", at("2026-03-07T12:00:00.000Z")).unwrap();
         assert_eq!(iso(next), "2026-03-09T06:30:00.000Z");
         assert!(validate(&json!({"kind": "custom", "expression": "* * * * *"}), "UTC").is_err());
-        assert_eq!(validate(&json!({"kind": "custom", "expression": "1 2 3"}), "UTC").unwrap_err(), CRON_FIELDS);
+        assert_eq!(
+            validate(&json!({"kind": "custom", "expression": "1 2 3"}), "UTC").unwrap_err(),
+            CRON_FIELDS
+        );
         // Day-of-month and weekday both set: either matches.
         let s = json!({"kind": "custom", "expression": "0 12 1 * 1"});
-        assert_eq!(iso(next_occurrence(&s, "UTC", at("2026-03-03T00:00:00.000Z")).unwrap()), "2026-03-09T12:00:00.000Z");
+        assert_eq!(
+            iso(next_occurrence(&s, "UTC", at("2026-03-03T00:00:00.000Z")).unwrap()),
+            "2026-03-09T12:00:00.000Z"
+        );
     }
 
     #[test]
     fn once_and_monthly() {
         let s = json!({"kind": "once", "date": "2026-05-01", "time": "10:00"});
-        assert_eq!(iso(next_occurrence(&s, "UTC", at("2026-04-01T00:00:00.000Z")).unwrap()), "2026-05-01T10:00:00.000Z");
-        assert_eq!(next_occurrence(&s, "UTC", at("2026-06-01T00:00:00.000Z")).unwrap_err(), ONCE_PASSED);
+        assert_eq!(
+            iso(next_occurrence(&s, "UTC", at("2026-04-01T00:00:00.000Z")).unwrap()),
+            "2026-05-01T10:00:00.000Z"
+        );
+        assert_eq!(
+            next_occurrence(&s, "UTC", at("2026-06-01T00:00:00.000Z")).unwrap_err(),
+            ONCE_PASSED
+        );
         let m = json!({"kind": "monthly", "day": 31, "time": "07:00"});
-        assert_eq!(iso(next_occurrence(&m, "UTC", at("2026-04-01T00:00:00.000Z")).unwrap()), "2026-05-31T07:00:00.000Z");
+        assert_eq!(
+            iso(next_occurrence(&m, "UTC", at("2026-04-01T00:00:00.000Z")).unwrap()),
+            "2026-05-31T07:00:00.000Z"
+        );
     }
 
     #[test]
     fn advanced_every_hours() {
         let s = json!({"kind": "advanced", "months": [1,2,3,4,5,6,7,8,9,10,11,12], "days": {"kind": "days-of-week", "days": [2]}, "time": {"kind": "every", "amount": 6, "unit": "hours"}});
         // Tuesday 2026-03-10 07:00 UTC -> 12:00.
-        assert_eq!(iso(next_occurrence(&s, "UTC", at("2026-03-10T07:00:00.000Z")).unwrap()), "2026-03-10T12:00:00.000Z");
+        assert_eq!(
+            iso(next_occurrence(&s, "UTC", at("2026-03-10T07:00:00.000Z")).unwrap()),
+            "2026-03-10T12:00:00.000Z"
+        );
         assert!(validate(&json!({"kind": "daily", "time": "9:00"}), "UTC").is_err());
-        assert_eq!(validate(&json!({"kind": "daily", "time": "09:00"}), "Mars/Base").unwrap_err(), TIMEZONE_INVALID);
+        assert_eq!(
+            validate(&json!({"kind": "daily", "time": "09:00"}), "Mars/Base").unwrap_err(),
+            TIMEZONE_INVALID
+        );
     }
 }
 
@@ -636,8 +862,11 @@ mod against_openbot {
     /// Cases computed by OpenBot's own routine-schedule.ts (OPENRUST_SCHEDULE_CASES=<json>).
     #[test]
     fn matches_openbot() {
-        let Ok(path) = std::env::var("OPENRUST_SCHEDULE_CASES") else { return };
-        let cases: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let Ok(path) = std::env::var("OPENRUST_SCHEDULE_CASES") else {
+            return;
+        };
+        let cases: Vec<Value> =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         let mut bad = 0;
         for c in &cases {
             let after = parse_instant(c["after"].as_str().unwrap()).unwrap();
@@ -651,7 +880,15 @@ mod against_openbot {
             };
             if !ok {
                 bad += 1;
-                eprintln!("{} {} {} -> {:?}, OpenBot {:?}/{:?}", c["s"], tz, c["after"], got.map(iso), want_next, want_err);
+                eprintln!(
+                    "{} {} {} -> {:?}, OpenBot {:?}/{:?}",
+                    c["s"],
+                    tz,
+                    c["after"],
+                    got.map(iso),
+                    want_next,
+                    want_err
+                );
             }
         }
         assert_eq!(bad, 0, "{bad} of {} cases differ", cases.len());

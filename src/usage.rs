@@ -92,7 +92,12 @@ fn paced_state(provider: &str, model: &str) -> Arc<Mutex<Paced>> {
     let mut s = state().lock().unwrap_or_else(|e| e.into_inner());
     s.paced
         .entry(format!("{provider}\n{model}"))
-        .or_insert_with(|| Arc::new(Mutex::new(Paced { gate: Gate::default(), usage: json!({ "limits": [] }) })))
+        .or_insert_with(|| {
+            Arc::new(Mutex::new(Paced {
+                gate: Gate::default(),
+                usage: json!({ "limits": [] }),
+            }))
+        })
         .clone()
 }
 
@@ -103,7 +108,9 @@ fn finite(v: &Value) -> Option<f64> {
 }
 
 fn window_json(w: &Value) -> Value {
-    let Some(used) = finite(&w["usedPercent"]) else { return Value::Null };
+    let Some(used) = finite(&w["usedPercent"]) else {
+        return Value::Null;
+    };
     json!({
         "usedPercent": used.clamp(0.0, 100.0),
         "windowDurationMins": finite(&w["windowDurationMins"]),
@@ -119,7 +126,10 @@ fn limit_json(id: &str, limit: &Value) -> Value {
     });
     if let Some(credits) = limit.get("credits") {
         // decodeRateLimitCredits: a malformed record counts as no credits.
-        let available = credits["hasCredits"].as_bool().zip(credits["unlimited"].as_bool()).map(|(h, u)| h || u);
+        let available = credits["hasCredits"]
+            .as_bool()
+            .zip(credits["unlimited"].as_bool())
+            .map(|(h, u)| h || u);
         out["creditsAvailable"] = json!(available.unwrap_or(false));
     }
     out
@@ -129,20 +139,33 @@ fn limit_json(id: &str, limit: &Value) -> Value {
 fn normalize(rate_limits: &Value, model: Option<&str>) -> Value {
     let entries: Vec<(String, &Value)> = rate_limits["rateLimitsByLimitId"]
         .as_object()
-        .map(|m| m.iter().filter(|(_, v)| v.is_object()).map(|(k, v)| (k.clone(), v)).collect())
+        .map(|m| {
+            m.iter()
+                .filter(|(_, v)| v.is_object())
+                .map(|(k, v)| (k.clone(), v))
+                .collect()
+        })
         .unwrap_or_default();
-    let fallback = rate_limits["rateLimits"]
-        .is_object()
-        .then(|| (rate_limits["rateLimits"]["limitId"].as_str().unwrap_or("codex").to_string(), &rate_limits["rateLimits"]));
+    let fallback = rate_limits["rateLimits"].is_object().then(|| {
+        (
+            rate_limits["rateLimits"]["limitId"]
+                .as_str()
+                .unwrap_or("codex")
+                .to_string(),
+            &rate_limits["rateLimits"],
+        )
+    });
     let selected: Vec<(String, &Value)> = match model {
         Some(model) => {
             let wanted = model.trim().to_lowercase();
             let specific: Vec<_> = entries
                 .iter()
                 .filter(|(_, l)| {
-                    ["limitName", "normalModelSlug"]
-                        .iter()
-                        .any(|k| l[*k].as_str().is_some_and(|c| c.trim().to_lowercase() == wanted))
+                    ["limitName", "normalModelSlug"].iter().any(|k| {
+                        l[*k]
+                            .as_str()
+                            .is_some_and(|c| c.trim().to_lowercase() == wanted)
+                    })
                 })
                 .cloned()
                 .collect();
@@ -151,7 +174,10 @@ fn normalize(rate_limits: &Value, model: Option<&str>) -> Value {
             } else if let Some(f) = fallback {
                 vec![f]
             } else {
-                entries.into_iter().filter(|(id, l)| id == "codex" || l["limitId"] == "codex").collect()
+                entries
+                    .into_iter()
+                    .filter(|(id, l)| id == "codex" || l["limitId"] == "codex")
+                    .collect()
             }
         }
         None => match fallback {
@@ -173,14 +199,18 @@ fn windows(limit: &Value) -> [&Value; 3] {
 /// usageWindowHasReset
 fn has_reset(limit: &Value) -> bool {
     let now = now_ms() as f64 / 1000.0;
-    windows(limit).iter().any(|w| finite(&w["resetsAt"]).is_some_and(|r| r <= now))
+    windows(limit)
+        .iter()
+        .any(|w| finite(&w["resetsAt"]).is_some_and(|r| r <= now))
 }
 
 /// usageWindowResetSince
 fn reset_since(limit: &Value, since_ms: i64) -> bool {
     let now = now_ms() as f64 / 1000.0;
     let since = since_ms as f64 / 1000.0;
-    windows(limit).iter().any(|w| finite(&w["resetsAt"]).is_some_and(|r| r > since && r <= now))
+    windows(limit)
+        .iter()
+        .any(|w| finite(&w["resetsAt"]).is_some_and(|r| r > since && r <= now))
 }
 
 // ---- Claude --------------------------------------------------------------------
@@ -204,17 +234,31 @@ fn binding<'a>(weekly: &'a Value, monthly: &'a Value) -> &'a Value {
     let used = |w: &Value| finite(&w["usedPercent"]).unwrap_or(0.0);
     let reset = |w: &Value| finite(&w["resetsAt"]).unwrap_or(f64::INFINITY);
     if used(weekly) >= 100.0 && used(monthly) >= 100.0 {
-        return if reset(monthly) >= reset(weekly) { monthly } else { weekly };
+        return if reset(monthly) >= reset(weekly) {
+            monthly
+        } else {
+            weekly
+        };
     }
-    if used(monthly) > used(weekly) { monthly } else { weekly }
+    if used(monthly) > used(weekly) {
+        monthly
+    } else {
+        weekly
+    }
 }
 
 /// claudeBlockingWindow
 fn claude_blocking(candidates: Vec<Value>) -> Option<Value> {
     let now = now_ms() as f64 / 1000.0;
-    let running: Vec<&Value> =
-        candidates.iter().filter(|w| finite(&w["resetsAt"]).is_some_and(|r| r > now)).collect();
-    let pool: Vec<&Value> = if running.is_empty() { candidates.iter().collect() } else { running };
+    let running: Vec<&Value> = candidates
+        .iter()
+        .filter(|w| finite(&w["resetsAt"]).is_some_and(|r| r > now))
+        .collect();
+    let pool: Vec<&Value> = if running.is_empty() {
+        candidates.iter().collect()
+    } else {
+        running
+    };
     let mut chosen: Option<&Value> = None;
     for w in pool {
         chosen = Some(match chosen {
@@ -238,7 +282,11 @@ fn claude_rate_limits(value: &Value, model: Option<&str>) -> Value {
     } else {
         &["seven_day"]
     };
-    let secondary = claude_blocking(keys.iter().filter_map(|k| claude_window(&limits[*k], CLAUDE_WEEK_MINS)).collect());
+    let secondary = claude_blocking(
+        keys.iter()
+            .filter_map(|k| claude_window(&limits[*k], CLAUDE_WEEK_MINS))
+            .collect(),
+    );
     if primary.is_none() && secondary.is_none() {
         return none;
     }
@@ -276,12 +324,19 @@ impl Probe {
                 }
             }
         });
-        Ok(Probe { child, stdin, lines, deadline: Instant::now() + READ_TIMEOUT })
+        Ok(Probe {
+            child,
+            stdin,
+            lines,
+            deadline: Instant::now() + READ_TIMEOUT,
+        })
     }
 
     fn send(&mut self, v: Value) -> Result<(), String> {
         let stdin = self.stdin.as_mut().ok_or("closed")?;
-        writeln!(stdin, "{v}").and_then(|_| stdin.flush()).map_err(|e| e.to_string())
+        writeln!(stdin, "{v}")
+            .and_then(|_| stdin.flush())
+            .map_err(|e| e.to_string())
     }
 
     /// Next line that matches, or an error at the deadline or when the CLI exits.
@@ -292,7 +347,9 @@ impl Probe {
                 Ok(v) if matches(&v) => return Ok(v),
                 Ok(_) => {}
                 Err(mpsc::RecvTimeoutError::Timeout) => return Err("Usage read timed out.".into()),
-                Err(mpsc::RecvTimeoutError::Disconnected) => return Err("The provider stopped before reporting usage.".into()),
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err("The provider stopped before reporting usage.".into());
+                }
             }
         }
     }
@@ -311,15 +368,31 @@ fn control_response<'a>(v: &'a Value, id: &str) -> Option<&'a Value> {
 }
 
 fn read_claude(model: Option<&str>) -> Result<Value, String> {
-    let mut p = Probe::start("claude", &["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"])?;
+    let mut p = Probe::start(
+        "claude",
+        &[
+            "-p",
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+        ],
+    )?;
     p.send(json!({ "type": "control_request", "request_id": "i1", "request": { "subtype": "initialize" } }))?;
     p.send(json!({ "type": "control_request", "request_id": "u1", "request": { "subtype": "get_usage", "skip_behaviors": true } }))?;
     let reply = p.wait(|v| control_response(v, "u1").is_some())?;
     let response = &reply["response"];
     if response["subtype"] == "error" {
-        return Err(response["error"].as_str().unwrap_or("Usage read failed.").to_string());
+        return Err(response["error"]
+            .as_str()
+            .unwrap_or("Usage read failed.")
+            .to_string());
     }
-    Ok(normalize(&claude_rate_limits(&response["response"], model), model))
+    Ok(normalize(
+        &claude_rate_limits(&response["response"], model),
+        model,
+    ))
 }
 
 /// Codex reset credits from the last read (#ownResetCredits): `None` = unknown.
@@ -345,7 +418,10 @@ fn codex_session(model: Option<&str>, consume: bool) -> Result<CodexRead, String
     let account = p.wait(|v| v["id"] == 2)?;
     if account["result"]["account"]["type"] == "apiKey" {
         *reset_credits().lock().unwrap_or_else(|e| e.into_inner()) = None;
-        return Ok(CodexRead { usage: None, outcome: None });
+        return Ok(CodexRead {
+            usage: None,
+            outcome: None,
+        });
     }
     let mut outcome = None;
     if consume {
@@ -353,7 +429,10 @@ fn codex_session(model: Option<&str>, consume: bool) -> Result<CodexRead, String
         p.send(json!({ "id": 4, "method": "account/rateLimitResetCredit/consume", "params": { "idempotencyKey": key } }))?;
         let reply = p.wait(|v| v["id"] == 4)?;
         if let Some(err) = reply.get("error") {
-            return Err(err["message"].as_str().unwrap_or("Usage reset failed.").to_string());
+            return Err(err["message"]
+                .as_str()
+                .unwrap_or("Usage reset failed.")
+                .to_string());
         }
         let o = reply["result"]["outcome"].as_str().unwrap_or("");
         if !["reset", "nothingToReset", "noCredit", "alreadyRedeemed"].contains(&o) {
@@ -364,13 +443,20 @@ fn codex_session(model: Option<&str>, consume: bool) -> Result<CodexRead, String
     p.send(json!({ "id": 3, "method": "account/rateLimits/read" }))?;
     let reply = p.wait(|v| v["id"] == 3)?;
     if let Some(err) = reply.get("error") {
-        return Err(err["message"].as_str().unwrap_or("Usage read failed.").to_string());
+        return Err(err["message"]
+            .as_str()
+            .unwrap_or("Usage read failed.")
+            .to_string());
     }
     let result = &reply["result"];
     if let Some(credits) = result.get("rateLimitResetCredits") {
-        *reset_credits().lock().unwrap_or_else(|e| e.into_inner()) = credits["availableCount"].as_i64();
+        *reset_credits().lock().unwrap_or_else(|e| e.into_inner()) =
+            credits["availableCount"].as_i64();
     }
-    Ok(CodexRead { usage: Some(normalize(result, model)), outcome })
+    Ok(CodexRead {
+        usage: Some(normalize(result, model)),
+        outcome,
+    })
 }
 
 fn read_codex(model: Option<&str>) -> Result<Option<Value>, String> {
@@ -413,14 +499,19 @@ fn kept_reading(provider: &str, s: &ProviderState) -> Option<Value> {
     if s.unreported {
         return None;
     }
-    s.last.clone().or_else(|| s.read_failed.then(|| read_failed_limit(provider)))
+    s.last
+        .clone()
+        .or_else(|| s.read_failed.then(|| read_failed_limit(provider)))
 }
 
 /// readDefault: one provider through its gate.
 fn read_default(provider: &'static str) -> Option<Value> {
     let cell = provider_state(provider);
     let mut s = cell.lock().unwrap_or_else(|e| e.into_inner());
-    let stale = s.last.as_ref().is_some_and(|kept| reset_since(kept, s.gate.read_at));
+    let stale = s
+        .last
+        .as_ref()
+        .is_some_and(|kept| reset_since(kept, s.gate.read_at));
     if !s.gate.due(stale) {
         return kept_reading(provider, &s);
     }
@@ -457,7 +548,11 @@ fn read_default(provider: &'static str) -> Option<Value> {
 }
 
 fn available(detected: &crate::detect::Shared) -> Vec<&'static str> {
-    let found = detected.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default();
+    let found = detected
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+        .unwrap_or_default();
     READERS
         .iter()
         .copied()
@@ -466,7 +561,11 @@ fn available(detected: &crate::detect::Shared) -> Vec<&'static str> {
 }
 
 /// `agent:get-usage` (AgentService.getUsage → ProviderRuntime.usage).
-pub fn get_usage(ob: &Arc<Ob>, detected: &crate::detect::Shared, agent_id: Option<&str>) -> Result<Value, String> {
+pub fn get_usage(
+    ob: &Arc<Ob>,
+    detected: &crate::detect::Shared,
+    agent_id: Option<&str>,
+) -> Result<Value, String> {
     if let Some(id) = agent_id {
         let agent = ob.store.agent(id).ok_or("Agent not found.")?;
         return scoped(&agent.provider, &agent.model);
@@ -479,7 +578,9 @@ pub fn get_usage(ob: &Arc<Ob>, detected: &crate::detect::Shared, agent_id: Optio
             let collected = collected.clone();
             let ob = ob.clone();
             std::thread::spawn(move || {
-                let Some(limit) = read_default(provider) else { return };
+                let Some(limit) = read_default(provider) else {
+                    return;
+                };
                 let mut all = collected.lock().unwrap_or_else(|e| e.into_inner());
                 all.retain(|l| l["id"] != provider);
                 all.push(limit);
@@ -504,8 +605,16 @@ fn scoped(provider: &str, model: &str) -> Result<Value, String> {
     if !covers_model(provider, model) || !READERS.contains(&provider) {
         return Ok(json!({ "limits": [] }));
     }
-    let id: &'static str = READERS.iter().copied().find(|p| *p == provider).unwrap_or("claude");
-    if provider_state(id).lock().unwrap_or_else(|e| e.into_inner()).unreported {
+    let id: &'static str = READERS
+        .iter()
+        .copied()
+        .find(|p| *p == provider)
+        .unwrap_or("claude");
+    if provider_state(id)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .unreported
+    {
         return Ok(json!({ "limits": [] }));
     }
     let model = (!model.trim().is_empty() && model != "default").then_some(model);
@@ -558,7 +667,9 @@ pub fn usage_resets(detected: &crate::detect::Shared, provider: &str) -> Value {
         Err(e) => eprintln!("[usage] codex: {e}"),
     }
     match *reset_credits().lock().unwrap_or_else(|e| e.into_inner()) {
-        Some(available) => json!([{ "provider": "codex", "accountId": "default", "available": available }]),
+        Some(available) => {
+            json!([{ "provider": "codex", "accountId": "default", "available": available }])
+        }
         None => json!([]),
     }
 }
@@ -567,10 +678,16 @@ pub fn usage_resets(detected: &crate::detect::Shared, provider: &str) -> Value {
 pub fn reset_usage(ob: &Ob, p: &Value) -> Result<Value, String> {
     let provider = p["provider"].as_str().unwrap_or("");
     if provider != "codex" {
-        return Err(format!("{} cannot reset usage limits.", crate::providers::label(provider)));
+        return Err(format!(
+            "{} cannot reset usage limits.",
+            crate::providers::label(provider)
+        ));
     }
     if p["accountId"].as_str().unwrap_or("default") != "default" {
-        return Err(format!("This {} account is not on this computer. Refresh and try again.", crate::providers::label(provider)));
+        return Err(format!(
+            "This {} account is not on this computer. Refresh and try again.",
+            crate::providers::label(provider)
+        ));
     }
     let read = codex_session(None, true)?;
     if let Some(limit) = read.usage.as_ref().and_then(|u| keep("codex", u)) {
@@ -598,14 +715,22 @@ mod tests {
                 "seven_day_sonnet": { "utilization": 70, "resets_at": future.to_rfc3339() },
             }
         });
-        let haiku = normalize(&claude_rate_limits(&v, Some("claude-haiku-5-5")), Some("claude-haiku-5-5"));
+        let haiku = normalize(
+            &claude_rate_limits(&v, Some("claude-haiku-5-5")),
+            Some("claude-haiku-5-5"),
+        );
         assert_eq!(haiku["limits"][0]["id"], "claude");
         assert_eq!(haiku["limits"][0]["primary"]["usedPercent"], 51.0);
         assert_eq!(haiku["limits"][0]["primary"]["windowDurationMins"], 300.0);
         assert_eq!(haiku["limits"][0]["secondary"]["usedPercent"], 39.0);
         let sonnet = normalize(&claude_rate_limits(&v, Some("claude-sonnet-5-5")), None);
         assert_eq!(sonnet["limits"][0]["secondary"]["usedPercent"], 70.0);
-        assert!(normalize(&claude_rate_limits(&json!({}), None), None)["limits"].as_array().unwrap().is_empty());
+        assert!(
+            normalize(&claude_rate_limits(&json!({}), None), None)["limits"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

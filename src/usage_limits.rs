@@ -133,7 +133,9 @@ fn after(delay_ms: f64, f: impl FnOnce() + Send + 'static) {
 /// The provider's usage for one model (ProviderRuntime.usage), given up after `timeout`.
 fn read_usage(provider: &str, model: &str, timeout: Option<Duration>) -> Option<Value> {
     let (provider, model) = (provider.to_string(), model.to_string());
-    let Some(timeout) = timeout else { return crate::usage::read_usage(&provider, &model) };
+    let Some(timeout) = timeout else {
+        return crate::usage::read_usage(&provider, &model);
+    };
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _ = tx.send(crate::usage::read_usage(&provider, &model));
@@ -142,7 +144,10 @@ fn read_usage(provider: &str, model: &str, timeout: Option<Duration>) -> Option<
 }
 
 fn has_readings(usage: &Value) -> bool {
-    usage["limits"].as_array().is_some_and(|l| l.iter().any(|r| !r["primary"].is_null() || !r["secondary"].is_null()))
+    usage["limits"].as_array().is_some_and(|l| {
+        l.iter()
+            .any(|r| !r["primary"].is_null() || !r["secondary"].is_null())
+    })
 }
 
 /// spentWindowReset: the latest reset among the spent windows still to come.
@@ -153,7 +158,9 @@ pub fn spent_window_reset(usage: &Value) -> Option<f64> {
         for window in [&limit["primary"], &limit["secondary"]] {
             let used = window["usedPercent"].as_f64();
             let resets = window["resetsAt"].as_f64();
-            let (Some(used), Some(resets)) = (used, resets) else { continue };
+            let (Some(used), Some(resets)) = (used, resets) else {
+                continue;
+            };
             if used < 100.0 || resets <= now {
                 continue;
             }
@@ -199,7 +206,10 @@ pub fn is_limited(provider: &str, model: &str) -> bool {
 }
 
 fn return_pending(provider: &str, model: &str) -> bool {
-    gate().holds.get(&key(provider, model)).is_some_and(|h| !h.spent)
+    gate()
+        .holds
+        .get(&key(provider, model))
+        .is_some_and(|h| !h.spent)
 }
 
 /// returnConfirmed: the first return to a model reads its usage before the agent moves back.
@@ -211,7 +221,14 @@ fn return_confirmed(provider: &str, model: &str) -> bool {
     }
     if !g.holds.contains_key(&k) {
         let id = g.id();
-        g.holds.insert(k.clone(), ReturnHold { id, spent: false, resets_at: None });
+        g.holds.insert(
+            k.clone(),
+            ReturnHold {
+                id,
+                spent: false,
+                resets_at: None,
+            },
+        );
         drop(g);
         let (p, m) = (provider.to_string(), model.to_string());
         std::thread::spawn(move || confirm_return(&k, &p, &m, id));
@@ -222,7 +239,9 @@ fn return_confirmed(provider: &str, model: &str) -> bool {
 fn confirm_return(k: &str, provider: &str, model: &str, id: u64) {
     let usage = read_usage(provider, model, Some(RETURN_READ_TIMEOUT));
     let mut g = gate();
-    let Some(hold) = g.holds.get_mut(k).filter(|h| h.id == id) else { return };
+    let Some(hold) = g.holds.get_mut(k).filter(|h| h.id == id) else {
+        return;
+    };
     let resets_at = match &usage {
         Some(u) if has_readings(u) => spent_window_reset(u),
         _ => hold.resets_at,
@@ -234,7 +253,9 @@ fn confirm_return(k: &str, provider: &str, model: &str, id: u64) {
         drop(g);
         let until = resets_at * 1000.0 - now() + RESET_GRACE_MS;
         let (k2, p, m) = (k.to_string(), provider.to_string(), model.to_string());
-        after(until.min(USAGE_LIMIT_RECHECK_MS), move || confirm_return(&k2, &p, &m, id));
+        after(until.min(USAGE_LIMIT_RECHECK_MS), move || {
+            confirm_return(&k2, &p, &m, id)
+        });
         if waited {
             wake_returning(provider, model);
         }
@@ -336,14 +357,24 @@ pub fn account_reset(provider: &str) {
     let account = account_prefix(provider);
     let mut g = gate();
     g.read_released.retain(|k, _| !k.starts_with(&account));
-    let holds: Vec<String> = g.holds.keys().filter(|k| k.starts_with(&account)).cloned().collect();
+    let holds: Vec<String> = g
+        .holds
+        .keys()
+        .filter(|k| k.starts_with(&account))
+        .cloned()
+        .collect();
     let mut freed = Vec::new();
     for k in holds {
         if forget_return_hold(&mut g, &k) {
             freed.push(k[account.len()..].to_string());
         }
     }
-    let limits: Vec<String> = g.limits.iter().filter(|(_, l)| l.provider == provider).map(|(k, _)| k.clone()).collect();
+    let limits: Vec<String> = g
+        .limits
+        .iter()
+        .filter(|(_, l)| l.provider == provider)
+        .map(|(k, _)| k.clone())
+        .collect();
     drop(g);
     for model in freed {
         released(provider, &model);
@@ -359,12 +390,20 @@ pub fn limited_agents() -> Vec<Value> {
     let found: Vec<(String, Option<f64>)> = {
         let g = gate();
         all.iter()
-            .filter_map(|a| g.limits.get(&agent_key(a)).map(|l| (a.id.clone(), l.resets_at)))
+            .filter_map(|a| {
+                g.limits
+                    .get(&agent_key(a))
+                    .map(|l| (a.id.clone(), l.resets_at))
+            })
             .collect()
     };
     found
         .into_iter()
-        .filter(|(id, _)| all.iter().find(|a| a.id == *id).is_some_and(|a| !may_fail_over(a)))
+        .filter(|(id, _)| {
+            all.iter()
+                .find(|a| a.id == *id)
+                .is_some_and(|a| !may_fail_over(a))
+        })
         .map(|(id, resets_at)| json!({ "agentId": id, "resetsAt": resets_at }))
         .collect()
 }
@@ -395,8 +434,15 @@ fn announce(agent_id: &str, k: &str) {
         }
         (l.provider.clone(), l.model.clone(), l.resets_at)
     };
-    let waiting: Vec<Agent> = held_agents(&provider, &model).into_iter().filter(waits_at_limit).collect();
-    let shown = waiting.iter().find(|a| a.id == agent_id).or(waiting.first()).map(|a| a.id.clone());
+    let waiting: Vec<Agent> = held_agents(&provider, &model)
+        .into_iter()
+        .filter(waits_at_limit)
+        .collect();
+    let shown = waiting
+        .iter()
+        .find(|a| a.id == agent_id)
+        .or(waiting.first())
+        .map(|a| a.id.clone());
     let mut g = gate();
     if g.announced.contains(&provider) {
         return;
@@ -420,12 +466,18 @@ fn announce(agent_id: &str, k: &str) {
 
 fn arm(g: &mut Gate, k: &str) {
     let timer = g.id();
-    let Some(limit) = g.limits.get_mut(k) else { return };
+    let Some(limit) = g.limits.get_mut(k) else {
+        return;
+    };
     let until = match limit.resets_at {
         None => USAGE_LIMIT_RECHECK_MS,
         Some(r) => r * 1000.0 - now() + RESET_GRACE_MS,
     };
-    let delay = if limit.read_blind { until } else { until.min(USAGE_LIMIT_RECHECK_MS) };
+    let delay = if limit.read_blind {
+        until
+    } else {
+        until.min(USAGE_LIMIT_RECHECK_MS)
+    };
     limit.timer = Some(timer);
     let (k, id) = (k.to_string(), limit.id);
     after(delay, move || fire(&k, id, timer));
@@ -434,9 +486,18 @@ fn arm(g: &mut Gate, k: &str) {
 fn fire(k: &str, id: u64, timer: u64) {
     let (known, named) = {
         let mut g = gate();
-        let Some(limit) = g.limits.get_mut(k).filter(|l| l.id == id && l.timer == Some(timer)) else { return };
+        let Some(limit) = g
+            .limits
+            .get_mut(k)
+            .filter(|l| l.id == id && l.timer == Some(timer))
+        else {
+            return;
+        };
         limit.timer = None;
-        if limit.resets_at.is_some_and(|r| r * 1000.0 + RESET_GRACE_MS <= now()) {
+        if limit
+            .resets_at
+            .is_some_and(|r| r * 1000.0 + RESET_GRACE_MS <= now())
+        {
             drop(g);
             release(k, true);
             return;
@@ -450,7 +511,9 @@ fn fire(k: &str, id: u64, timer: u64) {
     };
     let read = read_reset(k, id);
     let mut g = gate();
-    let Some(limit) = g.limits.get(k).filter(|l| l.id == id) else { return };
+    let Some(limit) = g.limits.get(k).filter(|l| l.id == id) else {
+        return;
+    };
     if limit.timer.is_some() || matches!(read, Read::Reset) {
         return;
     }
@@ -475,17 +538,33 @@ enum Read {
 fn read_reset(k: &str, id: u64) -> Read {
     let (provider, model, named) = {
         let g = gate();
-        let Some(l) = g.limits.get(k).filter(|l| l.id == id) else { return Read::Released };
-        (l.provider.clone(), l.model.clone(), if l.reset_from_usage { None } else { l.resets_at })
+        let Some(l) = g.limits.get(k).filter(|l| l.id == id) else {
+            return Read::Released;
+        };
+        (
+            l.provider.clone(),
+            l.model.clone(),
+            if l.reset_from_usage {
+                None
+            } else {
+                l.resets_at
+            },
+        )
     };
     let usage = read_usage(&provider, &model, None);
     let mut g = gate();
-    let Some(limit) = g.limits.get_mut(k).filter(|l| l.id == id) else { return Read::Released };
+    let Some(limit) = g.limits.get_mut(k).filter(|l| l.id == id) else {
+        return Read::Released;
+    };
     if limit.resets_at.is_some() && !limit.reset_from_usage && limit.resets_at != named {
         return Read::Reset;
     }
-    let Some(usage) = usage.filter(has_readings) else { return Read::Unread };
-    let Some(resets_at) = spent_window_reset(&usage) else { return Read::Released };
+    let Some(usage) = usage.filter(has_readings) else {
+        return Read::Unread;
+    };
+    let Some(resets_at) = spent_window_reset(&usage) else {
+        return Read::Released;
+    };
     if named.is_some() {
         arm(&mut g, k);
         return Read::Reset;
@@ -503,7 +582,9 @@ fn read_reset(k: &str, id: u64) -> Read {
 
 fn release(k: &str, reset: bool) {
     let mut g = gate();
-    let Some(limit) = g.limits.remove(k) else { return };
+    let Some(limit) = g.limits.remove(k) else {
+        return;
+    };
     g.tries.retain(|_, t| t != k);
     if reset && !g.limits.values().any(|o| o.provider == limit.provider) {
         g.announced.remove(&limit.provider);
@@ -527,7 +608,10 @@ fn wake_returning(_provider: &str, _model: &str) {
 }
 
 fn held_agents(provider: &str, model: &str) -> Vec<Agent> {
-    agents().into_iter().filter(|a| a.provider == provider && a.model == model).collect()
+    agents()
+        .into_iter()
+        .filter(|a| a.provider == provider && a.model == model)
+        .collect()
 }
 
 /// The `held` hook: held queues drain again, and a queue that waits for the limit drops the
@@ -561,15 +645,24 @@ fn meta(a: &Agent) -> Map<String, Value> {
 fn same_choice(c: &Value, provider: &str, model: &str) -> bool {
     c["provider"].as_str() == Some(provider)
         && c["model"].as_str() == Some(model)
-        && c["providerAccountId"].as_str().is_none_or(|id| id == "default")
+        && c["providerAccountId"]
+            .as_str()
+            .is_none_or(|id| id == "default")
 }
 
 fn models() -> Value {
-    DETECTED.get().map(crate::status::models).unwrap_or_else(|| json!([]))
+    DETECTED
+        .get()
+        .map(crate::status::models)
+        .unwrap_or_else(|| json!([]))
 }
 
 fn model_entry(provider: &str, model: &str) -> Option<Value> {
-    models().as_array()?.iter().find(|m| m["provider"] == provider && m["id"] == model).cloned()
+    models()
+        .as_array()?
+        .iter()
+        .find(|m| m["provider"] == provider && m["id"] == model)
+        .cloned()
 }
 
 /// modelChoiceReady: the provider is installed and offers the model.
@@ -596,7 +689,10 @@ fn ready_backup(a: &Agent) -> Option<Value> {
     let m = meta(a);
     let order = m.get("backupModels")?.get("order")?.as_array()?.clone();
     order.into_iter().find(|c| {
-        let (p, md) = (c["provider"].as_str().unwrap_or(""), c["model"].as_str().unwrap_or(""));
+        let (p, md) = (
+            c["provider"].as_str().unwrap_or(""),
+            c["model"].as_str().unwrap_or(""),
+        );
         !same_choice(c, &a.provider, &a.model)
             && usage_limit_ready(p, md)
             && !(workspace_enforced(&m) && workspace_only_unavailable(p))
@@ -622,9 +718,15 @@ pub fn may_fail_over(a: &Agent) -> bool {
 /// to or on any ready backup.
 pub fn may_continue_on_backup(a: &Agent) -> bool {
     let m = meta(a);
-    let returns = m.get("usageLimitReturn").filter(|r| r.is_object()).is_some_and(|r| {
-        usage_limit_ready(r["provider"].as_str().unwrap_or(""), r["model"].as_str().unwrap_or(""))
-    });
+    let returns = m
+        .get("usageLimitReturn")
+        .filter(|r| r.is_object())
+        .is_some_and(|r| {
+            usage_limit_ready(
+                r["provider"].as_str().unwrap_or(""),
+                r["model"].as_str().unwrap_or(""),
+            )
+        });
     returns || usage_limit_backup(a, true).is_some()
 }
 
@@ -641,14 +743,25 @@ fn waits_at_limit(a: &Agent) -> bool {
 
 /// The agent's reasoning effort as its summary gives it.
 fn agent_effort(m: &Map<String, Value>) -> Value {
-    m.get("reasoningEffort").filter(|e| e.is_string()).cloned().unwrap_or_else(|| json!("medium"))
+    m.get("reasoningEffort")
+        .filter(|e| e.is_string())
+        .cloned()
+        .unwrap_or_else(|| json!("medium"))
 }
 
 /// `#moveInput`: the effort is kept when the model supports it, else the model's default.
 fn effort_for(provider: &str, model: &str, effort: Value) -> Value {
-    let Some(entry) = model_entry(provider, model) else { return effort };
-    let supported = entry["supportedReasoningEfforts"].as_array().is_some_and(|s| s.contains(&effort));
-    if supported { effort } else { entry["defaultReasoningEffort"].clone() }
+    let Some(entry) = model_entry(provider, model) else {
+        return effort;
+    };
+    let supported = entry["supportedReasoningEfforts"]
+        .as_array()
+        .is_some_and(|s| s.contains(&effort));
+    if supported {
+        effort
+    } else {
+        entry["defaultReasoningEffort"].clone()
+    }
 }
 
 enum Move {
@@ -664,7 +777,10 @@ fn usage_limit_move(a: &Agent) -> Option<Move> {
         return None;
     }
     if let Some(r) = &return_to {
-        let (p, md) = (r["provider"].as_str().unwrap_or(""), r["model"].as_str().unwrap_or(""));
+        let (p, md) = (
+            r["provider"].as_str().unwrap_or(""),
+            r["model"].as_str().unwrap_or(""),
+        );
         if usage_limit_ready(p, md) && return_confirmed(p, md) {
             return Some(Move::Return(r.clone()));
         }
@@ -711,7 +827,11 @@ fn choice_name(provider: &str, model: &str, provider_changed: bool) -> String {
     let name = model_entry(provider, model)
         .and_then(|m| m["name"].as_str().map(String::from))
         .unwrap_or_else(|| model.to_string());
-    if provider_changed { format!("{} · {name}", provider_name(provider)) } else { name }
+    if provider_changed {
+        format!("{} · {name}", provider_name(provider))
+    } else {
+        name
+    }
 }
 
 /// `#followUsageLimit`, run before the scheduler drains an idle agent: moves it to a backup or
@@ -720,9 +840,15 @@ fn choice_name(provider: &str, model: &str, provider_changed: bool) -> String {
 pub fn follow(a: &Agent) -> bool {
     let Some(mv) = usage_limit_move(a) else {
         let m = meta(a);
-        return m.get("usageLimitReturn").filter(|r| r.is_object()).is_some_and(|r| {
-            return_pending(r["provider"].as_str().unwrap_or(""), r["model"].as_str().unwrap_or(""))
-        });
+        return m
+            .get("usageLimitReturn")
+            .filter(|r| r.is_object())
+            .is_some_and(|r| {
+                return_pending(
+                    r["provider"].as_str().unwrap_or(""),
+                    r["model"].as_str().unwrap_or(""),
+                )
+            });
     };
     let Some(ob) = OB.get() else { return false };
     match apply(ob, a, mv) {
@@ -748,10 +874,19 @@ fn apply(ob: &Ob, a: &Agent, mv: Move) -> Result<(), String> {
         Move::Leave(c) => c
             .get("reasoningEffort")
             .filter(|e| e.is_string())
-            .or_else(|| previous_return.as_ref().and_then(|r| r.get("reasoningEffort")).filter(|e| e.is_string()))
+            .or_else(|| {
+                previous_return
+                    .as_ref()
+                    .and_then(|r| r.get("reasoningEffort"))
+                    .filter(|e| e.is_string())
+            })
             .cloned()
             .unwrap_or_else(|| agent_effort(&m)),
-        Move::Return(r) => r.get("reasoningEffort").filter(|e| e.is_string()).cloned().unwrap_or_else(|| agent_effort(&m)),
+        Move::Return(r) => r
+            .get("reasoningEffort")
+            .filter(|e| e.is_string())
+            .cloned()
+            .unwrap_or_else(|| agent_effort(&m)),
     };
     let mut update = json!({ "agentId": a.id, "provider": provider, "model": model });
     update["reasoningEffort"] = effort_for(&provider, &model, effort);
@@ -772,7 +907,8 @@ fn apply(ob: &Ob, a: &Agent, mv: Move) -> Result<(), String> {
 /// `usageLimitReturn` (the model to go back to) and gives the switch note to add to the chat.
 /// `leaveUsageLimit` is taken out of the update.
 pub fn update_fields(a: &Agent, p: &mut Value, returning: bool) -> Option<(&'static str, String)> {
-    let leave = p.as_object_mut().and_then(|o| o.remove("leaveUsageLimit")) == Some(Value::Bool(true));
+    let leave =
+        p.as_object_mut().and_then(|o| o.remove("leaveUsageLimit")) == Some(Value::Bool(true));
     let m = meta(a);
     let provider = p["provider"].as_str().unwrap_or(&a.provider).to_string();
     let model = p["model"].as_str().unwrap_or(&a.model).to_string();
@@ -791,7 +927,11 @@ pub fn update_fields(a: &Agent, p: &mut Value, returning: bool) -> Option<(&'sta
             r
         })
     });
-    if returning || return_to.as_ref().is_some_and(|r| same_choice(r, &provider, &model)) {
+    if returning
+        || return_to
+            .as_ref()
+            .is_some_and(|r| same_choice(r, &provider, &model))
+    {
         p["usageLimitReturn"] = Value::Null;
     } else if let Some(r) = return_to {
         p["usageLimitReturn"] = r;
@@ -800,13 +940,24 @@ pub fn update_fields(a: &Agent, p: &mut Value, returning: bool) -> Option<(&'sta
         return None;
     }
     let name = choice_name(&provider, &model, provider != a.provider);
-    let ended_error = previous_return.as_ref().is_some_and(|r| r["cause"] == "provider-error");
+    let ended_error = previous_return
+        .as_ref()
+        .is_some_and(|r| r["cause"] == "provider-error");
     Some(if leaving {
-        ("model-switch:usage-limit", format!("Usage limit reached. Switched to {name}."))
+        (
+            "model-switch:usage-limit",
+            format!("Usage limit reached. Switched to {name}."),
+        )
     } else if ended_error {
-        ("model-switch:provider-error-ended", format!("Switched back to {name} after the provider error."))
+        (
+            "model-switch:provider-error-ended",
+            format!("Switched back to {name} after the provider error."),
+        )
     } else {
-        ("model-switch:usage-limit-ended", format!("Usage limit ended. Switched back to {name}."))
+        (
+            "model-switch:usage-limit-ended",
+            format!("Usage limit ended. Switched back to {name}."),
+        )
     })
 }
 
@@ -814,8 +965,13 @@ pub fn update_fields(a: &Agent, p: &mut Value, returning: bool) -> Option<(&'sta
 
 /// The progress a requeued message carries after its turn stopped at the limit.
 pub fn continuation(store: &Store, item_id: i64) -> Option<Value> {
-    let text: Option<String> =
-        store.db().query_row("SELECT resume FROM queue WHERE id = ?1", [item_id], |r| r.get(0)).ok().flatten();
+    let text: Option<String> = store
+        .db()
+        .query_row("SELECT resume FROM queue WHERE id = ?1", [item_id], |r| {
+            r.get(0)
+        })
+        .ok()
+        .flatten();
     text.and_then(|t| serde_json::from_str(&t).ok())
 }
 
@@ -824,18 +980,24 @@ pub fn continuation(store: &Store, item_id: i64) -> Option<Value> {
 pub fn requeue(store: &Store, item_id: i64, resume: Option<Value>) {
     let resume = match (resume, continuation(store, item_id)) {
         (Some(new), Some(old)) => {
-            let steps = [old["workSteps"].as_str().unwrap_or(""), new["workSteps"].as_str().unwrap_or("")]
-                .iter()
-                .filter(|s| !s.is_empty())
-                .copied()
-                .collect::<Vec<_>>()
-                .join("\n\n");
-            let progress = [old["progress"].as_str().unwrap_or(""), new["progress"].as_str().unwrap_or("")]
-                .iter()
-                .filter(|s| !s.is_empty())
-                .copied()
-                .collect::<Vec<_>>()
-                .join("\n\n");
+            let steps = [
+                old["workSteps"].as_str().unwrap_or(""),
+                new["workSteps"].as_str().unwrap_or(""),
+            ]
+            .iter()
+            .filter(|s| !s.is_empty())
+            .copied()
+            .collect::<Vec<_>>()
+            .join("\n\n");
+            let progress = [
+                old["progress"].as_str().unwrap_or(""),
+                new["progress"].as_str().unwrap_or(""),
+            ]
+            .iter()
+            .filter(|s| !s.is_empty())
+            .copied()
+            .collect::<Vec<_>>()
+            .join("\n\n");
             Some(json!({ "workSteps": tail(&steps, 6000), "progress": progress }))
         }
         (new, old) => new.or(old),
@@ -869,7 +1031,8 @@ pub fn continuation_prompt(resume: &Value, prompt: &str) -> String {
     }
     parts.push("--- captured work steps ---".into());
     parts.push(if steps.is_empty() {
-        "Captured work steps are unavailable. Inspect the saved work before you repeat an action.".into()
+        "Captured work steps are unavailable. Inspect the saved work before you repeat an action."
+            .into()
     } else {
         steps.to_string()
     });
@@ -884,10 +1047,13 @@ fn re(pattern: &str) -> regex::Regex {
     regex::Regex::new(pattern).expect("valid pattern")
 }
 
-static GOOGLE_TIMED_QUOTA: LazyLock<regex::Regex> =
-    LazyLock::new(|| re(r"(?i)\b(?:individual|third-party) quota reached\b[\s\S]{0,200}?\bresets? in \d"));
-static BALANCE: LazyLock<regex::Regex> = LazyLock::new(|| re(r"(?i)\b(?:credits?|balance|quota|billing)\b"));
-static TRY_AGAIN: LazyLock<regex::Regex> = LazyLock::new(|| re(r"(?i)\b(?:try again at|limit · resets)\b"));
+static GOOGLE_TIMED_QUOTA: LazyLock<regex::Regex> = LazyLock::new(|| {
+    re(r"(?i)\b(?:individual|third-party) quota reached\b[\s\S]{0,200}?\bresets? in \d")
+});
+static BALANCE: LazyLock<regex::Regex> =
+    LazyLock::new(|| re(r"(?i)\b(?:credits?|balance|quota|billing)\b"));
+static TRY_AGAIN: LazyLock<regex::Regex> =
+    LazyLock::new(|| re(r"(?i)\b(?:try again at|limit · resets)\b"));
 static PLAN_LIMITS: LazyLock<Vec<regex::Regex>> = LazyLock::new(|| {
     [
         r"(?i)\bhit your (?:(?:session|daily|weekly|usage|plan|opus|sonnet|fable|\d+-hour) )*limit\b",
@@ -903,8 +1069,9 @@ static PLAN_LIMITS: LazyLock<Vec<regex::Regex>> = LazyLock::new(|| {
 });
 /// `\b(?:hit|reached) your (?:session|weekly|\d+-hour) (?!(?:spend|rate|context|tokens?|requests?)\b)[\w-]+ limit\b`,
 /// with the lookahead checked on the captured word.
-static NAMED_LIMIT: LazyLock<regex::Regex> =
-    LazyLock::new(|| re(r"(?i)\b(?:hit|reached) your (?:session|weekly|\d+-hour) ([\w-]+) limit\b"));
+static NAMED_LIMIT: LazyLock<regex::Regex> = LazyLock::new(|| {
+    re(r"(?i)\b(?:hit|reached) your (?:session|weekly|\d+-hour) ([\w-]+) limit\b")
+});
 static EXCLUDED_WORD: LazyLock<regex::Regex> =
     LazyLock::new(|| re(r"(?i)^(?:spend|rate|context|tokens?|requests?)\b"));
 
@@ -932,7 +1099,11 @@ fn named_limit(message: &str) -> bool {
         if !EXCLUDED_WORD.is_match(&c[1]) {
             return true;
         }
-        from = whole.start() + message[whole.start()..].chars().next().map_or(1, char::len_utf8);
+        from = whole.start()
+            + message[whole.start()..]
+                .chars()
+                .next()
+                .map_or(1, char::len_utf8);
     }
     false
 }
@@ -944,11 +1115,12 @@ pub fn is_spent_balance_diagnostic(message: &str) -> bool {
 
 /// RESET_DELAY_UNIT: a unit is a whole run of letters (`(?![a-z])` in the original).
 const RESET_DELAY_UNITS: &[&str] = &[
-    "day", "days", "d", "hour", "hours", "hr", "hrs", "h", "minute", "minutes", "min", "mins", "m", "second",
-    "seconds", "sec", "secs", "s",
+    "day", "days", "d", "hour", "hours", "hr", "hrs", "h", "minute", "minutes", "min", "mins", "m",
+    "second", "seconds", "sec", "secs", "s",
 ];
 static RESET_DELAY: LazyLock<regex::Regex> = LazyLock::new(|| re(r"(?i)\bresets? (?:in|after) "));
-static RESET_DELAY_PART: LazyLock<regex::Regex> = LazyLock::new(|| re(r"(?i)^(\d+(?:\.\d+)?)\s*([a-z]+)"));
+static RESET_DELAY_PART: LazyLock<regex::Regex> =
+    LazyLock::new(|| re(r"(?i)^(\d+(?:\.\d+)?)\s*([a-z]+)"));
 static RESET_DELAY_GAP: LazyLock<regex::Regex> = LazyLock::new(|| re(r"(?i)^,?\s*(?:and\s+)?"));
 static PART: LazyLock<regex::Regex> = LazyLock::new(|| re(r"(?i)(\d+(?:\.\d+)?)\s*([a-z]+)"));
 
@@ -994,7 +1166,9 @@ static GOOGLE_RESET_STAMP: LazyLock<regex::Regex> =
 
 /// durationMs over a Google duration such as "1h2m3s".
 fn duration_ms(text: &str) -> f64 {
-    PART.captures_iter(text).map(|c| c[1].parse::<f64>().unwrap_or(0.0) * unit_ms(&c[2]).unwrap_or(0.0)).sum()
+    PART.captures_iter(text)
+        .map(|c| c[1].parse::<f64>().unwrap_or(0.0) * unit_ms(&c[2]).unwrap_or(0.0))
+        .sum()
 }
 
 fn google_reset_delay_ms(message: &str) -> f64 {
@@ -1007,7 +1181,9 @@ fn google_reset_delay_ms(message: &str) -> f64 {
     {
         return stamp.timestamp_millis() as f64 - now();
     }
-    GOOGLE_RETRY_DELAY.captures(message).map_or(0.0, |c| duration_ms(&c[1]))
+    GOOGLE_RETRY_DELAY
+        .captures(message)
+        .map_or(0.0, |c| duration_ms(&c[1]))
 }
 
 /// providerResetDelayMs.
@@ -1023,7 +1199,11 @@ pub fn limit_from_error(provider: &str, message: &str) -> Option<Option<f64>> {
         return None;
     }
     let reports_usage = matches!(provider, "claude" | "codex");
-    let delay = if reports_usage { None } else { provider_reset_delay_ms(message) };
+    let delay = if reports_usage {
+        None
+    } else {
+        provider_reset_delay_ms(message)
+    };
     Some(delay.map(|d| ((now() + d + TEXT_RESET_MARGIN_MS) / 1000.0).ceil()))
 }
 
@@ -1033,19 +1213,36 @@ mod tests {
 
     #[test]
     fn plan_limit_diagnostics() {
-        assert!(is_plan_limit_diagnostic("You've hit your session limit · resets 5pm"));
-        assert!(is_plan_limit_diagnostic("You have reached your weekly Opus limit"));
-        assert!(!is_plan_limit_diagnostic("You have reached your weekly rate limit"));
+        assert!(is_plan_limit_diagnostic(
+            "You've hit your session limit · resets 5pm"
+        ));
+        assert!(is_plan_limit_diagnostic(
+            "You have reached your weekly Opus limit"
+        ));
+        assert!(!is_plan_limit_diagnostic(
+            "You have reached your weekly rate limit"
+        ));
         assert!(!is_plan_limit_diagnostic("Your credit balance is too low"));
         assert!(is_plan_limit_diagnostic("Usage limit reached for 5 hours"));
-        assert!(is_spent_balance_diagnostic("Your credit balance is too low"));
+        assert!(is_spent_balance_diagnostic(
+            "Your credit balance is too low"
+        ));
     }
 
     #[test]
     fn reset_delays() {
-        assert_eq!(provider_reset_delay_ms("quota reached, resets in 2h 30m"), Some(9_000_000.0));
-        assert_eq!(provider_reset_delay_ms("resets after 45 seconds"), Some(45_000.0));
-        assert_eq!(provider_reset_delay_ms("quotaResetDelay:1h2m3s]"), Some(3_723_000.0));
+        assert_eq!(
+            provider_reset_delay_ms("quota reached, resets in 2h 30m"),
+            Some(9_000_000.0)
+        );
+        assert_eq!(
+            provider_reset_delay_ms("resets after 45 seconds"),
+            Some(45_000.0)
+        );
+        assert_eq!(
+            provider_reset_delay_ms("quotaResetDelay:1h2m3s]"),
+            Some(3_723_000.0)
+        );
         assert_eq!(provider_reset_delay_ms("no reset named"), None);
     }
 
@@ -1061,7 +1258,10 @@ mod tests {
 
     #[test]
     fn continuation_block() {
-        let text = continuation_prompt(&json!({ "progress": "", "workSteps": "› shell ls" }), "faça");
+        let text = continuation_prompt(
+            &json!({ "progress": "", "workSteps": "› shell ls" }),
+            "faça",
+        );
         assert!(text.starts_with(HANDOFF_START));
         assert!(text.ends_with("--- current message ---\nfaça"));
         assert!(text.contains("› shell ls"));

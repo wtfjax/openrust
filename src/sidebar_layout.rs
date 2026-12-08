@@ -63,7 +63,10 @@ impl Default for Layout {
 
 impl Layout {
     pub fn assigned(&self, agent: &str) -> Option<&str> {
-        self.assignments.iter().find(|(a, _)| a == agent).map(|(_, s)| s.as_str())
+        self.assignments
+            .iter()
+            .find(|(a, _)| a == agent)
+            .map(|(_, s)| s.as_str())
     }
 
     fn assign(&mut self, agent: &str, section: Option<&str>) {
@@ -85,8 +88,11 @@ impl Layout {
                 None => json!({ "id": s.id, "name": s.name }),
             })
             .collect();
-        let assignments: Map<String, Value> =
-            self.assignments.iter().map(|(a, s)| (a.clone(), Value::String(s.clone()))).collect();
+        let assignments: Map<String, Value> = self
+            .assignments
+            .iter()
+            .map(|(a, s)| (a.clone(), Value::String(s.clone())))
+            .collect();
         json!({
             "revision": self.revision,
             "sections": sections,
@@ -101,12 +107,18 @@ impl Layout {
 
 fn parents_of(sections: &[Section], order: &[String]) -> HashMap<String, String> {
     let known: HashSet<&str> = sections.iter().map(|s| s.id.as_str()).collect();
-    let rank: HashMap<&str, usize> = order.iter().enumerate().map(|(i, id)| (id.as_str(), i)).collect();
+    let rank: HashMap<&str, usize> = order
+        .iter()
+        .enumerate()
+        .map(|(i, id)| (id.as_str(), i))
+        .collect();
     let mut ordered: Vec<&Section> = sections.iter().collect();
     ordered.sort_by_key(|s| rank.get(s.id.as_str()).copied().unwrap_or(usize::MAX));
     let mut parents: HashMap<String, String> = HashMap::new();
     for section in ordered {
-        let Some(parent) = &section.parent else { continue };
+        let Some(parent) = &section.parent else {
+            continue;
+        };
         if *parent == section.id || !known.contains(parent.as_str()) {
             continue;
         }
@@ -149,7 +161,12 @@ fn ancestors(parents: &HashMap<String, String>, id: &str) -> Vec<String> {
 
 /// sidebarFolderHeight.
 fn height(parents: &HashMap<String, String>, id: &str) -> usize {
-    parents.iter().filter(|(_, p)| *p == id).map(|(child, _)| 1 + height(parents, child)).max().unwrap_or(0)
+    parents
+        .iter()
+        .filter(|(_, p)| *p == id)
+        .map(|(child, _)| 1 + height(parents, child))
+        .max()
+        .unwrap_or(0)
 }
 
 /// sidebarFolderTreeOrder.
@@ -157,10 +174,17 @@ fn tree_order(order: &[String], parents: &HashMap<String, String>) -> Vec<String
     let present: HashSet<&str> = order.iter().map(String::as_str).collect();
     let mut children: HashMap<Option<&str>, Vec<&str>> = HashMap::new();
     for id in order {
-        let key = parents.get(id).map(String::as_str).filter(|p| present.contains(p));
+        let key = parents
+            .get(id)
+            .map(String::as_str)
+            .filter(|p| present.contains(p));
         children.entry(key).or_default().push(id);
     }
-    fn visit<'a>(id: &'a str, children: &HashMap<Option<&'a str>, Vec<&'a str>>, out: &mut Vec<String>) {
+    fn visit<'a>(
+        id: &'a str,
+        children: &HashMap<Option<&'a str>, Vec<&'a str>>,
+        out: &mut Vec<String>,
+    ) {
         if out.iter().any(|x| x == id) {
             return;
         }
@@ -197,18 +221,45 @@ fn depth(layout: &Layout, id: &str) -> usize {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
-    Create { name: String, agent: Option<String>, parent: Option<String> },
-    Rename { section: String, name: String },
-    Delete { section: String },
-    Move { section: String, up: bool, steps: Option<usize> },
-    Assign { agent: String, section: Option<String> },
-    MoveAgent { agent: String, section: Option<String>, before: Option<String> },
-    Nest { section: String, parent: Option<String>, before: Option<String> },
+    Create {
+        name: String,
+        agent: Option<String>,
+        parent: Option<String>,
+    },
+    Rename {
+        section: String,
+        name: String,
+    },
+    Delete {
+        section: String,
+    },
+    Move {
+        section: String,
+        up: bool,
+        steps: Option<usize>,
+    },
+    Assign {
+        agent: String,
+        section: Option<String>,
+    },
+    MoveAgent {
+        agent: String,
+        section: Option<String>,
+        before: Option<String>,
+    },
+    Nest {
+        section: String,
+        parent: Option<String>,
+        before: Option<String>,
+    },
 }
 
 /// requireString.
 fn required(v: &Value, field: &str, max: usize) -> Result<String, String> {
-    let s = v.as_str().filter(|s| !crate::js::trim(s).is_empty()).ok_or_else(|| format!("{field} is required."))?;
+    let s = v
+        .as_str()
+        .filter(|s| !crate::js::trim(s).is_empty())
+        .ok_or_else(|| format!("{field} is required."))?;
     if crate::js::len(s) > max {
         return Err(format!("{field} is too long."));
     }
@@ -230,7 +281,11 @@ fn null_or_string(v: &Value, field: &str) -> bool {
 
 /// parseSidebarFolderAction (which takes parseSidebarLayoutAction's actions plus folders).
 pub fn parse(v: &Value) -> Result<Action, String> {
-    let kind = v.get("type").and_then(Value::as_str).filter(|_| v.is_object()).ok_or("Invalid sidebar layout action.")?;
+    let kind = v
+        .get("type")
+        .and_then(Value::as_str)
+        .filter(|_| v.is_object())
+        .ok_or("Invalid sidebar layout action.")?;
     let id = |field: &str| required(&v[field], field, IDENTIFIER_LIMIT);
     Ok(match kind {
         "nest" => {
@@ -250,12 +305,29 @@ pub fn parse(v: &Value) -> Result<Action, String> {
         }
         "create" => {
             let name = required(&v["name"], "name", NAME_LIMIT)?;
-            let agent = if v.get("agentId").is_none() { None } else { Some(id("agentId")?) };
-            let parent = if v.get("parentId").is_none() { None } else { Some(id("parentId")?) };
-            Action::Create { name, agent, parent }
+            let agent = if v.get("agentId").is_none() {
+                None
+            } else {
+                Some(id("agentId")?)
+            };
+            let parent = if v.get("parentId").is_none() {
+                None
+            } else {
+                Some(id("parentId")?)
+            };
+            Action::Create {
+                name,
+                agent,
+                parent,
+            }
         }
-        "rename" => Action::Rename { section: id("sectionId")?, name: required(&v["name"], "name", NAME_LIMIT)? },
-        "delete" => Action::Delete { section: id("sectionId")? },
+        "rename" => Action::Rename {
+            section: id("sectionId")?,
+            name: required(&v["name"], "name", NAME_LIMIT)?,
+        },
+        "delete" => Action::Delete {
+            section: id("sectionId")?,
+        },
         "move" => {
             let up = match v["direction"].as_str() {
                 Some("up") => true,
@@ -265,18 +337,27 @@ pub fn parse(v: &Value) -> Result<Action, String> {
             let steps = match v.get("steps") {
                 None => None,
                 Some(s) => {
-                    let n = s.as_f64().filter(|n| n.fract() == 0.0 && *n >= 1.0 && *n <= (SECTION_LIMIT + 2) as f64);
+                    let n = s.as_f64().filter(|n| {
+                        n.fract() == 0.0 && *n >= 1.0 && *n <= (SECTION_LIMIT + 2) as f64
+                    });
                     Some(n.ok_or("Invalid section move distance.")? as usize)
                 }
             };
-            Action::Move { section: id("sectionId")?, up, steps }
+            Action::Move {
+                section: id("sectionId")?,
+                up,
+                steps,
+            }
         }
         "assign" => {
             let section = &v["sectionId"];
             if !null_or_string(v, "sectionId") {
                 return Err("Invalid section assignment.".into());
             }
-            Action::Assign { agent: id("agentId")?, section: section.as_str().map(String::from) }
+            Action::Assign {
+                agent: id("agentId")?,
+                section: section.as_str().map(String::from),
+            }
         }
         "move-agent" => {
             let section = &v["sectionId"];
@@ -298,7 +379,11 @@ pub fn parse(v: &Value) -> Result<Action, String> {
 }
 
 fn section<'a>(layout: &'a Layout, id: &str) -> Result<&'a Section, String> {
-    layout.sections.iter().find(|s| s.id == id).ok_or_else(|| UNKNOWN_SECTION.to_string())
+    layout
+        .sections
+        .iter()
+        .find(|s| s.id == id)
+        .ok_or_else(|| UNKNOWN_SECTION.to_string())
 }
 
 /// validSectionName.
@@ -330,12 +415,20 @@ fn normalized_order(order: &[String], agents: &[String]) -> Vec<String> {
 }
 
 /// applyFlatSidebarLayoutAction: `None` when nothing changes.
-fn apply_flat(current: &Layout, action: &Action, agents: &[String]) -> Result<Option<Layout>, String> {
+fn apply_flat(
+    current: &Layout,
+    action: &Action,
+    agents: &[String],
+) -> Result<Option<Layout>, String> {
     let has_agent = |a: &str| agents.iter().any(|x| x == a);
     let mut next = current.clone();
     next.revision = current.revision + 1;
     match action {
-        Action::Create { name, agent, parent } => {
+        Action::Create {
+            name,
+            agent,
+            parent,
+        } => {
             if current.sections.len() >= SECTION_LIMIT {
                 return Err(SECTION_LIMIT_TEXT.into());
             }
@@ -350,7 +443,11 @@ fn apply_flat(current: &Layout, action: &Action, agents: &[String]) -> Result<Op
                 }
             }
             let id = uuid::Uuid::new_v4().to_string();
-            next.sections.push(Section { id: id.clone(), name, parent: parent.clone() });
+            next.sections.push(Section {
+                id: id.clone(),
+                name,
+                parent: parent.clone(),
+            });
             next.order.push(id.clone());
             if let Some(a) = agent {
                 next.assign(a, Some(&id));
@@ -358,7 +455,11 @@ fn apply_flat(current: &Layout, action: &Action, agents: &[String]) -> Result<Op
         }
         Action::Rename { section: id, name } => {
             let found = section(current, id)?;
-            let others: Vec<&Section> = current.sections.iter().filter(|s| s.id != found.id).collect();
+            let others: Vec<&Section> = current
+                .sections
+                .iter()
+                .filter(|s| s.id != found.id)
+                .collect();
             let name = valid_name(name, &others)?;
             if name == found.name {
                 return Ok(None);
@@ -382,10 +483,20 @@ fn apply_flat(current: &Layout, action: &Action, agents: &[String]) -> Result<Op
             next.assignments = current
                 .assignments
                 .iter()
-                .filter_map(|(a, s)| if s != id { Some((a.clone(), s.clone())) } else { parent.clone().map(|p| (a.clone(), p)) })
+                .filter_map(|(a, s)| {
+                    if s != id {
+                        Some((a.clone(), s.clone()))
+                    } else {
+                        parent.clone().map(|p| (a.clone(), p))
+                    }
+                })
                 .collect();
         }
-        Action::Nest { section: id, parent, before } => {
+        Action::Nest {
+            section: id,
+            parent,
+            before,
+        } => {
             if id == PEOPLE || id == UNASSIGNED {
                 if parent.is_some() {
                     return Err(MOVE_INVALID.into());
@@ -412,7 +523,8 @@ fn apply_flat(current: &Layout, action: &Action, agents: &[String]) -> Result<Op
                     return Err(MOVE_INVALID.into());
                 }
             }
-            let mut order: Vec<String> = current.order.iter().filter(|s| *s != id).cloned().collect();
+            let mut order: Vec<String> =
+                current.order.iter().filter(|s| *s != id).cloned().collect();
             let at = match before {
                 None => order.len(),
                 Some(b) => order.iter().position(|s| s == b).unwrap_or(order.len()),
@@ -429,10 +541,21 @@ fn apply_flat(current: &Layout, action: &Action, agents: &[String]) -> Result<Op
             if nested.order == current.order && parents.get(id) == parent.as_ref() {
                 return Ok(None);
             }
-            next = Layout { revision: current.revision + 1, ..nested };
+            next = Layout {
+                revision: current.revision + 1,
+                ..nested
+            };
         }
-        Action::Move { section: id, up, steps } => {
-            let index = current.order.iter().position(|s| s == id).ok_or(UNKNOWN_SECTION)? as i64;
+        Action::Move {
+            section: id,
+            up,
+            steps,
+        } => {
+            let index = current
+                .order
+                .iter()
+                .position(|s| s == id)
+                .ok_or(UNKNOWN_SECTION)? as i64;
             let delta = steps.unwrap_or(1) as i64;
             let target = if *up { index - delta } else { index + delta };
             if target < 0 || target >= current.order.len() as i64 {
@@ -441,7 +564,10 @@ fn apply_flat(current: &Layout, action: &Action, agents: &[String]) -> Result<Op
             let moved = next.order.remove(index as usize);
             next.order.insert(target as usize, moved);
         }
-        Action::Assign { agent, section: target } => {
+        Action::Assign {
+            agent,
+            section: target,
+        } => {
             if !has_agent(agent) {
                 return Err(UNKNOWN_AGENT.into());
             }
@@ -453,7 +579,11 @@ fn apply_flat(current: &Layout, action: &Action, agents: &[String]) -> Result<Op
                 return Ok(None);
             }
         }
-        Action::MoveAgent { agent, section: target, before } => {
+        Action::MoveAgent {
+            agent,
+            section: target,
+            before,
+        } => {
             if !has_agent(agent) {
                 return Err(UNKNOWN_AGENT.into());
             }
@@ -468,8 +598,10 @@ fn apply_flat(current: &Layout, action: &Action, agents: &[String]) -> Result<Op
                     return Err("Agent order target belongs to another section.".into());
                 }
             }
-            let mut order: Vec<String> =
-                normalized_order(&current.agent_order, agents).into_iter().filter(|a| a != agent).collect();
+            let mut order: Vec<String> = normalized_order(&current.agent_order, agents)
+                .into_iter()
+                .filter(|a| a != agent)
+                .collect();
             let at = match before {
                 Some(b) => order.iter().position(|a| a == b).unwrap_or(order.len()),
                 None => order
@@ -492,8 +624,14 @@ fn apply_flat(current: &Layout, action: &Action, agents: &[String]) -> Result<Op
 }
 
 /// applySidebarLayoutAction.
-pub fn apply(current: &Layout, action: &Action, agents: &[String]) -> Result<Option<Layout>, String> {
-    let Some(next) = apply_flat(current, action, agents)? else { return Ok(None) };
+pub fn apply(
+    current: &Layout,
+    action: &Action,
+    agents: &[String],
+) -> Result<Option<Layout>, String> {
+    let Some(next) = apply_flat(current, action, agents)? else {
+        return Ok(None);
+    };
     let normalized = with_folder_tree(next);
     if matches!(action, Action::Move { .. }) && normalized.order == current.order {
         return Ok(None);
@@ -511,28 +649,52 @@ fn is_uuid_v4(s: &str) -> bool {
 fn from_stored(v: &Value) -> Option<Layout> {
     let o = v.as_object()?;
     let version = o.get("version")?.as_i64()?;
-    let revision = o.get("revision")?.as_f64().filter(|r| r.fract() == 0.0 && *r >= 0.0)? as i64;
-    let raw_sections = o.get("sections")?.as_array().filter(|s| s.len() <= SECTION_LIMIT)?;
+    let revision = o
+        .get("revision")?
+        .as_f64()
+        .filter(|r| r.fract() == 0.0 && *r >= 0.0)? as i64;
+    let raw_sections = o
+        .get("sections")?
+        .as_array()
+        .filter(|s| s.len() <= SECTION_LIMIT)?;
     let mut sections = Vec::new();
     let mut ids = HashSet::new();
     let mut names = HashSet::new();
     for s in raw_sections {
         let id = s.get("id")?.as_str()?;
         let name = s.get("name")?.as_str()?;
-        if !is_uuid_v4(id) || name != crate::js::trim(name) || name.is_empty() || crate::js::len(name) > NAME_LIMIT {
+        if !is_uuid_v4(id)
+            || name != crate::js::trim(name)
+            || name.is_empty()
+            || crate::js::len(name) > NAME_LIMIT
+        {
             return None;
         }
         if !ids.insert(id.to_string()) || !names.insert(name.to_lowercase()) {
             return None;
         }
         let parent = s.get("parentId").and_then(Value::as_str).map(String::from);
-        sections.push(Section { id: id.into(), name: name.into(), parent });
+        sections.push(Section {
+            id: id.into(),
+            name: name.into(),
+            parent,
+        });
     }
-    let order: Vec<String> =
-        o.get("order")?.as_array()?.iter().map(|x| x.as_str().map(String::from)).collect::<Option<_>>()?;
-    let expected: HashSet<&str> = [PEOPLE, UNASSIGNED].into_iter().chain(ids.iter().map(String::as_str)).collect();
+    let order: Vec<String> = o
+        .get("order")?
+        .as_array()?
+        .iter()
+        .map(|x| x.as_str().map(String::from))
+        .collect::<Option<_>>()?;
+    let expected: HashSet<&str> = [PEOPLE, UNASSIGNED]
+        .into_iter()
+        .chain(ids.iter().map(String::as_str))
+        .collect();
     let unique: HashSet<&str> = order.iter().map(String::as_str).collect();
-    if order.len() != expected.len() || unique.len() != order.len() || !unique.iter().all(|x| expected.contains(x)) {
+    if order.len() != expected.len()
+        || unique.len() != order.len()
+        || !unique.iter().all(|x| expected.contains(x))
+    {
         return None;
     }
     let mut assignments = Vec::new();
@@ -550,7 +712,11 @@ fn from_stored(v: &Value) -> Option<Layout> {
                 .get("agentOrder")?
                 .as_array()?
                 .iter()
-                .map(|x| x.as_str().filter(|s| !s.is_empty() && crate::js::len(s) <= IDENTIFIER_LIMIT).map(String::from))
+                .map(|x| {
+                    x.as_str()
+                        .filter(|s| !s.is_empty() && crate::js::len(s) <= IDENTIFIER_LIMIT)
+                        .map(String::from)
+                })
                 .collect::<Option<_>>()?;
             if list.iter().collect::<HashSet<_>>().len() != list.len() {
                 return None;
@@ -559,7 +725,13 @@ fn from_stored(v: &Value) -> Option<Layout> {
         }
         _ => return None,
     };
-    Some(with_folder_tree(Layout { revision, sections, order, assignments, agent_order }))
+    Some(with_folder_tree(Layout {
+        revision,
+        sections,
+        order,
+        assignments,
+        agent_order,
+    }))
 }
 
 /// The version-2 file body.
@@ -577,11 +749,17 @@ fn commit(ob: &Ob, next: &Layout) {
 
 /// The stored layout; a missing or damaged one starts over with the time as its revision.
 pub fn load(ob: &Ob) -> Layout {
-    let stored = ob.store.setting(KEY).and_then(|s| serde_json::from_str::<Value>(&s).ok());
+    let stored = ob
+        .store
+        .setting(KEY)
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok());
     if let Some(layout) = stored.as_ref().and_then(from_stored) {
         return layout;
     }
-    let layout = Layout { revision: now_ms(), ..Layout::default() };
+    let layout = Layout {
+        revision: now_ms(),
+        ..Layout::default()
+    };
     save(ob, &layout);
     layout
 }
@@ -629,10 +807,23 @@ pub fn place_duplicate_after(ob: &Ob, source: &str, copy: &str) -> Result<Value,
         return Err(UNKNOWN_AGENT.into());
     }
     let target = current.assigned(source).map(String::from);
-    let order: Vec<String> = normalized_order(&current.agent_order, &agents).into_iter().filter(|a| a != copy).collect();
-    let index = order.iter().position(|a| a == source).ok_or("Unknown source agent order.")?;
-    let before = order[index + 1..].iter().find(|a| current.assigned(a) == target.as_deref()).cloned();
-    let action = Action::MoveAgent { agent: copy.to_string(), section: target, before };
+    let order: Vec<String> = normalized_order(&current.agent_order, &agents)
+        .into_iter()
+        .filter(|a| a != copy)
+        .collect();
+    let index = order
+        .iter()
+        .position(|a| a == source)
+        .ok_or("Unknown source agent order.")?;
+    let before = order[index + 1..]
+        .iter()
+        .find(|a| current.assigned(a) == target.as_deref())
+        .cloned();
+    let action = Action::MoveAgent {
+        agent: copy.to_string(),
+        section: target,
+        before,
+    };
     match apply(&current, &action, &agents)? {
         Some(next) => {
             commit(ob, &next);
@@ -650,7 +841,9 @@ pub fn reconcile(ob: &Ob) {
     let mut next = current.clone();
     next.assignments.retain(|(a, _)| agents.contains(a));
     next.agent_order.retain(|a| agents.contains(a));
-    if next.assignments.len() == current.assignments.len() && next.agent_order == current.agent_order {
+    if next.assignments.len() == current.assignments.len()
+        && next.agent_order == current.agent_order
+    {
         return;
     }
     next.revision += 1;
@@ -674,7 +867,11 @@ mod tests {
     }
 
     fn created(layout: &Layout, name: &str, parent: Option<&str>) -> (Layout, String) {
-        let action = Action::Create { name: name.into(), agent: None, parent: parent.map(String::from) };
+        let action = Action::Create {
+            name: name.into(),
+            agent: None,
+            parent: parent.map(String::from),
+        };
         let next = apply(layout, &action, &agents()).unwrap().unwrap();
         let id = next.sections.last().unwrap().id.clone();
         (next, id)
@@ -685,34 +882,95 @@ mod tests {
         let (l, top) = created(&Layout::default(), "Top", None);
         let (l, mid) = created(&l, "Mid", Some(&top));
         let (l, low) = created(&l, "Low", Some(&mid));
-        let deeper = Action::Create { name: "Deeper".into(), agent: None, parent: Some(low.clone()) };
+        let deeper = Action::Create {
+            name: "Deeper".into(),
+            agent: None,
+            parent: Some(low.clone()),
+        };
         assert_eq!(apply(&l, &deeper, &agents()).unwrap_err(), TOO_DEEP);
-        assert_eq!(l.order, vec![PEOPLE.to_string(), UNASSIGNED.into(), top.clone(), mid.clone(), low.clone()]);
-        let dup = Action::Create { name: "top".into(), agent: None, parent: None };
+        assert_eq!(
+            l.order,
+            vec![
+                PEOPLE.to_string(),
+                UNASSIGNED.into(),
+                top.clone(),
+                mid.clone(),
+                low.clone()
+            ]
+        );
+        let dup = Action::Create {
+            name: "top".into(),
+            agent: None,
+            parent: None,
+        };
         assert_eq!(apply(&l, &dup, &agents()).unwrap_err(), NAME_DUPLICATE);
         // Deleting the middle folder moves its child up to the top folder.
-        let l2 = apply(&l, &Action::Delete { section: mid.clone() }, &agents()).unwrap().unwrap();
-        assert_eq!(l2.sections.iter().find(|s| s.id == low).unwrap().parent.as_deref(), Some(top.as_str()));
-        let nest = Action::Nest { section: top.clone(), parent: Some(low.clone()), before: None };
+        let l2 = apply(
+            &l,
+            &Action::Delete {
+                section: mid.clone(),
+            },
+            &agents(),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            l2.sections
+                .iter()
+                .find(|s| s.id == low)
+                .unwrap()
+                .parent
+                .as_deref(),
+            Some(top.as_str())
+        );
+        let nest = Action::Nest {
+            section: top.clone(),
+            parent: Some(low.clone()),
+            before: None,
+        };
         assert_eq!(apply(&l, &nest, &agents()).unwrap_err(), MOVE_INVALID);
     }
 
     #[test]
     fn agents_move_and_parse() {
         let (l, f) = created(&Layout::default(), "F", None);
-        let move_b = Action::MoveAgent { agent: "b".into(), section: Some(f.clone()), before: None };
+        let move_b = Action::MoveAgent {
+            agent: "b".into(),
+            section: Some(f.clone()),
+            before: None,
+        };
         let l = apply(&l, &move_b, &agents()).unwrap().unwrap();
         assert_eq!(l.agent_order, vec!["a", "c", "b"]);
         assert_eq!(l.assigned("b"), Some(f.as_str()));
-        let move_c = Action::MoveAgent { agent: "c".into(), section: Some(f.clone()), before: Some("b".into()) };
+        let move_c = Action::MoveAgent {
+            agent: "c".into(),
+            section: Some(f.clone()),
+            before: Some("b".into()),
+        };
         let l = apply(&l, &move_c, &agents()).unwrap().unwrap();
         assert_eq!(l.agent_order, vec!["a", "c", "b"]);
         assert_eq!(apply(&l, &move_c, &agents()).unwrap(), None);
-        let bad = Action::MoveAgent { agent: "a".into(), section: None, before: Some("b".into()) };
-        assert_eq!(apply(&l, &bad, &agents()).unwrap_err(), "Agent order target belongs to another section.");
-        assert_eq!(parse(&json!({ "type": "move", "sectionId": "x", "direction": "left" })).unwrap_err(), "Invalid section move direction.");
-        assert_eq!(parse(&json!({ "type": "rename", "sectionId": " ", "name": "n" })).unwrap_err(), "sectionId is required.");
-        assert_eq!(parse(&json!({ "type": "zzz" })).unwrap_err(), "Unknown sidebar layout action.");
+        let bad = Action::MoveAgent {
+            agent: "a".into(),
+            section: None,
+            before: Some("b".into()),
+        };
+        assert_eq!(
+            apply(&l, &bad, &agents()).unwrap_err(),
+            "Agent order target belongs to another section."
+        );
+        assert_eq!(
+            parse(&json!({ "type": "move", "sectionId": "x", "direction": "left" })).unwrap_err(),
+            "Invalid section move direction."
+        );
+        assert_eq!(
+            parse(&json!({ "type": "rename", "sectionId": " ", "name": "n" })).unwrap_err(),
+            "sectionId is required."
+        );
+        assert_eq!(
+            parse(&json!({ "type": "zzz" })).unwrap_err(),
+            "Unknown sidebar layout action."
+        );
         let stored = l.to_json();
         let mut body = stored.as_object().cloned().unwrap();
         body.insert("version".into(), json!(2));

@@ -8,8 +8,8 @@ pub fn set_low(window: &WebviewWindow, low: bool) {
     #[cfg(windows)]
     let _ = window.with_webview(move |webview| {
         use webview2_com::Microsoft::Web::WebView2::Win32::{
-            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
-            ICoreWebView2_19,
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL, ICoreWebView2_19,
         };
         use windows_core::Interface;
         // SAFETY: COM calls on the webview's own thread (with_webview runs there).

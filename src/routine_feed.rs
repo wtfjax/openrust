@@ -24,7 +24,9 @@ struct Feed {
 static FEED: Mutex<Option<Feed>> = Mutex::new(None);
 
 fn file() -> std::path::PathBuf {
-    crate::paths::root().join(".openrust").join("routine-feed.json")
+    crate::paths::root()
+        .join(".openrust")
+        .join("routine-feed.json")
 }
 
 fn read() -> Option<(String, u16)> {
@@ -41,13 +43,19 @@ fn write(token: &str, port: u16) -> Result<(), String> {
     let stored = crate::secret::protect(token).ok_or("The routine feed could not be saved.")?;
     let path = file();
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, json!({ "version": 1, "token": stored, "port": port }).to_string()).map_err(|e| e.to_string())?;
+    std::fs::write(
+        &tmp,
+        json!({ "version": 1, "token": stored, "port": port }).to_string(),
+    )
+    .map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
 }
 
 fn status() -> Value {
     match FEED.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-        Some(f) if !f.token.is_empty() => json!({ "url": format!("http://127.0.0.1:{}/routines/{}.ics", f.port, f.token) }),
+        Some(f) if !f.token.is_empty() => {
+            json!({ "url": format!("http://127.0.0.1:{}/routines/{}.ics", f.port, f.token) })
+        }
         _ => json!({ "url": Value::Null }),
     }
 }
@@ -79,7 +87,11 @@ fn open(ob: &Arc<Ob>, token: &str, port: u16) -> Result<(), String> {
             }
         })
         .map_err(|e| e.to_string())?;
-    *feed = Some(Feed { port: bound, token: token.to_string(), stop });
+    *feed = Some(Feed {
+        port: bound,
+        token: token.to_string(),
+        stop,
+    });
     Ok(())
 }
 
@@ -95,7 +107,11 @@ fn close() {
 pub fn start(ob: Arc<Ob>) {
     if let Some((token, port)) = read() {
         if open(&ob, &token, port).is_ok() {
-            let bound = FEED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|f| f.port);
+            let bound = FEED
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .map(|f| f.port);
             if bound.is_some_and(|b| b != port) {
                 let _ = write(&token, bound.unwrap_or(port));
             }
@@ -104,7 +120,9 @@ pub fn start(ob: Arc<Ob>) {
 }
 
 fn new_token() -> String {
-    let bytes: Vec<u8> = (0..2).flat_map(|_| *uuid::Uuid::new_v4().as_bytes()).collect();
+    let bytes: Vec<u8> = (0..2)
+        .flat_map(|_| *uuid::Uuid::new_v4().as_bytes())
+        .collect();
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
 }
 
@@ -113,10 +131,25 @@ pub fn handle(ob: &Arc<Ob>, channel: &str) -> Option<Result<Value, String>> {
         "routine-feed:get" => Ok(status()),
         "routine-feed:create" => (|| {
             let token = new_token();
-            let port = FEED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|f| f.port).or(read().map(|r| r.1)).unwrap_or(0);
-            let previous = FEED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|f| f.token.clone());
+            let port = FEED
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .map(|f| f.port)
+                .or(read().map(|r| r.1))
+                .unwrap_or(0);
+            let previous = FEED
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .map(|f| f.token.clone());
             open(ob, &token, port)?;
-            let bound = FEED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|f| f.port).unwrap_or(port);
+            let bound = FEED
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .map(|f| f.port)
+                .unwrap_or(port);
             if let Err(e) = write(&token, bound) {
                 match previous {
                     Some(t) => {
@@ -140,7 +173,11 @@ pub fn handle(ob: &Arc<Ob>, channel: &str) -> Option<Result<Value, String>> {
 }
 
 fn respond(mut s: TcpStream, code: u16, reason: &str, kind: &str, body: &[u8], head: bool) {
-    let extra = if kind.starts_with("text/calendar") { "cache-control: no-store\r\n" } else { "" };
+    let extra = if kind.starts_with("text/calendar") {
+        "cache-control: no-store\r\n"
+    } else {
+        ""
+    };
     let _ = write!(
         s,
         "HTTP/1.1 {code} {reason}\r\ncontent-type: {kind}\r\ncontent-length: {}\r\n{extra}connection: close\r\n\r\n",
@@ -184,22 +221,49 @@ fn serve(ob: &Ob, s: TcpStream, port: u16) {
     let method = parts.next().unwrap_or("");
     let target = parts.next().unwrap_or("/");
     if method != "GET" && method != "HEAD" {
-        return respond(s, 405, "Method Not Allowed", text, b"Method not allowed", false);
+        return respond(
+            s,
+            405,
+            "Method Not Allowed",
+            text,
+            b"Method not allowed",
+            false,
+        );
     }
     let head = method == "HEAD";
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let token = path
         .strip_prefix("/routines/")
         .and_then(|t| t.strip_suffix(".ics"))
-        .filter(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'));
-    let current = FEED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|f| f.token.clone()).unwrap_or_default();
-    let authorized = token.is_some_and(|t| !current.is_empty() && constant_eq(t.as_bytes(), current.as_bytes()));
+        .filter(|t| {
+            !t.is_empty()
+                && t.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        });
+    let current = FEED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .map(|f| f.token.clone())
+        .unwrap_or_default();
+    let authorized =
+        token.is_some_and(|t| !current.is_empty() && constant_eq(t.as_bytes(), current.as_bytes()));
     if !authorized {
         return respond(s, 404, "Not Found", text, b"Not found", head);
     }
-    let agent = query.split('&').find_map(|kv| kv.strip_prefix("agent=")).map(percent_decode);
+    let agent = query
+        .split('&')
+        .find_map(|kv| kv.strip_prefix("agent="))
+        .map(percent_decode);
     match document(ob, agent.as_deref()) {
-        Some(body) => respond(s, 200, "OK", "text/calendar; charset=utf-8", body.as_bytes(), head),
+        Some(body) => respond(
+            s,
+            200,
+            "OK",
+            "text/calendar; charset=utf-8",
+            body.as_bytes(),
+            head,
+        ),
         None => respond(s, 404, "Not Found", text, b"Not found", head),
     }
 }
@@ -215,7 +279,10 @@ fn percent_decode(s: &str) -> String {
     while i < bytes.len() {
         match bytes[i] {
             b'%' if i + 2 < bytes.len() => {
-                match u8::from_str_radix(std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or(""), 16) {
+                match u8::from_str_radix(
+                    std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or(""),
+                    16,
+                ) {
                     Ok(b) => {
                         out.push(b);
                         i += 3;
@@ -244,12 +311,18 @@ fn document(ob: &Ob, agent: Option<&str>) -> Option<String> {
     let now = crate::store::now_ms();
     let to = now + FEED_DAYS * 86_400_000;
     let calendar = crate::routines::calendar_for(ob, now, to, now, agent, true);
-    let names: std::collections::HashMap<String, String> = agents.iter().map(|a| (a.id.clone(), a.name.clone())).collect();
+    let names: std::collections::HashMap<String, String> = agents
+        .iter()
+        .map(|a| (a.id.clone(), a.name.clone()))
+        .collect();
     let mut describe = std::collections::HashMap::new();
     let mut routine_names = std::collections::HashMap::new();
     for r in calendar["routines"].as_array().into_iter().flatten() {
         let id = r["id"].as_str().unwrap_or("").to_string();
-        let owner = names.get(r["owner"]["agentId"].as_str().unwrap_or("")).cloned().unwrap_or_default();
+        let owner = names
+            .get(r["owner"]["agentId"].as_str().unwrap_or(""))
+            .cloned()
+            .unwrap_or_default();
         let tz = r["timezone"].as_str().unwrap_or("");
         let text = if pt {
             format!("Agente: {owner}\nFuso horário: {tz}")
@@ -259,7 +332,11 @@ fn document(ob: &Ob, agent: Option<&str>) -> Option<String> {
         describe.insert(id.clone(), text);
         routine_names.insert(id, r["name"].as_str().unwrap_or("").to_string());
     }
-    let title = if pt { "Rotinas do OpenRust" } else { "OpenRust routines" };
+    let title = if pt {
+        "Rotinas do OpenRust"
+    } else {
+        "OpenRust routines"
+    };
     Some(ics(title, &calendar, &routine_names, &describe, now))
 }
 
@@ -283,26 +360,41 @@ fn ics(
         "REFRESH-INTERVAL;VALUE=DURATION:PT15M".into(),
         "X-PUBLISHED-TTL:PT15M".into(),
     ];
-    let mut runs: Vec<&Value> = calendar["runs"].as_array().map(|a| a.iter().collect()).unwrap_or_default();
+    let mut runs: Vec<&Value> = calendar["runs"]
+        .as_array()
+        .map(|a| a.iter().collect())
+        .unwrap_or_default();
     runs.sort_by_key(|r| r["at"].as_str().and_then(parse_instant).unwrap_or(0));
     for run in runs {
         let routine = run["routineId"].as_str().unwrap_or("");
-        let Some(name) = names.get(routine) else { continue };
+        let Some(name) = names.get(routine) else {
+            continue;
+        };
         let start = ics_utc(run["at"].as_str().and_then(parse_instant).unwrap_or(0));
         lines.extend([
             "BEGIN:VEVENT".to_string(),
-            format!("UID:{}", ics_text(&format!("{routine}-{start}@routines.openrust.local"))),
+            format!(
+                "UID:{}",
+                ics_text(&format!("{routine}-{start}@routines.openrust.local"))
+            ),
             format!("DTSTAMP:{stamp}"),
             format!("DTSTART:{start}"),
             "DURATION:PT15M".into(),
             format!("SUMMARY:{}", ics_text(name)),
-            format!("DESCRIPTION:{}", ics_text(describe.get(routine).map(String::as_str).unwrap_or(""))),
+            format!(
+                "DESCRIPTION:{}",
+                ics_text(describe.get(routine).map(String::as_str).unwrap_or(""))
+            ),
             "TRANSP:TRANSPARENT".into(),
             "END:VEVENT".into(),
         ]);
     }
     lines.push("END:VCALENDAR".into());
-    let mut out = lines.iter().map(|l| fold(l)).collect::<Vec<_>>().join("\r\n");
+    let mut out = lines
+        .iter()
+        .map(|l| fold(l))
+        .collect::<Vec<_>>()
+        .join("\r\n");
     out.push_str("\r\n");
     out
 }
@@ -341,7 +433,11 @@ fn fold(line: &str) -> String {
     let mut octets = 0;
     for c in line.chars() {
         let size = c.len_utf8();
-        let limit = if parts.is_empty() { MAX_LINE_OCTETS } else { MAX_LINE_OCTETS - 1 };
+        let limit = if parts.is_empty() {
+            MAX_LINE_OCTETS
+        } else {
+            MAX_LINE_OCTETS - 1
+        };
         if octets + size > limit {
             parts.push(std::mem::take(&mut current));
             octets = 0;
@@ -363,7 +459,10 @@ mod tests {
         let long = "X".repeat(160);
         let folded = fold(&long);
         assert!(folded.split("\r\n").all(|l| l.len() <= 75));
-        assert_eq!(ics_utc(parse_instant("2026-03-10T12:00:00.000Z").unwrap()), "20260310T120000Z");
+        assert_eq!(
+            ics_utc(parse_instant("2026-03-10T12:00:00.000Z").unwrap()),
+            "20260310T120000Z"
+        );
         assert_eq!(percent_decode("a%20b"), "a b");
     }
 }

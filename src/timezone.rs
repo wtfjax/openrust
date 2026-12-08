@@ -13,12 +13,17 @@ fn valid(name: &str) -> bool {
 }
 
 pub fn system() -> String {
-    iana_time_zone::get_timezone().ok().filter(|tz| valid(tz)).unwrap_or_else(|| "UTC".into())
+    iana_time_zone::get_timezone()
+        .ok()
+        .filter(|tz| valid(tz))
+        .unwrap_or_else(|| "UTC".into())
 }
 
 fn chosen(store: &Store) -> Option<String> {
     let saved: Value = serde_json::from_str(&store.setting(KEY)?).ok()?;
-    let tz = saved["timezone"].as_str().filter(|tz| saved["version"] == 1 && valid(tz))?;
+    let tz = saved["timezone"]
+        .as_str()
+        .filter(|tz| saved["version"] == 1 && valid(tz))?;
     Some(tz.to_string())
 }
 
@@ -40,7 +45,10 @@ pub fn handle(store: &Store, channel: &str, p: &Value) -> Option<Result<Value, S
                 Value::String(s) if s.encode_utf16().count() <= 128 && valid(s) => Some(s.clone()),
                 _ => return Err(INVALID.to_string()),
             };
-            store.set_setting(KEY, &json!({ "version": 1, "timezone": timezone }).to_string());
+            store.set_setting(
+                KEY,
+                &json!({ "version": 1, "timezone": timezone }).to_string(),
+            );
             Ok(settings(store))
         })(),
         _ => return None,

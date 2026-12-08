@@ -6,7 +6,10 @@ use crate::store::{Agent, Store, new_id, now_ms};
 use std::io::Write;
 
 fn flag(args: &[String], name: &str) -> Option<String> {
-    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
+    args.iter()
+        .position(|a| a == name)
+        .and_then(|i| args.get(i + 1))
+        .cloned()
 }
 
 fn positional(args: &[String]) -> Vec<String> {
@@ -46,7 +49,11 @@ pub fn ask(args: &[String]) -> i32 {
             Agent {
                 name: "OpenRust CLI".into(),
                 provider: flag(args, "--provider").unwrap_or_else(|| "claude".into()),
-                workspace: std::env::temp_dir().join("openrust-ask").join(&id).to_string_lossy().into_owned(),
+                workspace: std::env::temp_dir()
+                    .join("openrust-ask")
+                    .join(&id)
+                    .to_string_lossy()
+                    .into_owned(),
                 id,
                 created_at: now_ms(),
                 ..Default::default()
@@ -60,8 +67,17 @@ pub fn ask(args: &[String]) -> i32 {
         agent.endpoint = e;
     }
     let persistent = store.as_ref().is_some_and(|s| s.agent(&agent.id).is_some());
-    let history = if persistent { store.as_ref().unwrap().messages(&agent.id, 40) } else { Vec::new() };
-    let input = TurnInput { agent: &agent, prompt: prompt.clone(), history, mcp_exe: persistent.then(|| std::env::current_exe().ok()).flatten() };
+    let history = if persistent {
+        store.as_ref().unwrap().messages(&agent.id, 40)
+    } else {
+        Vec::new()
+    };
+    let input = TurnInput {
+        agent: &agent,
+        prompt: prompt.clone(),
+        history,
+        mcp_exe: persistent.then(|| std::env::current_exe().ok()).flatten(),
+    };
     let mut out = std::io::stdout();
     let mut last_session = None;
     let mut sink = |ev: Ev| {
@@ -117,7 +133,9 @@ pub fn new_agent(args: &[String]) -> i32 {
         eprintln!("uso: openrust new NOME [--provider ID] [--model M] [--instructions TEXTO]");
         return 2;
     }
-    let Ok(store) = Store::open(&crate::paths::database()) else { return 1 };
+    let Ok(store) = Store::open(&crate::paths::database()) else {
+        return 1;
+    };
     let id = new_id();
     let provider = flag(args, "--provider").unwrap_or_else(|| "claude".into());
     if !providers::PROVIDERS.iter().any(|p| p.id == provider) {
@@ -129,7 +147,9 @@ pub fn new_agent(args: &[String]) -> i32 {
         provider,
         model: flag(args, "--model").unwrap_or_default(),
         instructions: flag(args, "--instructions").unwrap_or_default(),
-        workspace: crate::paths::agent_workspace(&id).to_string_lossy().into_owned(),
+        workspace: crate::paths::agent_workspace(&id)
+            .to_string_lossy()
+            .into_owned(),
         id,
         created_at: now_ms(),
         ..Default::default()
@@ -145,7 +165,9 @@ pub fn new_agent(args: &[String]) -> i32 {
 
 /// `openrust agents` — lists agents.
 pub fn agents() -> i32 {
-    let Ok(store) = Store::open(&crate::paths::database()) else { return 1 };
+    let Ok(store) = Store::open(&crate::paths::database()) else {
+        return 1;
+    };
     let counts = store.pending_counts();
     for a in store.agents() {
         println!(
@@ -166,7 +188,9 @@ pub fn send(args: &[String]) -> i32 {
         eprintln!("uso: openrust send AGENTE MENSAGEM");
         return 2;
     };
-    let Ok(store) = Store::open(&crate::paths::database()) else { return 1 };
+    let Ok(store) = Store::open(&crate::paths::database()) else {
+        return 1;
+    };
     let Some(agent) = store.agent_by_name(name) else {
         eprintln!("agente não encontrado: {name}");
         return 2;

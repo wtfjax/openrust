@@ -45,7 +45,10 @@ fn cut(s: &str, max: usize) -> String {
 
 /// Keeps a failed turn's message, marked failed, so the turn can be retried.
 pub fn turn_failed(store: &Store, item_id: i64, error: &str) {
-    let _ = store.db().execute("UPDATE queue SET state = 'failed', error = ?2 WHERE id = ?1", params![item_id, error]);
+    let _ = store.db().execute(
+        "UPDATE queue SET state = 'failed', error = ?2 WHERE id = ?1",
+        params![item_id, error],
+    );
 }
 
 fn turn_item(turn_id: &str) -> Option<i64> {
@@ -54,7 +57,10 @@ fn turn_item(turn_id: &str) -> Option<i64> {
 
 /// listRuntimeWork: each agent's running message, and the messages of its failed turn.
 fn work(ob: &Ob, agents: &[Value]) -> Vec<Value> {
-    let failed = failed_turns().lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let failed = failed_turns()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
     let mut failures = Vec::new();
     let mut working = Vec::new();
     for agent in agents {
@@ -80,7 +86,11 @@ fn work(ob: &Ob, agents: &[Value]) -> Vec<Value> {
             let text: String = ob
                 .store
                 .db()
-                .query_row("SELECT content FROM queue WHERE id = ?1", [live.item_id], |r| r.get(0))
+                .query_row(
+                    "SELECT content FROM queue WHERE id = ?1",
+                    [live.item_id],
+                    |r| r.get(0),
+                )
                 .unwrap_or_default();
             working.push(json!({
                 "id": format!("q{}", live.item_id), "agentId": id, "turnId": live.turn_id, "status": "running",
@@ -112,9 +122,15 @@ pub fn snapshot(ob: &Ob) -> Value {
     for a in &agents {
         let id = a["id"].as_str().unwrap_or_default();
         if let Some(live) = ob.rt.live(id) {
-            active.push(json!({ "agentId": id, "threadId": a["threadId"], "turnId": live.turn_id }));
+            active
+                .push(json!({ "agentId": id, "threadId": a["threadId"], "turnId": live.turn_id }));
         }
-        let last = ob.store.messages(id, 40).into_iter().rev().find(|m| m.role == "assistant");
+        let last = ob
+            .store
+            .messages(id, 40)
+            .into_iter()
+            .rev()
+            .find(|m| m.role == "assistant");
         if let Some(m) = last {
             latest.push(json!({
                 "agentId": id,
@@ -156,7 +172,10 @@ pub fn emit(ob: &Ob) {
 }
 
 fn required(v: &Value, field: &str) -> Result<String, String> {
-    let s = v.as_str().filter(|s| !crate::js::trim(s).is_empty()).ok_or_else(|| format!("{field} is required."))?;
+    let s = v
+        .as_str()
+        .filter(|s| !crate::js::trim(s).is_empty())
+        .ok_or_else(|| format!("{field} is required."))?;
     if crate::js::len(s) > IDENTIFIER_LIMIT {
         return Err(format!("{field} is too long."));
     }
@@ -166,8 +185,14 @@ fn required(v: &Value, field: &str) -> Result<String, String> {
 /// isAgentModelChoice.
 fn model_choice(v: &Value) -> Option<(String, String)> {
     let o = v.as_object()?;
-    let provider = o.get("provider")?.as_str().filter(|p| crate::providers::PROVIDERS.iter().any(|d| d.id == *p))?;
-    let model = o.get("model")?.as_str().filter(|m| !m.is_empty() && crate::js::len(m) <= 256)?;
+    let provider = o
+        .get("provider")?
+        .as_str()
+        .filter(|p| crate::providers::PROVIDERS.iter().any(|d| d.id == *p))?;
+    let model = o
+        .get("model")?
+        .as_str()
+        .filter(|m| !m.is_empty() && crate::js::len(m) <= 256)?;
     if o.get("providerAccountId").is_some_and(|a| !a.is_string()) {
         return None;
     }
@@ -186,16 +211,23 @@ fn retry(ob: &Ob, p: &Value) -> Result<Value, String> {
     };
     let agent_id = required(&p["agentId"], "agentId")?;
     let turn_id = required(&p["turnId"], "turnId")?;
-    let mut agent = ob.store.agent(&agent_id).ok_or_else(|| format!("Unknown agent: {agent_id}"))?;
+    let mut agent = ob
+        .store
+        .agent(&agent_id)
+        .ok_or_else(|| format!("Unknown agent: {agent_id}"))?;
     let item = turn_item(&turn_id).filter(|n| {
         ob.store
             .db()
-            .query_row("SELECT 1 FROM queue WHERE id = ?1 AND agent_id = ?2 AND state = 'failed'", params![n, agent_id], |_| {
-                Ok(())
-            })
+            .query_row(
+                "SELECT 1 FROM queue WHERE id = ?1 AND agent_id = ?2 AND state = 'failed'",
+                params![n, agent_id],
+                |_| Ok(()),
+            )
             .is_ok()
     });
-    let Some(item) = item else { return Err(RETRY_UNAVAILABLE.into()) };
+    let Some(item) = item else {
+        return Err(RETRY_UNAVAILABLE.into());
+    };
     if let Some((provider, model)) = model {
         if provider != agent.provider || model == agent.model {
             return Err(RETRY_MODEL_UNAVAILABLE.into());
@@ -204,10 +236,10 @@ fn retry(ob: &Ob, p: &Value) -> Result<Value, String> {
         ob.store.update_agent(&agent).map_err(|e| e.to_string())?;
         ob.event(json!({ "type": "agents-changed", "agents": ob.agents() }));
     }
-    let _ = ob
-        .store
-        .db()
-        .execute("UPDATE queue SET state = 'pending', error = NULL WHERE id = ?1 AND state = 'failed'", [item]);
+    let _ = ob.store.db().execute(
+        "UPDATE queue SET state = 'pending', error = NULL WHERE id = ?1 AND state = 'failed'",
+        [item],
+    );
     acknowledge(&agent_id, &turn_id);
     ob.event(json!({ "type": "conversation", "snapshot": ob.snapshot(&agent_id) }));
     ob.event(json!({ "type": "queue-changed", "snapshot": ob.queue(&agent_id) }));
@@ -251,12 +283,24 @@ mod tests {
 
     #[test]
     fn model_choices_and_turns() {
-        assert_eq!(model_choice(&json!({ "provider": "claude", "model": "opus" })), Some(("claude".into(), "opus".into())));
-        assert_eq!(model_choice(&json!({ "provider": "nope", "model": "x" })), None);
-        assert_eq!(model_choice(&json!({ "provider": "claude", "model": "" })), None);
+        assert_eq!(
+            model_choice(&json!({ "provider": "claude", "model": "opus" })),
+            Some(("claude".into(), "opus".into()))
+        );
+        assert_eq!(
+            model_choice(&json!({ "provider": "nope", "model": "x" })),
+            None
+        );
+        assert_eq!(
+            model_choice(&json!({ "provider": "claude", "model": "" })),
+            None
+        );
         assert_eq!(turn_item("turn-42"), Some(42));
         assert_eq!(turn_item("turn-m42"), None);
-        failed_turns().lock().unwrap().insert("a".into(), "turn-1".into());
+        failed_turns()
+            .lock()
+            .unwrap()
+            .insert("a".into(), "turn-1".into());
         assert!(!acknowledge("a", "turn-2"));
         assert!(acknowledge("a", "turn-1"));
         assert!(!acknowledge("a", "turn-1"));

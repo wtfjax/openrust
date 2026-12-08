@@ -29,7 +29,12 @@ pub fn build_messages(input: &TurnInput) -> Vec<Value> {
     msgs
 }
 
-pub fn run(input: &TurnInput, d: &ProviderDef, sink: &mut dyn FnMut(Ev), cancel: &Cancel) -> TurnResult {
+pub fn run(
+    input: &TurnInput,
+    d: &ProviderDef,
+    sink: &mut dyn FnMut(Ev),
+    cancel: &Cancel,
+) -> TurnResult {
     let agent = input.agent;
     let base = endpoint(&agent.endpoint, d);
     let model = agent.model.trim();
@@ -37,7 +42,8 @@ pub fn run(input: &TurnInput, d: &ProviderDef, sink: &mut dyn FnMut(Ev), cancel:
         return Err("Escolha um modelo nas configurações do agente.".into());
     }
     let body = json!({"model": model, "stream": true, "messages": build_messages(input)});
-    let mut req = ureq::post(&format!("{base}/chat/completions")).header("Content-Type", "application/json");
+    let mut req =
+        ureq::post(&format!("{base}/chat/completions")).header("Content-Type", "application/json");
     if !agent.api_key.trim().is_empty() {
         req = req.header("Authorization", &format!("Bearer {}", agent.api_key.trim()));
     }
@@ -52,17 +58,27 @@ pub fn run(input: &TurnInput, d: &ProviderDef, sink: &mut dyn FnMut(Ev), cancel:
             return Err("Cancelado.".into());
         }
         let Ok(line) = line else { break };
-        let Some(data) = line.strip_prefix("data:") else { continue };
+        let Some(data) = line.strip_prefix("data:") else {
+            continue;
+        };
         let data = data.trim();
         if data == "[DONE]" {
             break;
         }
-        let Ok(v) = serde_json::from_str::<Value>(data) else { continue };
+        let Ok(v) = serde_json::from_str::<Value>(data) else {
+            continue;
+        };
         if let Some(err) = v.get("error") {
-            return Err(err["message"].as_str().unwrap_or("erro do endpoint").to_string());
+            return Err(err["message"]
+                .as_str()
+                .unwrap_or("erro do endpoint")
+                .to_string());
         }
         let delta = &v["choices"][0]["delta"];
-        if let Some(r) = delta["reasoning_content"].as_str().or(delta["reasoning"].as_str()) {
+        if let Some(r) = delta["reasoning_content"]
+            .as_str()
+            .or(delta["reasoning"].as_str())
+        {
             sink(Ev::Thought(r.to_string()));
         }
         if let Some(t) = delta["content"].as_str() {
@@ -109,7 +125,10 @@ pub fn list_models(base: &str, timeout_ms: u64) -> Option<Vec<String>> {
         .timeout_global(Some(std::time::Duration::from_millis(timeout_ms)))
         .build()
         .into();
-    let resp = agent.get(&format!("{}/models", base.trim_end_matches('/'))).call().ok()?;
+    let resp = agent
+        .get(&format!("{}/models", base.trim_end_matches('/')))
+        .call()
+        .ok()?;
     let body = resp.into_body().read_to_string().ok()?;
     let v: Value = serde_json::from_str(&body).ok()?;
     Some(

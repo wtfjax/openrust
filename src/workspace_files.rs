@@ -25,29 +25,98 @@ const DIRECTORY_LIMIT: usize = 500;
 /// FILE_PREVIEW_PAGE_CAPACITY.
 const PAGE_CAPACITY: usize = 8;
 
-const PATH_IS_FOLDER: &str = "This link points to a folder, not a file. Ask the agent for a link to a file in the folder.";
-const NO_APP: &str = "No app on this computer opened this file. Download it, then open it from your file manager.";
+const PATH_IS_FOLDER: &str =
+    "This link points to a folder, not a file. Ask the agent for a link to a file in the folder.";
+const NO_APP: &str =
+    "No app on this computer opened this file. Download it, then open it from your file manager.";
 
 // ---------- attachment-files.ts ----------
 
 const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "avif"];
 const MEDIA_EXTENSIONS: &[&str] = &["mp3", "mov"];
 const CONTEXT_EXTENSIONS: &[&str] = &[
-    "pdf", "doc", "docx", "odt", "rtf", "xls", "xlsx", "ods", "ppt", "pptx", "odp", "txt", "md", "markdown", "csv",
-    "json", "jsonl", "log", "xml", "yaml", "yml", "bash", "c", "cc", "conf", "cpp", "cs", "css", "cts", "env", "eml",
-    "fish", "go", "gradle", "h", "hpp", "htm", "html", "ini", "ipynb", "java", "js", "jsx", "kt", "kts", "lock",
-    "mjs", "mts", "php", "properties", "ps1", "py", "rb", "rs", "scala", "sh", "sql", "svelte", "swift", "toml",
-    "ts", "tsx", "tex", "vue", "zsh",
+    "pdf",
+    "doc",
+    "docx",
+    "odt",
+    "rtf",
+    "xls",
+    "xlsx",
+    "ods",
+    "ppt",
+    "pptx",
+    "odp",
+    "txt",
+    "md",
+    "markdown",
+    "csv",
+    "json",
+    "jsonl",
+    "log",
+    "xml",
+    "yaml",
+    "yml",
+    "bash",
+    "c",
+    "cc",
+    "conf",
+    "cpp",
+    "cs",
+    "css",
+    "cts",
+    "env",
+    "eml",
+    "fish",
+    "go",
+    "gradle",
+    "h",
+    "hpp",
+    "htm",
+    "html",
+    "ini",
+    "ipynb",
+    "java",
+    "js",
+    "jsx",
+    "kt",
+    "kts",
+    "lock",
+    "mjs",
+    "mts",
+    "php",
+    "properties",
+    "ps1",
+    "py",
+    "rb",
+    "rs",
+    "scala",
+    "sh",
+    "sql",
+    "svelte",
+    "swift",
+    "toml",
+    "ts",
+    "tsx",
+    "tex",
+    "vue",
+    "zsh",
 ];
 const OPENABLE_EXTENSIONS: &[&str] = &[
-    "png", "jpg", "jpeg", "gif", "webp", "avif", "mp3", "mov", "m4a", "wav", "aac", "ogg", "oga", "opus", "flac",
-    "mp4", "pdf", "docx", "odt", "rtf", "xlsx", "ods", "pptx", "odp", "eml", "txt", "md", "markdown", "csv", "log",
+    "png", "jpg", "jpeg", "gif", "webp", "avif", "mp3", "mov", "m4a", "wav", "aac", "ogg", "oga",
+    "opus", "flac", "mp4", "pdf", "docx", "odt", "rtf", "xlsx", "ods", "pptx", "odp", "eml", "txt",
+    "md", "markdown", "csv", "log",
 ];
-pub const XLSX_MIME_TYPE: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-pub const DOCX_MIME_TYPE: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+pub const XLSX_MIME_TYPE: &str =
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+pub const DOCX_MIME_TYPE: &str =
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
 fn base_name_lower(name: &str) -> String {
-    name.rsplit(['\\', '/']).next().unwrap_or("").trim().to_lowercase()
+    name.rsplit(['\\', '/'])
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_lowercase()
 }
 
 /// attachmentFileExtension.
@@ -174,11 +243,17 @@ fn realpath(path: &Path) -> std::io::Result<PathBuf> {
 
 fn is_missing(e: &std::io::Error) -> bool {
     // ENOENT, and ENOTDIR (a file used as a folder: Windows reports "path not found" or 267).
-    e.kind() == std::io::ErrorKind::NotFound || e.kind() == std::io::ErrorKind::NotADirectory || e.raw_os_error() == Some(267)
+    e.kind() == std::io::ErrorKind::NotFound
+        || e.kind() == std::io::ErrorKind::NotADirectory
+        || e.raw_os_error() == Some(267)
 }
 
 fn same_part(a: &std::ffi::OsStr, b: &std::ffi::OsStr) -> bool {
-    if cfg!(windows) { a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase() } else { a == b }
+    if cfg!(windows) {
+        a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+    } else {
+        a == b
+    }
 }
 
 /// path.normalize-like: drop `.` and fold `..`.
@@ -243,7 +318,9 @@ pub fn decode_uri_component(value: &str) -> String {
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'%' {
-            let hex = value.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok());
+            let hex = value
+                .get(i + 1..i + 3)
+                .and_then(|h| u8::from_str_radix(h, 16).ok());
             match hex {
                 Some(b) => {
                     out.push(b);
@@ -274,7 +351,13 @@ pub fn encode_uri_component(value: &str) -> String {
 
 fn without_slash_before_drive(path: &str) -> &str {
     let b = path.as_bytes();
-    if cfg!(windows) && b.len() >= 4 && (b[0] == b'/' || b[0] == b'\\') && b[1].is_ascii_alphabetic() && b[2] == b':' && (b[3] == b'/' || b[3] == b'\\') {
+    if cfg!(windows)
+        && b.len() >= 4
+        && (b[0] == b'/' || b[0] == b'\\')
+        && b[1].is_ascii_alphabetic()
+        && b[2] == b':'
+        && (b[3] == b'/' || b[3] == b'\\')
+    {
         &path[1..]
     } else {
         path
@@ -292,7 +375,11 @@ fn join_slashed(root: &Path, rest: &str) -> PathBuf {
 /// legacyAgentId.
 fn legacy_agent_id(id: &str) -> String {
     match id.strip_prefix("agent-") {
-        Some(rest) if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') => format!("bot-{rest}"),
+        Some(rest)
+            if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') =>
+        {
+            format!("bot-{rest}")
+        }
         _ => id.to_string(),
     }
 }
@@ -316,7 +403,11 @@ pub fn workspace_path_from_input(root: &Path, agent_id: &str, input: &str) -> Pa
     if let Some(rest) = normalized.strip_prefix("~/") {
         return join_slashed(&home(), rest);
     }
-    if Path::new(decoded).is_absolute() { PathBuf::from(decoded) } else { join_slashed(root, &normalized) }
+    if Path::new(decoded).is_absolute() {
+        PathBuf::from(decoded)
+    } else {
+        join_slashed(root, &normalized)
+    }
 }
 
 /// sharedPathFromInput.
@@ -328,21 +419,35 @@ fn shared_path_from_input(root: &Path, written: &str) -> PathBuf {
             return join_slashed(root, rest);
         }
     }
-    if Path::new(input).is_absolute() { PathBuf::from(input) } else { join_slashed(root, &normalized) }
+    if Path::new(input).is_absolute() {
+        PathBuf::from(input)
+    } else {
+        join_slashed(root, &normalized)
+    }
 }
 
-static LOCATION_SUFFIX: LazyLock<regex::Regex> =
-    LazyLock::new(|| regex::Regex::new(r"(?::\d+(?::\d+)?|#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?)$").expect("valid pattern"));
+static LOCATION_SUFFIX: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(r"(?::\d+(?::\d+)?|#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?)$")
+        .expect("valid pattern")
+});
 
 fn without_location(path: &Path) -> PathBuf {
-    PathBuf::from(LOCATION_SUFFIX.replace(&path.to_string_lossy(), "").to_string())
+    PathBuf::from(
+        LOCATION_SUFFIX
+            .replace(&path.to_string_lossy(), "")
+            .to_string(),
+    )
 }
 
 /// homeRelative.
 fn home_relative(path: &str) -> String {
     let home = home().to_string_lossy().to_string();
     let sep = std::path::MAIN_SEPARATOR;
-    if path == home || path.starts_with(&format!("{home}{sep}")) { format!("~{}", &path[home.len()..]) } else { path.to_string() }
+    if path == home || path.starts_with(&format!("{home}{sep}")) {
+        format!("~{}", &path[home.len()..])
+    } else {
+        path.to_string()
+    }
 }
 
 /// rebaseLegacyWorkspacePath: a path under the agent's old `Bots/` (or new `Agents/`) folder.
@@ -386,16 +491,27 @@ struct Access {
 
 /// localWorkspaceAccess.
 fn local_access(agent: &Agent) -> Access {
-    Access { allow_outside: !crate::providers::workspace_only(agent), allowed_roots: crate::agent_folders::additional(agent), ..Default::default() }
+    Access {
+        allow_outside: !crate::providers::workspace_only(agent),
+        allowed_roots: crate::agent_folders::additional(agent),
+        ..Default::default()
+    }
 }
 
 /// userViewAccess.
 fn user_view_access(agent: &Agent) -> Access {
-    Access { allow_outside: true, ..local_access(agent) }
+    Access {
+        allow_outside: true,
+        ..local_access(agent)
+    }
 }
 
 fn may_access(workspace_root: &Path, allowed: &[PathBuf], access: &Access, path: &Path) -> bool {
-    access.allow_outside || is_within(workspace_root, path) || allowed.iter().any(|r| same_path(r, path) || is_within(r, path))
+    access.allow_outside
+        || is_within(workspace_root, path)
+        || allowed
+            .iter()
+            .any(|r| same_path(r, path) || is_within(r, path))
 }
 
 struct Resolved {
@@ -407,7 +523,10 @@ struct Resolved {
 }
 
 fn real_roots(roots: &[String]) -> Vec<PathBuf> {
-    roots.iter().filter_map(|r| realpath(Path::new(r)).ok()).collect()
+    roots
+        .iter()
+        .filter_map(|r| realpath(Path::new(r)).ok())
+        .collect()
 }
 
 fn with_location_variants(path: &Path) -> Vec<PathBuf> {
@@ -415,11 +534,19 @@ fn with_location_variants(path: &Path) -> Vec<PathBuf> {
         return vec![];
     }
     let bare = without_location(path);
-    if bare == path { vec![path.to_path_buf()] } else { vec![path.to_path_buf(), bare] }
+    if bare == path {
+        vec![path.to_path_buf()]
+    } else {
+        vec![path.to_path_buf(), bare]
+    }
 }
 
 /// onlyMatch: the one file the relative path names in exactly one of the folders.
-fn only_match(folders: &[PathBuf], relative_paths: &[PathBuf], allowed: &dyn Fn(&Path) -> bool) -> Option<PathBuf> {
+fn only_match(
+    folders: &[PathBuf],
+    relative_paths: &[PathBuf],
+    allowed: &dyn Fn(&Path) -> bool,
+) -> Option<PathBuf> {
     if relative_paths.is_empty() {
         return None;
     }
@@ -455,10 +582,21 @@ fn resolve_workspace_path(agent: &Agent, input: &str, access: &Access) -> Result
     }
     if let Err(e) = &result {
         let requested = decode_uri_component(crate::js::trim(input));
-        if is_missing(e) && !access.exact_path && !Path::new(&requested).is_absolute() && !requested.replace('\\', "/").starts_with("~/") {
+        if is_missing(e)
+            && !access.exact_path
+            && !Path::new(&requested).is_absolute()
+            && !requested.replace('\\', "/").starts_with("~/")
+        {
             // findOutsideWorkspace, with no tool history: the agent's added folders.
-            let rel = if is_within(workspace, &candidate) { relative(workspace, &candidate) } else { None };
-            let rels = rel.as_deref().map(with_location_variants).unwrap_or_default();
+            let rel = if is_within(workspace, &candidate) {
+                relative(workspace, &candidate)
+            } else {
+                None
+            };
+            let rels = rel
+                .as_deref()
+                .map(with_location_variants)
+                .unwrap_or_default();
             if let Some(found) = only_match(&allowed_roots, &rels, &allowed) {
                 result = Ok(found);
             }
@@ -475,16 +613,25 @@ fn resolve_workspace_path(agent: &Agent, input: &str, access: &Access) -> Result
         }
         Err(e) => return Err(e.to_string()),
     };
-    let inside = is_within(&workspace_root, &path) || (access.allow_root && same_path(&path, &workspace_root));
+    let inside = is_within(&workspace_root, &path)
+        || (access.allow_root && same_path(&path, &workspace_root));
     if !inside && !allowed(&path) {
         return Err("Workspace file must be inside the agent workspace.".into());
     }
     let metadata = std::fs::metadata(&path).map_err(|e| e.to_string())?;
-    Ok(Resolved { workspace_root, allowed: allowed_roots, path, inside, metadata })
+    Ok(Resolved {
+        workspace_root,
+        allowed: allowed_roots,
+        path,
+        inside,
+        metadata,
+    })
 }
 
 fn file_name(path: &Path) -> String {
-    path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
+    path.file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default()
 }
 
 pub struct ResolvedFile {
@@ -495,8 +642,19 @@ pub struct ResolvedFile {
 }
 
 /// resolveLocalWorkspaceFile.
-fn resolve_local_workspace_file(agent: &Agent, input: &str, exact: bool) -> Result<ResolvedFile, String> {
-    let access = if exact { Access { exact_path: true, ..local_access(agent) } } else { user_view_access(agent) };
+fn resolve_local_workspace_file(
+    agent: &Agent,
+    input: &str,
+    exact: bool,
+) -> Result<ResolvedFile, String> {
+    let access = if exact {
+        Access {
+            exact_path: true,
+            ..local_access(agent)
+        }
+    } else {
+        user_view_access(agent)
+    };
     let r = resolve_workspace_path(agent, input, &access)?;
     if r.metadata.is_dir() {
         return Err(PATH_IS_FOLDER.into());
@@ -504,11 +662,20 @@ fn resolve_local_workspace_file(agent: &Agent, input: &str, exact: bool) -> Resu
     if !r.metadata.is_file() {
         return Err("Workspace path is not a file.".into());
     }
-    Ok(ResolvedFile { name: file_name(&r.path), size: r.metadata.len(), path: r.path, inside: r.inside })
+    Ok(ResolvedFile {
+        name: file_name(&r.path),
+        size: r.metadata.len(),
+        path: r.path,
+        inside: r.inside,
+    })
 }
 
 /// resolveSharedFile.
-fn resolve_shared_file(input: &str, allow_directory: bool, follow_links: bool) -> Result<ResolvedFile, String> {
+fn resolve_shared_file(
+    input: &str,
+    allow_directory: bool,
+    follow_links: bool,
+) -> Result<ResolvedFile, String> {
     let shared_path = crate::paths::shared();
     let _ = std::fs::create_dir_all(&shared_path);
     let shared_root = realpath(&shared_path).map_err(|e| e.to_string())?;
@@ -517,11 +684,18 @@ fn resolve_shared_file(input: &str, allow_directory: bool, follow_links: bool) -
         Ok(p) => Ok(p),
         Err(e) => {
             let bare = without_location(&candidate);
-            if is_missing(&e) && bare != candidate { realpath(&bare) } else { Err(e) }
+            if is_missing(&e) && bare != candidate {
+                realpath(&bare)
+            } else {
+                Err(e)
+            }
         }
     }
     .map_err(|e| e.to_string())?;
-    let written_inside = follow_links && [&shared_path, &shared_root].iter().any(|root| is_within(&resolve(root), &candidate));
+    let written_inside = follow_links
+        && [&shared_path, &shared_root]
+            .iter()
+            .any(|root| is_within(&resolve(root), &candidate));
     if !written_inside && !is_within(&shared_root, &resolved) {
         return Err("Shared file must be inside the shared directory.".into());
     }
@@ -532,7 +706,12 @@ fn resolve_shared_file(input: &str, allow_directory: bool, follow_links: bool) -
     if !metadata.is_file() && !metadata.is_dir() {
         return Err("Shared path is not a file.".into());
     }
-    Ok(ResolvedFile { name: file_name(&resolved), size: metadata.len(), path: resolved, inside: true })
+    Ok(ResolvedFile {
+        name: file_name(&resolved),
+        size: metadata.len(),
+        path: resolved,
+        inside: true,
+    })
 }
 
 /// String.prototype.localeCompare for file names, close to ICU's root collation: spaces and
@@ -547,7 +726,11 @@ pub fn locale_compare(a: &str, b: &str) -> std::cmp::Ordering {
             0
         }
     }
-    let primary = |s: &str| s.chars().map(|c| (class(c), c.to_lowercase().next().unwrap_or(c))).collect::<Vec<_>>();
+    let primary = |s: &str| {
+        s.chars()
+            .map(|c| (class(c), c.to_lowercase().next().unwrap_or(c)))
+            .collect::<Vec<_>>()
+    };
     primary(a).cmp(&primary(b)).then_with(|| {
         let tertiary = |s: &str| s.chars().map(|c| c.is_uppercase()).collect::<Vec<_>>();
         tertiary(a).cmp(&tertiary(b))
@@ -565,14 +748,21 @@ fn modified_ms(m: &std::fs::Metadata) -> i64 {
 
 /// listWorkspaceDirectory with userViewAccess (listLocalWorkspaceDirectory).
 fn list_workspace_directory(agent: &Agent, input: &str) -> Result<Value, String> {
-    let access = Access { allow_root: true, ..user_view_access(agent) };
+    let access = Access {
+        allow_root: true,
+        ..user_view_access(agent)
+    };
     let r = resolve_workspace_path(agent, input, &access)?;
     if !r.metadata.is_dir() {
         return Err("Workspace path is not a folder.".into());
     }
     let allowed = |p: &Path| may_access(&r.workspace_root, &r.allowed, &access, p);
     let encode = |p: &Path| {
-        p.to_string_lossy().split(std::path::MAIN_SEPARATOR).map(encode_uri_component).collect::<Vec<_>>().join("/")
+        p.to_string_lossy()
+            .split(std::path::MAIN_SEPARATOR)
+            .map(encode_uri_component)
+            .collect::<Vec<_>>()
+            .join("/")
     };
     let path_for = |p: &Path| -> String {
         if !r.inside {
@@ -591,21 +781,33 @@ fn list_workspace_directory(agent: &Agent, input: &str) -> Result<Value, String>
             continue;
         }
         let entry_path = r.path.join(&name);
-        let Ok(kind) = entry.file_type() else { continue };
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
         if !kind.is_symlink() && (kind.is_dir() || kind.is_file()) {
-            candidates.push((name, entry_path, if kind.is_dir() { "directory" } else { "file" }));
+            candidates.push((
+                name,
+                entry_path,
+                if kind.is_dir() { "directory" } else { "file" },
+            ));
             continue;
         }
         if !kind.is_symlink() {
             continue;
         }
-        let Ok(target) = realpath(&entry_path) else { continue };
+        let Ok(target) = realpath(&entry_path) else {
+            continue;
+        };
         if !allowed(&target) {
             continue;
         }
         if let Ok(linked) = std::fs::metadata(&target) {
             if linked.is_dir() || linked.is_file() {
-                candidates.push((name, target, if linked.is_dir() { "directory" } else { "file" }));
+                candidates.push((
+                    name,
+                    target,
+                    if linked.is_dir() { "directory" } else { "file" },
+                ));
             }
         }
     }
@@ -662,7 +864,9 @@ struct Page {
 
 static PAGES: LazyLock<Mutex<HashMap<String, Page>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
-static VISUAL: LazyLock<Value> = LazyLock::new(|| serde_json::from_str(include_str!("../ui/chat-visual.json")).unwrap_or(Value::Null));
+static VISUAL: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../ui/chat-visual.json")).unwrap_or(Value::Null)
+});
 
 fn page_limit() -> u64 {
     VISUAL["pageLimit"].as_u64().unwrap_or(8 * 1024 * 1024)
@@ -673,7 +877,12 @@ fn base_mime(mime: &str) -> String {
 }
 
 /// FilePreviewPages.add.
-pub fn add_page(mime: &str, bytes: &[u8], folder: Option<PathBuf>, name: Option<&str>) -> Option<String> {
+pub fn add_page(
+    mime: &str,
+    bytes: &[u8],
+    folder: Option<PathBuf>,
+    name: Option<&str>,
+) -> Option<String> {
     let pdf = base_mime(mime) == "application/pdf";
     let limit = if pdf {
         FILE_BYTES
@@ -687,16 +896,32 @@ pub fn add_page(mime: &str, bytes: &[u8], folder: Option<PathBuf>, name: Option<
         return None;
     }
     let address = format!("openbot-visual://preview/{}", uuid::Uuid::new_v4());
-    pages.insert(address.clone(), Page { bytes: bytes.to_vec(), pdf, folder, name: name.map(str::to_string) });
+    pages.insert(
+        address.clone(),
+        Page {
+            bytes: bytes.to_vec(),
+            pdf,
+            folder,
+            name: name.map(str::to_string),
+        },
+    );
     Some(address)
 }
 
 /// isFilePreviewPageUrl.
 pub fn is_page_url(value: &str) -> bool {
-    value.strip_prefix("openbot-visual://preview/").is_some_and(|id| {
-        id.len() == 36
-            && id.char_indices().all(|(i, c)| if [8, 13, 18, 23].contains(&i) { c == '-' } else { c.is_ascii_digit() || ('a'..='f').contains(&c) })
-    })
+    value
+        .strip_prefix("openbot-visual://preview/")
+        .is_some_and(|id| {
+            id.len() == 36
+                && id.char_indices().all(|(i, c)| {
+                    if [8, 13, 18, 23].contains(&i) {
+                        c == '-'
+                    } else {
+                        c.is_ascii_digit() || ('a'..='f').contains(&c)
+                    }
+                })
+        })
 }
 
 fn bytes_json(bytes: &[u8]) -> Value {
@@ -706,13 +931,23 @@ fn bytes_json(bytes: &[u8]) -> Value {
 /// localFilePreview.
 pub fn local_preview(path: &Path, name: &str, size: u64, max_bytes: u64) -> Result<Value, String> {
     let mime = mime_type_for_name(name);
-    let kind = if size > max_bytes.min(FILE_BYTES) { "none" } else { preview_kind(name, mime) };
-    let bytes = if kind == "none" { None } else { Some(std::fs::read(path).map_err(|e| e.to_string())?) };
+    let kind = if size > max_bytes.min(FILE_BYTES) {
+        "none"
+    } else {
+        preview_kind(name, mime)
+    };
+    let bytes = if kind == "none" {
+        None
+    } else {
+        Some(std::fs::read(path).map_err(|e| e.to_string())?)
+    };
     let folder = match &bytes {
         Some(_) if base_mime(mime) == "text/html" => path.parent().and_then(|d| realpath(d).ok()),
         _ => None,
     };
-    let page = bytes.as_ref().and_then(|b| add_page(mime, b, folder, Some(name)));
+    let page = bytes
+        .as_ref()
+        .and_then(|b| add_page(mime, b, folder, Some(name)));
     let mut out = json!({
         "name": name,
         "size": size,
@@ -734,7 +969,9 @@ pub fn preview_from_bytes(name: &str, bytes: &[u8]) -> Result<Value, String> {
     let mime = mime_type_for_name(name);
     let kind = preview_kind(name, mime);
     if kind == "none" {
-        return Ok(json!({ "name": name, "size": bytes.len(), "mimeType": mime, "previewKind": kind, "bytes": null }));
+        return Ok(
+            json!({ "name": name, "size": bytes.len(), "mimeType": mime, "previewKind": kind, "bytes": null }),
+        );
     }
     let mut out = json!({ "name": name, "size": bytes.len(), "mimeType": mime, "previewKind": kind, "bytes": bytes_json(bytes) });
     if let Some(url) = add_page(mime, bytes, None, Some(name)) {
@@ -746,32 +983,59 @@ pub fn preview_from_bytes(name: &str, bytes: &[u8]) -> Result<Value, String> {
 // ---------- the openbot-visual protocol ----------
 
 /// chatVisualDocument.
-fn chat_visual_document(html: &str, theme: Option<&Map<String, Value>>, appearance: Option<&str>, head: &str, bootstrap: bool) -> String {
+fn chat_visual_document(
+    html: &str,
+    theme: Option<&Map<String, Value>>,
+    appearance: Option<&str>,
+    head: &str,
+    bootstrap: bool,
+) -> String {
     let mut declarations: Vec<String> = theme
         .into_iter()
         .flatten()
         .filter_map(|(name, value)| {
             let value = value.as_str()?;
-            let named = name.len() > 2 && name.starts_with("--") && name[2..].chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-');
-            (named && !value.contains(['<', '>', '{', '}', ';'])).then(|| format!("{name}:{value};"))
+            let named = name.len() > 2
+                && name.starts_with("--")
+                && name[2..]
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || c == '_' || c == '-');
+            (named && !value.contains(['<', '>', '{', '}', ';']))
+                .then(|| format!("{name}:{value};"))
         })
         .collect();
     if let Some(a) = appearance {
         declarations.insert(0, format!("color-scheme:{a};"));
     }
-    let theme_style = if declarations.is_empty() { String::new() } else { format!(":root{{{}}}", declarations.join("")) };
+    let theme_style = if declarations.is_empty() {
+        String::new()
+    } else {
+        format!(":root{{{}}}", declarations.join(""))
+    };
     let preamble = format!(
         r#"<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style id="openbot-visual-base">{}{}</style>{}{}"#,
         VISUAL["baseStyle"].as_str().unwrap_or(""),
         theme_style,
         head,
-        if bootstrap { format!(r#"<script id="openbot-visual-bootstrap">{}</script>"#, VISUAL["bootstrap"].as_str().unwrap_or("")) } else { String::new() }
+        if bootstrap {
+            format!(
+                r#"<script id="openbot-visual-bootstrap">{}</script>"#,
+                VISUAL["bootstrap"].as_str().unwrap_or("")
+            )
+        } else {
+            String::new()
+        }
     );
-    static OPENING: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"(?i)<(?:!--|script\b|style\b|template\b|textarea\b|title\b)").expect("valid pattern"));
-    static DOCTYPE: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"(?i)<!doctype\b[^>]*>").expect("valid pattern"));
-    static HEAD: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"(?i)<head\b[^>]*>").expect("valid pattern"));
-    static HTML: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"(?i)<html\b[^>]*>").expect("valid pattern"));
+    static OPENING: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"(?i)<(?:!--|script\b|style\b|template\b|textarea\b|title\b)")
+            .expect("valid pattern")
+    });
+    static DOCTYPE: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"(?i)<!doctype\b[^>]*>").expect("valid pattern"));
+    static HEAD: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"(?i)<head\b[^>]*>").expect("valid pattern"));
+    static HTML: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"(?i)<html\b[^>]*>").expect("valid pattern"));
     let opening = OPENING.find(html).map(|m| m.start()).unwrap_or(html.len());
     let standards = match DOCTYPE.find(html) {
         Some(d) if d.start() < opening => "",
@@ -780,8 +1044,16 @@ fn chat_visual_document(html: &str, theme: Option<&Map<String, Value>>, appearan
     for (tag, is_head) in [(&*HEAD, true), (&*HTML, false), (&*DOCTYPE, false)] {
         if let Some(m) = tag.find(html) {
             if m.start() < opening {
-                let inserted = if is_head { preamble.clone() } else { format!("<head>{preamble}</head>") };
-                return format!("{standards}{}{inserted}{}", &html[..m.end()], &html[m.end()..]);
+                let inserted = if is_head {
+                    preamble.clone()
+                } else {
+                    format!("<head>{preamble}</head>")
+                };
+                return format!(
+                    "{standards}{}{inserted}{}",
+                    &html[..m.end()],
+                    &html[m.end()..]
+                );
             }
         }
     }
@@ -804,12 +1076,18 @@ pub struct Served {
 }
 
 fn not_found() -> Served {
-    Served { status: 404, headers: vec![], body: b"Not found".to_vec() }
+    Served {
+        status: 404,
+        headers: vec![],
+        body: b"Not found".to_vec(),
+    }
 }
 
 /// PAGE_ASSET_TYPES / pageAssetType.
 fn page_asset_type(path: &str) -> Option<&'static str> {
-    if path.contains(['\0', '\\', ':']) || path.split('/').any(|s| s.is_empty() || s.starts_with('.')) {
+    if path.contains(['\0', '\\', ':'])
+        || path.split('/').any(|s| s.is_empty() || s.starts_with('.'))
+    {
         return None;
     }
     match extension(path)?.as_str() {
@@ -825,13 +1103,21 @@ fn page_asset_type(path: &str) -> Option<&'static str> {
 }
 
 fn query_param<'a>(query: &'a str, name: &str) -> Option<&'a str> {
-    query.split('&').find_map(|pair| pair.split_once('=').filter(|(k, _)| *k == name).map(|(_, v)| v))
+    query.split('&').find_map(|pair| {
+        pair.split_once('=')
+            .filter(|(k, _)| *k == name)
+            .map(|(_, v)| v)
+    })
 }
 
 /// The page origin the webview uses for `openbot-visual:` (on Windows WebView2 reaches custom
 /// protocols at `http://<scheme>.localhost`).
 fn origin() -> &'static str {
-    if cfg!(windows) { "http://openbot-visual.localhost/preview" } else { "openbot-visual://preview" }
+    if cfg!(windows) {
+        "http://openbot-visual.localhost/preview"
+    } else {
+        "openbot-visual://preview"
+    }
 }
 
 /// FilePreviewPages.response for one request URI.
@@ -841,7 +1127,9 @@ pub fn serve(method: &str, uri: &str) -> Served {
     }
     // `openbot-visual://preview/<id>[/asset]`; on Windows the webview asks for
     // `http://openbot-visual.localhost/preview/<id>[/asset]`, which Tauri hands over with its own host.
-    let Ok(url) = url::Url::parse(uri) else { return not_found() };
+    let Ok(url) = url::Url::parse(uri) else {
+        return not_found();
+    };
     if !url.username().is_empty() || url.password().is_some() {
         return not_found();
     }
@@ -870,7 +1158,10 @@ pub fn serve(method: &str, uri: &str) -> Served {
                     ("Content-Type", "application/pdf".into()),
                     ("Cache-Control", "no-store".into()),
                     ("X-Content-Type-Options", "nosniff".into()),
-                    ("Content-Disposition", inline_disposition(page.name.as_deref().unwrap_or(""))),
+                    (
+                        "Content-Disposition",
+                        inline_disposition(page.name.as_deref().unwrap_or("")),
+                    ),
                 ],
                 body: page.bytes.clone(),
             };
@@ -879,7 +1170,9 @@ pub fn serve(method: &str, uri: &str) -> Served {
             return not_found();
         }
         let html = String::from_utf8_lossy(&page.bytes).to_string();
-        static BASE: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"(?i)<base\b[^>]*\bhref\s*=").expect("valid pattern"));
+        static BASE: LazyLock<regex::Regex> = LazyLock::new(|| {
+            regex::Regex::new(r"(?i)<base\b[^>]*\bhref\s*=").expect("valid pattern")
+        });
         let base = match &page.folder {
             Some(_) if !BASE.is_match(&html) => format!(r#"<base href="{}{path}/">"#, origin()),
             _ => String::new(),
@@ -888,11 +1181,30 @@ pub fn serve(method: &str, uri: &str) -> Served {
         let no_dns = VISUAL["noDnsPrefetch"].as_str().unwrap_or("");
         let (document, policy) = if static_page {
             (
-                chat_visual_document(&without_resource_hints(&html), theme, appearance, &format!("{no_dns}{base}"), false),
-                format!("sandbox; {}", VISUAL["staticPreviewPolicy"].as_str().unwrap_or("default-src 'none'")),
+                chat_visual_document(
+                    &without_resource_hints(&html),
+                    theme,
+                    appearance,
+                    &format!("{no_dns}{base}"),
+                    false,
+                ),
+                format!(
+                    "sandbox; {}",
+                    VISUAL["staticPreviewPolicy"]
+                        .as_str()
+                        .unwrap_or("default-src 'none'")
+                ),
             )
         } else {
-            (chat_visual_document(&html, None, None, &base, true), format!("sandbox {}", VISUAL["frameSandbox"].as_str().unwrap_or("allow-scripts allow-forms")))
+            (
+                chat_visual_document(&html, None, None, &base, true),
+                format!(
+                    "sandbox {}",
+                    VISUAL["frameSandbox"]
+                        .as_str()
+                        .unwrap_or("allow-scripts allow-forms")
+                ),
+            )
         };
         return Served {
             status: 200,
@@ -906,8 +1218,13 @@ pub fn serve(method: &str, uri: &str) -> Served {
         };
     }
     // An image or style sheet next to an HTML page (#asset).
-    let Some((id, asset)) = path.strip_prefix('/').and_then(|p| p.split_once('/')) else { return not_found() };
-    let Some(folder) = pages.get(&format!("openbot-visual://preview/{id}")).and_then(|p| p.folder.clone()) else {
+    let Some((id, asset)) = path.strip_prefix('/').and_then(|p| p.split_once('/')) else {
+        return not_found();
+    };
+    let Some(folder) = pages
+        .get(&format!("openbot-visual://preview/{id}"))
+        .and_then(|p| p.folder.clone())
+    else {
         return not_found();
     };
     drop(pages);
@@ -918,21 +1235,53 @@ pub fn serve(method: &str, uri: &str) -> Served {
     if page_asset_type(&decoded).is_none() {
         return not_found();
     }
-    let Ok(file) = realpath(&join_slashed(&folder, &decoded)) else { return not_found() };
-    let Some(inside) = relative(&folder, &file).filter(|r| !r.as_os_str().is_empty()) else { return not_found() };
-    let Some(kind) = page_asset_type(&inside.to_string_lossy().replace('\\', "/")) else { return not_found() };
-    let Ok(body) = std::fs::read(&file) else { return not_found() };
-    let mut headers = vec![("Content-Type", kind.to_string()), ("Cache-Control", "no-store".into()), ("X-Content-Type-Options", "nosniff".into())];
+    let Ok(file) = realpath(&join_slashed(&folder, &decoded)) else {
+        return not_found();
+    };
+    let Some(inside) = relative(&folder, &file).filter(|r| !r.as_os_str().is_empty()) else {
+        return not_found();
+    };
+    let Some(kind) = page_asset_type(&inside.to_string_lossy().replace('\\', "/")) else {
+        return not_found();
+    };
+    let Ok(body) = std::fs::read(&file) else {
+        return not_found();
+    };
+    let mut headers = vec![
+        ("Content-Type", kind.to_string()),
+        ("Cache-Control", "no-store".into()),
+        ("X-Content-Type-Options", "nosniff".into()),
+    ];
     if kind == "image/svg+xml" {
         headers.push(("Content-Security-Policy", "sandbox".into()));
     }
-    Served { status: 200, headers, body }
+    Served {
+        status: 200,
+        headers,
+        body,
+    }
 }
 
 /// inlineContentDisposition.
 fn inline_disposition(name: &str) -> String {
-    let ascii: String = name.chars().map(|c| if c.is_ascii() && !c.is_ascii_control() && c != '"' && c != '\\' { c } else { '_' }).collect();
-    if name.is_empty() { "inline".into() } else { format!("inline; filename=\"{ascii}\"; filename*=UTF-8''{}", encode_uri_component(name)) }
+    let ascii: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii() && !c.is_ascii_control() && c != '"' && c != '\\' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if name.is_empty() {
+        "inline".into()
+    } else {
+        format!(
+            "inline; filename=\"{ascii}\"; filename*=UTF-8''{}",
+            encode_uri_component(name)
+        )
+    }
 }
 
 // ---------- opening files ----------
@@ -940,9 +1289,15 @@ fn inline_disposition(name: &str) -> String {
 /// shell.openPath: the file opens in its default app.
 pub fn open_path(path: &Path) -> Result<(), String> {
     #[cfg(windows)]
-    let opened = std::process::Command::new("explorer").arg(path).spawn().is_ok();
+    let opened = std::process::Command::new("explorer")
+        .arg(path)
+        .spawn()
+        .is_ok();
     #[cfg(not(windows))]
-    let opened = std::process::Command::new("xdg-open").arg(path).status().is_ok_and(|s| s.success());
+    let opened = std::process::Command::new("xdg-open")
+        .arg(path)
+        .status()
+        .is_ok_and(|s| s.success());
     if opened { Ok(()) } else { Err(NO_APP.into()) }
 }
 
@@ -951,11 +1306,15 @@ pub fn show_item_in_folder(path: &Path) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let _ = std::process::Command::new("explorer").raw_arg(format!("/select,\"{}\"", path.display())).spawn();
+        let _ = std::process::Command::new("explorer")
+            .raw_arg(format!("/select,\"{}\"", path.display()))
+            .spawn();
     }
     #[cfg(not(windows))]
     {
-        let _ = std::process::Command::new("xdg-open").arg(path.parent().unwrap_or(path)).spawn();
+        let _ = std::process::Command::new("xdg-open")
+            .arg(path.parent().unwrap_or(path))
+            .spawn();
     }
 }
 
@@ -977,24 +1336,48 @@ pub fn downloads() -> PathBuf {
 /// chooseSavePath: a native save dialog over the window, starting in Downloads.
 pub fn choose_save_path(b: &Backend, suggested: &str) -> Option<PathBuf> {
     let ext = extension(suggested).unwrap_or_default();
-    let filter = if crate::tray::portuguese_in(&b.store) { "Anexo" } else { "Attachment" };
-    let mut dialog = rfd::FileDialog::new().set_directory(downloads()).set_file_name(suggested);
-    dialog = if ext.is_empty() { dialog.add_filter(filter, &["*"]) } else { dialog.add_filter(filter, &[ext.as_str()]) };
-    if let Some(window) = b.app.get().and_then(|app| tauri::Manager::get_webview_window(app, "main")) {
+    let filter = if crate::tray::portuguese_in(&b.store) {
+        "Anexo"
+    } else {
+        "Attachment"
+    };
+    let mut dialog = rfd::FileDialog::new()
+        .set_directory(downloads())
+        .set_file_name(suggested);
+    dialog = if ext.is_empty() {
+        dialog.add_filter(filter, &["*"])
+    } else {
+        dialog.add_filter(filter, &[ext.as_str()])
+    };
+    if let Some(window) = b
+        .app
+        .get()
+        .and_then(|app| tauri::Manager::get_webview_window(app, "main"))
+    {
         dialog = dialog.set_parent(&window);
     }
     dialog.save_file()
 }
 
 /// deliverLocalFile.
-fn deliver_local_file(b: &Backend, path: &Path, name: &str, action: &str, open: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+fn deliver_local_file(
+    b: &Backend,
+    path: &Path,
+    name: &str,
+    action: &str,
+    open: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
     match action {
         "reveal" => {
             show_item_in_folder(path);
             Ok(())
         }
         "download" => {
-            let suggested = Path::new(name).file_name().map(|n| n.to_string_lossy().to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| file_name(path));
+            let suggested = Path::new(name)
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| file_name(path));
             if let Some(target) = choose_save_path(b, &suggested) {
                 std::fs::copy(path, target).map_err(|e| e.to_string())?;
             }
@@ -1007,7 +1390,10 @@ fn deliver_local_file(b: &Backend, path: &Path, name: &str, action: &str, open: 
 // ---------- IPC ----------
 
 fn required(v: &Value, field: &str, max: usize) -> Result<String, String> {
-    let s = v.as_str().filter(|s| !crate::js::trim(s).is_empty()).ok_or_else(|| format!("{field} is required."))?;
+    let s = v
+        .as_str()
+        .filter(|s| !crate::js::trim(s).is_empty())
+        .ok_or_else(|| format!("{field} is required."))?;
     if crate::js::len(s) > max {
         return Err(format!("{field} is too long."));
     }
@@ -1038,28 +1424,39 @@ fn workspace_input(p: &Value) -> Result<(String, String, String), String> {
     if !p.is_object() {
         return Err("Invalid workspace file request.".into());
     }
-    Ok((required(&p["agentId"], "agentId", IDENTIFIER_LIMIT)?, required(&p["path"], "path", PATH_LIMIT)?, file_action(p.get("action").unwrap_or(&Value::Null))?))
+    Ok((
+        required(&p["agentId"], "agentId", IDENTIFIER_LIMIT)?,
+        required(&p["path"], "path", PATH_LIMIT)?,
+        file_action(p.get("action").unwrap_or(&Value::Null))?,
+    ))
 }
 
 fn shared_input(p: &Value) -> Result<(String, String), String> {
     if !p.is_object() {
         return Err("Invalid shared file request.".into());
     }
-    Ok((required(&p["path"], "path", PATH_LIMIT)?, file_action(p.get("action").unwrap_or(&Value::Null))?))
+    Ok((
+        required(&p["path"], "path", PATH_LIMIT)?,
+        file_action(p.get("action").unwrap_or(&Value::Null))?,
+    ))
 }
 
 fn agent_for_file(b: &Backend, id: &str) -> Result<Agent, String> {
-    b.store.agent(id).ok_or_else(|| format!("Unknown agent: {id}"))
+    b.store
+        .agent(id)
+        .ok_or_else(|| format!("Unknown agent: {id}"))
 }
 
 pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, String>> {
     Some(match channel {
-        "agent:list-workspace-directory" => workspace_input(p).and_then(|(id, path, _)| list_workspace_directory(&agent_for_file(b, &id)?, &path)),
+        "agent:list-workspace-directory" => workspace_input(p)
+            .and_then(|(id, path, _)| list_workspace_directory(&agent_for_file(b, &id)?, &path)),
         "agent:preview-workspace-file" => (|| {
             let (id, path, _) = workspace_input(p)?;
             let max = max_bytes(p)?;
             let agent = agent_for_file(b, &id)?;
-            let file = resolve_local_workspace_file(&agent, &path, p["exactPath"] == Value::Bool(true))?;
+            let file =
+                resolve_local_workspace_file(&agent, &path, p["exactPath"] == Value::Bool(true))?;
             local_preview(&file.path, &file.name, file.size, max)
         })(),
         "agent:preview-shared-file" => (|| {
@@ -1085,7 +1482,9 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
         "agent:open-shared-file" => (|| {
             let (path, action) = shared_input(p)?;
             let file = resolve_shared_file(&path, action == "reveal", true)?;
-            deliver_local_file(b, &file.path, &file.name, &action, || open_or_reveal(&file.path))?;
+            deliver_local_file(b, &file.path, &file.name, &action, || {
+                open_or_reveal(&file.path)
+            })?;
             Ok(Value::Null)
         })(),
         "agent:release-file-preview" => match p.as_str().filter(|u| is_page_url(u)) {
@@ -1095,8 +1494,13 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
             }
             None => Err("Invalid file preview page URL.".into()),
         },
-        "agent:add-preview-page" => match p.as_str().filter(|h| crate::js::len(h) as u64 <= page_limit()) {
-            Some(html) => Ok(add_page("text/html", html.as_bytes(), None, None).map(Value::String).unwrap_or(Value::Null)),
+        "agent:add-preview-page" => match p
+            .as_str()
+            .filter(|h| crate::js::len(h) as u64 <= page_limit())
+        {
+            Some(html) => Ok(add_page("text/html", html.as_bytes(), None, None)
+                .map(Value::String)
+                .unwrap_or(Value::Null)),
             None => Err("Invalid preview page.".into()),
         },
         _ => return None,
@@ -1121,13 +1525,28 @@ mod tests {
     #[test]
     fn paths_from_input() {
         let root = Path::new(if cfg!(windows) { r"C:\ws" } else { "/ws" });
-        assert_eq!(workspace_path_from_input(root, "a1", "notes/today.md"), root.join("notes").join("today.md"));
-        assert_eq!(workspace_path_from_input(root, "a1", "~/OpenBot/Agents/a1/x%20y.txt"), root.join("x y.txt"));
-        assert_eq!(workspace_path_from_input(root, "a1", "./a/../b.txt"), root.join("b.txt"));
+        assert_eq!(
+            workspace_path_from_input(root, "a1", "notes/today.md"),
+            root.join("notes").join("today.md")
+        );
+        assert_eq!(
+            workspace_path_from_input(root, "a1", "~/OpenBot/Agents/a1/x%20y.txt"),
+            root.join("x y.txt")
+        );
+        assert_eq!(
+            workspace_path_from_input(root, "a1", "./a/../b.txt"),
+            root.join("b.txt")
+        );
         assert_eq!(decode_uri_component("%E0%A4%A"), "%E0%A4%A");
         assert_eq!(encode_uri_component("a b/ç"), "a%20b%2F%C3%A7");
-        assert_eq!(without_location(Path::new("src/main.rs:12:4")), PathBuf::from("src/main.rs"));
-        assert_eq!(without_location(Path::new("a.ts#L3-L9")), PathBuf::from("a.ts"));
+        assert_eq!(
+            without_location(Path::new("src/main.rs:12:4")),
+            PathBuf::from("src/main.rs")
+        );
+        assert_eq!(
+            without_location(Path::new("a.ts#L3-L9")),
+            PathBuf::from("a.ts")
+        );
     }
 
     #[test]
@@ -1145,9 +1564,18 @@ mod tests {
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         std::fs::write(dir.join("b.txt"), "hello").unwrap();
         std::fs::write(dir.join("A.md"), "# hi").unwrap();
-        let agent = Agent { id: "t".into(), workspace: dir.to_string_lossy().to_string(), ..Default::default() };
+        let agent = Agent {
+            id: "t".into(),
+            workspace: dir.to_string_lossy().to_string(),
+            ..Default::default()
+        };
         let listed = list_workspace_directory(&agent, ".").unwrap();
-        let names: Vec<&str> = listed["entries"].as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect();
+        let names: Vec<&str> = listed["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["name"].as_str().unwrap())
+            .collect();
         assert_eq!(names, ["sub", "A.md", "b.txt"]);
         assert_eq!(listed["path"], ".");
         assert_eq!(listed["parentPath"], Value::Null);
@@ -1158,8 +1586,18 @@ mod tests {
         let preview = local_preview(&file.path, &file.name, file.size, FILE_BYTES).unwrap();
         assert_eq!(preview["previewKind"], "text");
         assert_eq!(preview["bytes"]["__openrustBytes"], "aGVsbG8=");
-        assert!(resolve_local_workspace_file(&agent, "sub", false).err().unwrap_or_default().contains("folder"));
-        assert!(resolve_local_workspace_file(&agent, "nope.txt", false).err().unwrap_or_default().starts_with("Nothing exists at nope.txt"));
+        assert!(
+            resolve_local_workspace_file(&agent, "sub", false)
+                .err()
+                .unwrap_or_default()
+                .contains("folder")
+        );
+        assert!(
+            resolve_local_workspace_file(&agent, "nope.txt", false)
+                .err()
+                .unwrap_or_default()
+                .starts_with("Nothing exists at nope.txt")
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1168,7 +1606,13 @@ mod tests {
         let doc = chat_visual_document("<p>x</p>", None, None, "", false);
         assert!(doc.starts_with("<!doctype html><html><head><meta charset=\"utf-8\">"));
         assert!(doc.ends_with("<body><p>x</p></body></html>"));
-        let doc = chat_visual_document("<html><head><title>t</title></head></html>", None, Some("dark"), "", false);
+        let doc = chat_visual_document(
+            "<html><head><title>t</title></head></html>",
+            None,
+            Some("dark"),
+            "",
+            false,
+        );
         assert!(doc.starts_with("<!doctype html><html><head><meta"));
         assert!(doc.contains(":root{color-scheme:dark;}"));
         let url = add_page("text/html", b"<b>hi</b>", None, None).unwrap();
@@ -1178,10 +1622,22 @@ mod tests {
         assert!(String::from_utf8_lossy(&served.body).contains("openbot-visual-bootstrap"));
         assert_eq!(serve("GET", &format!("{url}?x=1")).status, 404);
         let id = url.trim_start_matches("openbot-visual://preview/");
-        for form in [format!("http://openbot-visual.localhost/preview/{id}?static=1&appearance=dark"), format!("openbot-visual://localhost/preview/{id}")] {
+        for form in [
+            format!("http://openbot-visual.localhost/preview/{id}?static=1&appearance=dark"),
+            format!("openbot-visual://localhost/preview/{id}"),
+        ] {
             assert_eq!(serve("GET", &form).status, 200, "{form}");
         }
-        let themed = String::from_utf8(serve("GET", &format!("http://openbot-visual.localhost/preview/{id}?static=1&appearance=light")).body).unwrap();
-        assert!(themed.contains("color-scheme:light;") && !themed.contains("openbot-visual-bootstrap"));
+        let themed = String::from_utf8(
+            serve(
+                "GET",
+                &format!("http://openbot-visual.localhost/preview/{id}?static=1&appearance=light"),
+            )
+            .body,
+        )
+        .unwrap();
+        assert!(
+            themed.contains("color-scheme:light;") && !themed.contains("openbot-visual-bootstrap")
+        );
     }
 }

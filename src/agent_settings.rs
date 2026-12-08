@@ -15,13 +15,21 @@ const UNAVAILABLE: &str = "This setting is not available in the current provider
 const OVERRIDES: &str = "sessionSettingOverrides";
 
 fn meta(a: &Agent) -> Map<String, Value> {
-    serde_json::from_str::<Value>(&a.meta).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default()
+    serde_json::from_str::<Value>(&a.meta)
+        .ok()
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default()
 }
 
 /// sessionSettingsIdentity.
 fn identity(a: &Agent) -> String {
     if a.provider == "acp" {
-        let id = a.model.find('/').filter(|i| *i > 0).map(|i| &a.model[..i]).unwrap_or("");
+        let id = a
+            .model
+            .find('/')
+            .filter(|i| *i > 0)
+            .map(|i| &a.model[..i])
+            .unwrap_or("");
         format!("acp:{id}")
     } else {
         a.provider.clone()
@@ -29,7 +37,12 @@ fn identity(a: &Agent) -> String {
 }
 
 fn overrides(a: &Agent) -> Map<String, Value> {
-    meta(a).get(OVERRIDES).and_then(|o| o.get(identity(a))).and_then(Value::as_object).cloned().unwrap_or_default()
+    meta(a)
+        .get(OVERRIDES)
+        .and_then(|o| o.get(identity(a)))
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default()
 }
 
 /// The snapshot: no options, so any saved override is still pending.
@@ -45,7 +58,8 @@ fn read(a: &Agent) -> Value {
 }
 
 fn nonempty(v: &Value, max: usize) -> bool {
-    v.as_str().is_some_and(|s| !s.is_empty() && crate::js::len(s) <= max)
+    v.as_str()
+        .is_some_and(|s| !s.is_empty() && crate::js::len(s) <= max)
 }
 
 fn valid_value(v: &Value) -> bool {
@@ -53,7 +67,8 @@ fn valid_value(v: &Value) -> bool {
 }
 
 fn only_keys(p: &Value, keys: &[&str]) -> bool {
-    p.as_object().is_some_and(|o| o.keys().all(|k| keys.contains(&k.as_str())))
+    p.as_object()
+        .is_some_and(|o| o.keys().all(|k| keys.contains(&k.as_str())))
 }
 
 fn agent_of(ob: &Ob, id: &str) -> Result<Agent, String> {
@@ -63,7 +78,10 @@ fn agent_of(ob: &Ob, id: &str) -> Result<Agent, String> {
 pub fn handle(ob: &Ob, channel: &str, p: &Value) -> Option<Result<Value, String>> {
     Some(match channel {
         "agent:session-settings:read" => (|| {
-            let id = p.as_str().filter(|s| !crate::js::trim(s).is_empty()).ok_or("agentId is required.")?;
+            let id = p
+                .as_str()
+                .filter(|s| !crate::js::trim(s).is_empty())
+                .ok_or("agentId is required.")?;
             if crate::js::len(id) > 128 {
                 return Err("agentId is too long.".to_string());
             }
@@ -81,16 +99,25 @@ pub fn handle(ob: &Ob, channel: &str, p: &Value) -> Option<Result<Value, String>
             Err(UNAVAILABLE.to_string())
         })(),
         "agent:session-settings:reset" => (|| {
-            let valid =
-                only_keys(p, &["agentId", "settingId"]) && nonempty(&p["agentId"], 128) && nonempty(&p["settingId"], 256);
+            let valid = only_keys(p, &["agentId", "settingId"])
+                && nonempty(&p["agentId"], 128)
+                && nonempty(&p["settingId"], 256);
             if !valid {
                 return Err("Invalid session setting reset.".to_string());
             }
             let mut a = agent_of(ob, p["agentId"].as_str().unwrap_or_default())?;
             let ident = identity(&a);
             let mut m = meta(&a);
-            let mut all = m.get(OVERRIDES).and_then(Value::as_object).cloned().unwrap_or_default();
-            let mut values = all.get(&ident).and_then(Value::as_object).cloned().unwrap_or_default();
+            let mut all = m
+                .get(OVERRIDES)
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            let mut values = all
+                .get(&ident)
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
             values.shift_remove(p["settingId"].as_str().unwrap_or_default());
             if values.is_empty() {
                 all.shift_remove(&ident);
@@ -113,7 +140,12 @@ mod tests {
 
     #[test]
     fn identity_and_snapshot() {
-        let mut a = Agent { id: "a".into(), provider: "claude".into(), meta: "{}".into(), ..Default::default() };
+        let mut a = Agent {
+            id: "a".into(),
+            provider: "claude".into(),
+            meta: "{}".into(),
+            ..Default::default()
+        };
         assert_eq!(identity(&a), "claude");
         assert_eq!(read(&a)["pending"], false);
         a.meta = json!({ "sessionSettingOverrides": { "claude": { "mode": "plan" } } }).to_string();

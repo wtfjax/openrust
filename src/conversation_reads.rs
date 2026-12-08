@@ -28,7 +28,9 @@ const BOUNDARY_UNAVAILABLE: &str = "The read boundary is no longer available.";
 
 /// Creates the cursor table; chats that already exist start read up to their latest message.
 pub fn migrate(conn: &Connection) {
-    let fresh = conn.prepare("SELECT 1 FROM conversation_reads LIMIT 0").is_err();
+    let fresh = conn
+        .prepare("SELECT 1 FROM conversation_reads LIMIT 0")
+        .is_err();
     let _ = conn.execute_batch(SCHEMA);
     if fresh {
         let _ = conn.execute(
@@ -41,14 +43,21 @@ pub fn migrate(conn: &Connection) {
 }
 
 pub fn forget(conn: &Connection, agent: &str) {
-    let _ = conn.execute("DELETE FROM conversation_reads WHERE agent_id = ?1", [agent]);
+    let _ = conn.execute(
+        "DELETE FROM conversation_reads WHERE agent_id = ?1",
+        [agent],
+    );
 }
 
 /// The stored cursor: `None` when none was saved, `Some(None)` when nothing was read.
 fn stored(store: &Store, agent: &str) -> Option<Option<String>> {
     store
         .db()
-        .query_row("SELECT through_message_id FROM conversation_reads WHERE agent_id = ?1", [agent], |r| r.get(0))
+        .query_row(
+            "SELECT through_message_id FROM conversation_reads WHERE agent_id = ?1",
+            [agent],
+            |r| r.get(0),
+        )
         .optional()
         .ok()
         .flatten()
@@ -77,10 +86,17 @@ fn counts_as_unread(item_type: Option<&str>) -> bool {
 
 /// stateFromSnapshot.
 fn state_of(messages: &[Value], through: Option<&str>) -> Value {
-    let start = through.and_then(|t| messages.iter().position(|m| m["id"] == t)).map(|i| i + 1).unwrap_or(0);
+    let start = through
+        .and_then(|t| messages.iter().position(|m| m["id"] == t))
+        .map(|i| i + 1)
+        .unwrap_or(0);
     let unread: Vec<&Value> = messages[start.min(messages.len())..]
         .iter()
-        .filter(|m| m["author"] != "user" && m["status"] != "streaming" && counts_as_unread(m["itemType"].as_str()))
+        .filter(|m| {
+            m["author"] != "user"
+                && m["status"] != "streaming"
+                && counts_as_unread(m["itemType"].as_str())
+        })
         .collect();
     json!({
         "unreadCount": unread.len(),
@@ -90,7 +106,10 @@ fn state_of(messages: &[Value], through: Option<&str>) -> Value {
 }
 
 fn messages_of(ob: &Ob, agent: &str) -> Vec<Value> {
-    ob.snapshot(agent)["messages"].as_array().cloned().unwrap_or_default()
+    ob.snapshot(agent)["messages"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
 }
 
 /// readStateForThread: a cursor on a message that is gone moves to the latest message.
@@ -103,13 +122,19 @@ fn read_state_in(ob: &Ob, agent: &str, messages: &[Value]) -> Value {
     if ob.store.agent(agent).is_none() {
         return json!({ "unreadCount": 0, "firstUnreadMessageId": Value::Null, "throughMessageId": Value::Null });
     }
-    let latest = messages.last().and_then(|m| m["id"].as_str()).map(str::to_string);
+    let latest = messages
+        .last()
+        .and_then(|m| m["id"].as_str())
+        .map(str::to_string);
     let through = match stored(&ob.store, agent) {
         None => {
             save(&ob.store, agent, None);
             None
         }
-        Some(Some(id)) if !messages.iter().any(|m| m["id"] == id.as_str()) && message_exists(&ob.store, agent, &id) => {
+        Some(Some(id))
+            if !messages.iter().any(|m| m["id"] == id.as_str())
+                && message_exists(&ob.store, agent, &id) =>
+        {
             Some(id)
         }
         Some(Some(id)) if !messages.iter().any(|m| m["id"] == id.as_str()) => {
@@ -132,9 +157,13 @@ fn invalidated(ob: &Ob, agent: &str) {
 
 /// ConversationReader.markRead: the cursor never moves back.
 fn mark_read(ob: &Ob, agent: &str, through: Option<&str>) -> Result<Value, String> {
-    ob.store.agent(agent).ok_or_else(|| format!("Unknown agent: {agent}"))?;
+    ob.store
+        .agent(agent)
+        .ok_or_else(|| format!("Unknown agent: {agent}"))?;
     let messages = messages_of(ob, agent);
-    let previous = read_state_in(ob, agent, &messages)["throughMessageId"].as_str().map(str::to_string);
+    let previous = read_state_in(ob, agent, &messages)["throughMessageId"]
+        .as_str()
+        .map(str::to_string);
     let position = |id: &str| messages.iter().position(|m| m["id"] == id);
     if let Some(t) = through {
         if position(t).is_none() {
@@ -142,12 +171,16 @@ fn mark_read(ob: &Ob, agent: &str, through: Option<&str>) -> Result<Value, Strin
         }
     }
     let requested = through.and_then(position);
-    let kept = previous.as_deref().filter(|p| match (position(p), requested) {
-        (Some(_), None) => true,
-        (Some(s), Some(r)) => s > r,
-        _ => false,
-    });
-    let next = kept.map(str::to_string).or_else(|| through.map(str::to_string));
+    let kept = previous
+        .as_deref()
+        .filter(|p| match (position(p), requested) {
+            (Some(_), None) => true,
+            (Some(s), Some(r)) => s > r,
+            _ => false,
+        });
+    let next = kept
+        .map(str::to_string)
+        .or_else(|| through.map(str::to_string));
     save(&ob.store, agent, next.as_deref());
     if next != previous {
         invalidated(ob, agent);
@@ -157,10 +190,18 @@ fn mark_read(ob: &Ob, agent: &str, through: Option<&str>) -> Result<Value, Strin
 
 /// ConversationReader.markUnread: unread from a message on.
 fn mark_unread(ob: &Ob, agent: &str, from: &str) -> Result<Value, String> {
-    ob.store.agent(agent).ok_or_else(|| format!("Unknown agent: {agent}"))?;
+    ob.store
+        .agent(agent)
+        .ok_or_else(|| format!("Unknown agent: {agent}"))?;
     let messages = messages_of(ob, agent);
-    let index = messages.iter().position(|m| m["id"] == from).ok_or(BOUNDARY_UNAVAILABLE)?;
-    let through = index.checked_sub(1).and_then(|i| messages[i]["id"].as_str()).map(str::to_string);
+    let index = messages
+        .iter()
+        .position(|m| m["id"] == from)
+        .ok_or(BOUNDARY_UNAVAILABLE)?;
+    let through = index
+        .checked_sub(1)
+        .and_then(|i| messages[i]["id"].as_str())
+        .map(str::to_string);
     save(&ob.store, agent, through.as_deref());
     invalidated(ob, agent);
     Ok(state_of(&messages, through.as_deref()))
@@ -197,16 +238,28 @@ fn delete_message(ob: &Ob, p: &Value) -> Result<Value, String> {
     if busy(ob, &agent, &message) {
         return Err("This message is part of a running turn. Delete it when the turn ends.".into());
     }
-    let _ = ob.store.db().execute("DELETE FROM messages WHERE id = ?1", [message.id]);
+    let _ = ob
+        .store
+        .db()
+        .execute("DELETE FROM messages WHERE id = ?1", [message.id]);
     {
         let db = ob.store.db();
         let _ = db.execute(
             "DELETE FROM message_reactions WHERE agent_id = ?1 AND message_id = ?2",
             params![agent, message_id],
         );
-        let _ = db.execute("DELETE FROM message_pins WHERE agent_id = ?1 AND message_id = ?2", params![agent, message_id]);
-        if let Some(n) = message_id.strip_prefix('q').and_then(|n| n.parse::<i64>().ok()) {
-            let _ = db.execute("DELETE FROM queue WHERE id = ?1 AND agent_id = ?2 AND state = 'failed'", params![n, agent]);
+        let _ = db.execute(
+            "DELETE FROM message_pins WHERE agent_id = ?1 AND message_id = ?2",
+            params![agent, message_id],
+        );
+        if let Some(n) = message_id
+            .strip_prefix('q')
+            .and_then(|n| n.parse::<i64>().ok())
+        {
+            let _ = db.execute(
+                "DELETE FROM queue WHERE id = ?1 AND agent_id = ?2 AND state = 'failed'",
+                params![n, agent],
+            );
         }
     }
     ob.event(json!({ "type": "conversation", "snapshot": ob.snapshot(&agent) }));
@@ -217,8 +270,14 @@ fn delete_message(ob: &Ob, p: &Value) -> Result<Value, String> {
 /// `#busy`: the running turn's own messages, and messages still waiting to run.
 fn busy(ob: &Ob, agent: &str, message: &Message) -> bool {
     let live = ob.rt.live(agent);
-    let id = message.ext_id.clone().unwrap_or_else(|| format!("m{}", message.id));
-    if live.as_ref().is_some_and(|l| id == format!("q{}", l.item_id)) {
+    let id = message
+        .ext_id
+        .clone()
+        .unwrap_or_else(|| format!("m{}", message.id));
+    if live
+        .as_ref()
+        .is_some_and(|l| id == format!("q{}", l.item_id))
+    {
         return true;
     }
     // Lines after the running turn's message belong to that turn.
@@ -238,28 +297,41 @@ fn busy(ob: &Ob, agent: &str, message: &Message) -> bool {
             return true;
         }
     }
-    id.strip_prefix('q').and_then(|n| n.parse::<i64>().ok()).is_some_and(|n| {
-        ob.store
-            .db()
-            .query_row("SELECT 1 FROM queue WHERE id = ?1 AND state IN ('pending', 'running')", [n], |_| Ok(()))
-            .is_ok()
-    })
+    id.strip_prefix('q')
+        .and_then(|n| n.parse::<i64>().ok())
+        .is_some_and(|n| {
+            ob.store
+                .db()
+                .query_row(
+                    "SELECT 1 FROM queue WHERE id = ?1 AND state IN ('pending', 'running')",
+                    [n],
+                    |_| Ok(()),
+                )
+                .is_ok()
+        })
 }
 
 // ---- search --------------------------------------------------------------------
 
 fn encode_cursor(offset: usize) -> String {
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json!({ "version": 1, "offset": offset }).to_string())
+    base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .encode(json!({ "version": 1, "offset": offset }).to_string())
 }
 
 fn decode_cursor(cursor: &str) -> Result<usize, String> {
     let invalid = || "The conversation search cursor is invalid.".to_string();
-    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(cursor.trim_end_matches('=')).map_err(|_| invalid())?;
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(cursor.trim_end_matches('='))
+        .map_err(|_| invalid())?;
     let v: Value = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
     if v["version"] != 1 {
         return Err(invalid());
     }
-    v["offset"].as_u64().filter(|o| *o <= 9_007_199_254_740_991).map(|o| o as usize).ok_or_else(invalid)
+    v["offset"]
+        .as_u64()
+        .filter(|o| *o <= 9_007_199_254_740_991)
+        .map(|o| o as usize)
+        .ok_or_else(invalid)
 }
 
 fn escape_like(s: &str) -> String {
@@ -274,7 +346,11 @@ fn escape_like(s: &str) -> String {
 
 /// normalizeSearchQuery.
 fn normalize(query: &str) -> String {
-    crate::js::trim(query).split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+    crate::js::trim(query)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
 }
 
 /// runMessageSearch over the chat lines a person can read; newest first.
@@ -305,7 +381,13 @@ fn search(ob: &Ob, p: &Value) -> Result<Value, String> {
         Some(c) => decode_cursor(&required(c, "cursor", 2048)?)?,
     };
     let normalized = normalize(query);
-    let longest = normalized.split(' ').fold("", |a, t| if t.chars().count() > a.chars().count() { t } else { a });
+    let longest = normalized.split(' ').fold("", |a, t| {
+        if t.chars().count() > a.chars().count() {
+            t
+        } else {
+            a
+        }
+    });
     let rows: Vec<Message> = {
         let db = ob.store.db();
         let mut st = db
@@ -337,7 +419,11 @@ fn search(ob: &Ob, p: &Value) -> Result<Value, String> {
         .into_iter()
         .filter(|m| {
             let content = crate::attention::plain(m);
-            let collapsed = content.split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_lowercase();
+            let collapsed = content
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_ascii_lowercase();
             content.to_ascii_lowercase().contains(&normalized) || collapsed.contains(&normalized)
         })
         .filter(|m| !(m.role == "system" && m.content == crate::ob::CONTEXT_RESET))
@@ -354,11 +440,16 @@ fn search(ob: &Ob, p: &Value) -> Result<Value, String> {
         })
         .collect();
     let next = offset + results.len();
-    Ok(json!({ "results": results, "total": total, "nextCursor": (next < total).then(|| encode_cursor(next)) }))
+    Ok(
+        json!({ "results": results, "total": total, "nextCursor": (next < total).then(|| encode_cursor(next)) }),
+    )
 }
 
 fn required(v: &Value, field: &str, max: usize) -> Result<String, String> {
-    let s = v.as_str().filter(|s| !crate::js::trim(s).is_empty()).ok_or_else(|| format!("{field} is required."))?;
+    let s = v
+        .as_str()
+        .filter(|s| !crate::js::trim(s).is_empty())
+        .ok_or_else(|| format!("{field} is required."))?;
     if crate::js::len(s) > max {
         return Err(format!("{field} is too long."));
     }
@@ -374,7 +465,11 @@ pub fn handle(ob: &Ob, channel: &str, p: &Value) -> Option<Result<Value, String>
             }
             let through = match &p["throughMessageId"] {
                 Value::Null => None,
-                Value::String(_) => Some(required(&p["throughMessageId"], "throughMessageId", IDENTIFIER_LIMIT)?),
+                Value::String(_) => Some(required(
+                    &p["throughMessageId"],
+                    "throughMessageId",
+                    IDENTIFIER_LIMIT,
+                )?),
                 _ => return Err("Invalid conversation read boundary.".into()),
             };
             let agent = required(&p["agentId"], "agentId", IDENTIFIER_LIMIT)?;

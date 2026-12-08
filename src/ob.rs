@@ -2,7 +2,7 @@
 //! channels from OpenRust's store, queue and provider runtime, in the exact
 //! shapes OpenBot's renderer validates (packages/contracts/src/ipc-*.ts).
 
-use crate::runtime::{Live, Runtime, RtEvent};
+use crate::runtime::{Live, RtEvent, Runtime};
 use crate::store::{Agent, Message, Store, new_id, now_ms};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -63,8 +63,13 @@ fn model_id(a: &Agent) -> String {
     let valid = !m.is_empty()
         && m.len() <= 160
         && m.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
-        && m.chars().all(|c| c.is_ascii_alphanumeric() || "._:/[],=-".contains(c));
-    if valid { m.to_string() } else { "default".to_string() }
+        && m.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._:/[],=-".contains(c));
+    if valid {
+        m.to_string()
+    } else {
+        "default".to_string()
+    }
 }
 
 fn ident(s: &str) -> Option<String> {
@@ -97,7 +102,10 @@ impl Ob {
     }
 
     pub fn event(&self, event: Value) {
-        (self.emit)("agent:event", json!({ "serverId": LOCAL_SERVER, "event": event }));
+        (self.emit)(
+            "agent:event",
+            json!({ "serverId": LOCAL_SERVER, "event": event }),
+        );
     }
 
     // ---- shapes ---------------------------------------------------------------
@@ -105,12 +113,12 @@ impl Ob {
     pub fn summary(&self, a: &Agent) -> Value {
         let m = meta(a);
         // Routine and run lines, tool traces and notices do not replace the preview.
-        let last = self
-            .store
-            .messages(&a.id, 20)
-            .into_iter()
-            .rev()
-            .find(|m| !matches!(m.role.as_str(), "event" | "system" | "tool" | crate::routines::ROUTINE_ROLE));
+        let last = self.store.messages(&a.id, 20).into_iter().rev().find(|m| {
+            !matches!(
+                m.role.as_str(),
+                "event" | "system" | "tool" | crate::routines::ROUTINE_ROLE
+            )
+        });
         let preview = last
             .as_ref()
             .map(|l| crate::providers::short(&crate::attention::plain(l), 160))
@@ -135,10 +143,28 @@ impl Ob {
         });
         let obj = v.as_object_mut().unwrap();
         for key in [
-            "avatarColor", "chatColor", "fastMode", "ultrafast", "busyMessageMode", "memory", "computerUse",
-            "allowAutomation", "allowNewChat", "quickAcknowledgement", "backupModels", "usageLimitReturn", "taskLimit",
-            "browserProfileId", "ownBrowserSession", "liveVoice", "spokenVoice", "marketplaceSource", "hiddenAt",
-            "additionalFolders", "excludedFolders", "sessionSettingOverrides",
+            "avatarColor",
+            "chatColor",
+            "fastMode",
+            "ultrafast",
+            "busyMessageMode",
+            "memory",
+            "computerUse",
+            "allowAutomation",
+            "allowNewChat",
+            "quickAcknowledgement",
+            "backupModels",
+            "usageLimitReturn",
+            "taskLimit",
+            "browserProfileId",
+            "ownBrowserSession",
+            "liveVoice",
+            "spokenVoice",
+            "marketplaceSource",
+            "hiddenAt",
+            "additionalFolders",
+            "excludedFolders",
+            "sessionSettingOverrides",
         ] {
             if let Some(x) = m.get(key) {
                 if !x.is_null() {
@@ -179,12 +205,22 @@ impl Ob {
                 }
                 v
             }
-            "assistant" => json!({"id": id, "turnId": turn, "author": "assistant", "source": "assistant", "text": m.content, "createdAt": created, "status": "completed"}),
-            "error" => json!({"id": id, "turnId": turn, "author": "assistant", "source": "assistant", "text": m.content, "createdAt": created, "status": "failed"}),
-            "system" if m.content == CONTEXT_RESET => json!({"id": id, "author": "system", "source": "system", "text": "Contexto limpo.", "createdAt": created, "status": "completed", "itemType": CONTEXT_RESET}),
-            "system" => json!({"id": id, "author": "system", "source": "system", "text": m.content, "createdAt": created, "status": "completed"}),
+            "assistant" => {
+                json!({"id": id, "turnId": turn, "author": "assistant", "source": "assistant", "text": m.content, "createdAt": created, "status": "completed"})
+            }
+            "error" => {
+                json!({"id": id, "turnId": turn, "author": "assistant", "source": "assistant", "text": m.content, "createdAt": created, "status": "failed"})
+            }
+            "system" if m.content == CONTEXT_RESET => {
+                json!({"id": id, "author": "system", "source": "system", "text": "Contexto limpo.", "createdAt": created, "status": "completed", "itemType": CONTEXT_RESET})
+            }
+            "system" => {
+                json!({"id": id, "author": "system", "source": "system", "text": m.content, "createdAt": created, "status": "completed"})
+            }
             // Routine and run lines (`routine-event:` / `routine-run-event:` item types).
-            "event" => json!({"id": id, "author": "system", "source": "system", "text": m.content, "createdAt": created, "status": "completed", "itemType": m.author}),
+            "event" => {
+                json!({"id": id, "author": "system", "source": "system", "text": m.content, "createdAt": created, "status": "completed", "itemType": m.author})
+            }
             crate::routines::ROUTINE_ROLE => {
                 let mut v = json!({"id": id, "author": "user", "source": "routine", "itemType": "routine", "text": m.content, "createdAt": created, "status": "completed"});
                 if let Some(run) = crate::routines::run_by_id(&self.store, &m.author) {
@@ -192,7 +228,9 @@ impl Ob {
                 }
                 v
             }
-            crate::attention::PROMPT_ROLE => return crate::attention::message_json(&id, &m.content, &created),
+            crate::attention::PROMPT_ROLE => {
+                return crate::attention::message_json(&id, &m.content, &created);
+            }
             _ => return None, // tool lines are summarised into the turn trace
         };
         let _ = agent;
@@ -255,7 +293,9 @@ impl Ob {
             }));
         }
         for (i, q) in self.store.queue(agent_id).iter().enumerate() {
-            let routine_run = (q.kind == crate::routines::ROUTINE_ROLE).then(|| crate::routines::run_by_id(&self.store, &q.author)).flatten();
+            let routine_run = (q.kind == crate::routines::ROUTINE_ROLE)
+                .then(|| crate::routines::run_by_id(&self.store, &q.author))
+                .flatten();
             let sender = if let Some(run) = routine_run {
                 json!({"kind": "routine", "routineId": run.routine_id, "runId": run.id, "routineName": run.routine_name, "scheduledFor": run.scheduled_for})
             } else if q.kind == "agent" {
@@ -313,7 +353,10 @@ impl Ob {
                 {
                     let mut last = self.last_progress.lock().unwrap_or_else(|e| e.into_inner());
                     let now = Instant::now();
-                    if last.get(&agent_id).is_some_and(|t| now.duration_since(*t) < Duration::from_millis(120)) {
+                    if last
+                        .get(&agent_id)
+                        .is_some_and(|t| now.duration_since(*t) < Duration::from_millis(120))
+                    {
                         return;
                     }
                     last.insert(agent_id.clone(), now);
@@ -333,16 +376,37 @@ impl Ob {
                 crate::workflow_runs::turn_started(self, item_id);
                 crate::memories::discard_pending(&self.store.db(), &agent_id);
             }
-            RtEvent::TurnEnded { agent_id, turn_id, item_id, status, error, answer } => {
+            RtEvent::TurnEnded {
+                agent_id,
+                turn_id,
+                item_id,
+                status,
+                error,
+                answer,
+            } => {
                 crate::attention::clear_for_turn(self, &agent_id, &turn_id, status == "completed");
-                self.last_progress.lock().unwrap_or_else(|e| e.into_inner()).remove(&agent_id);
-                let finished = crate::memories::finish_turn(&self.store.db(), &agent_id, &turn_id, status == "completed");
+                self.last_progress
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&agent_id);
+                let finished = crate::memories::finish_turn(
+                    &self.store.db(),
+                    &agent_id,
+                    &turn_id,
+                    status == "completed",
+                );
                 match finished {
                     Ok((true, _)) => crate::memories::changed(self, &agent_id),
                     Ok(_) => {}
                     Err(e) => eprintln!("[memory] memory_commit_failed {}", e.message()),
                 }
-                crate::workflow_runs::turn_ended(self, item_id, status, answer.as_deref(), error.clone());
+                crate::workflow_runs::turn_ended(
+                    self,
+                    item_id,
+                    status,
+                    answer.as_deref(),
+                    error.clone(),
+                );
                 crate::routines::turn_ended(self, item_id, status, error);
                 if status != "interrupted" {
                     self.turn_completed(&agent_id, &turn_id, status);
@@ -381,7 +445,9 @@ impl Ob {
                 let end = match p["anchor"]["type"].as_str() {
                     Some("before") => {
                         let cursor = p["anchor"]["cursor"].as_str().unwrap_or("");
-                        msgs.iter().position(|m| m["id"] == cursor).unwrap_or(msgs.len())
+                        msgs.iter()
+                            .position(|m| m["id"] == cursor)
+                            .unwrap_or(msgs.len())
                     }
                     _ => msgs.len(),
                 };
@@ -397,16 +463,31 @@ impl Ob {
             "agent:send-message" => self.send(p),
             "agent:list-queue" => Ok(self.queue(p.as_str().unwrap_or(""))),
             "agent:list-active-queues" => {
-                let ids: Vec<&str> = p.as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
-                let queues: Vec<Value> = ids.iter().filter(|id| self.store.agent(id).is_some()).map(|id| self.queue(id)).collect();
+                let ids: Vec<&str> = p
+                    .as_array()
+                    .map(|a| a.iter().filter_map(Value::as_str).collect())
+                    .unwrap_or_default();
+                let queues: Vec<Value> = ids
+                    .iter()
+                    .filter(|id| self.store.agent(id).is_some())
+                    .map(|id| self.queue(id))
+                    .collect();
                 Ok(json!({"queues": queues, "omitted": []}))
             }
             "agent:cancel-queued-message" => {
                 let agent = p["agentId"].as_str().unwrap_or("");
-                if let Some(id) = p["deliveryId"].as_str().and_then(|d| d.strip_prefix('q')).and_then(|d| d.parse::<i64>().ok()) {
+                if let Some(id) = p["deliveryId"]
+                    .as_str()
+                    .and_then(|d| d.strip_prefix('q'))
+                    .and_then(|d| d.parse::<i64>().ok())
+                {
                     let running = self.rt.live(agent).is_some_and(|l| l.item_id == id);
                     if !running {
-                        if let Err(e) = crate::queue_controls::assert_not_editing(self, agent, p["deliveryId"].as_str().unwrap_or("")) {
+                        if let Err(e) = crate::queue_controls::assert_not_editing(
+                            self,
+                            agent,
+                            p["deliveryId"].as_str().unwrap_or(""),
+                        ) {
                             return Some(Err(e));
                         }
                     }
@@ -454,7 +535,14 @@ impl Ob {
         let id = new_id();
         let provider = p["provider"].as_str().unwrap_or("claude").to_string();
         let mut m = Map::new();
-        for key in ["title", "description", "avatarSeed", "avatarHue", "avatarColor", "reasoningEffort"] {
+        for key in [
+            "title",
+            "description",
+            "avatarSeed",
+            "avatarHue",
+            "avatarColor",
+            "reasoningEffort",
+        ] {
             if let Some(v) = p.get(key) {
                 if !v.is_null() {
                     m.insert(key.into(), v.clone());
@@ -468,7 +556,9 @@ impl Ob {
             provider,
             model: p["model"].as_str().unwrap_or("").to_string(),
             instructions: description,
-            workspace: crate::paths::agent_workspace(&id).to_string_lossy().into_owned(),
+            workspace: crate::paths::agent_workspace(&id)
+                .to_string_lossy()
+                .into_owned(),
             id: id.clone(),
             created_at: now_ms(),
             meta: Value::Object(m).to_string(),
@@ -479,7 +569,10 @@ impl Ob {
         crate::providers::write_instruction_files(&agent);
         let summary = self.summary(&agent);
         self.event(json!({"type": "agents-changed", "agents": self.agents()}));
-        if let Some(first) = p["initialMessage"].as_str().filter(|t| !t.trim().is_empty()) {
+        if let Some(first) = p["initialMessage"]
+            .as_str()
+            .filter(|t| !t.trim().is_empty())
+        {
             self.rt.send(&id, first.trim());
         }
         Ok(summary)
@@ -517,7 +610,11 @@ impl Ob {
                 if matches!(k.as_str(), "agentId" | "name" | "provider" | "model") {
                     continue;
                 }
-                if v.is_null() { m.remove(k); } else { m.insert(k.clone(), v.clone()); }
+                if v.is_null() {
+                    m.remove(k);
+                } else {
+                    m.insert(k.clone(), v.clone());
+                }
             }
         }
         a.meta = Value::Object(m).to_string();
@@ -557,7 +654,12 @@ impl Ob {
         if let Some(reply) = &reply {
             crate::message_marks::set_queue_reply(&self.store, qid, reply);
         }
-        let position = self.store.queue(id).iter().position(|q| q.id == qid).map(|i| i + 1);
+        let position = self
+            .store
+            .queue(id)
+            .iter()
+            .position(|q| q.id == qid)
+            .map(|i| i + 1);
         self.event(json!({"type": "queue-changed", "snapshot": self.queue(id)}));
         self.rt.notify();
         Ok(json!({
@@ -569,11 +671,17 @@ impl Ob {
 
 /// The chat's thread id, as the agent summary gives it (the provider session when there is one).
 pub(crate) fn public_thread(a: &Agent) -> String {
-    a.session_id.as_deref().and_then(ident).unwrap_or_else(|| format!("thread-{}", a.id))
+    a.session_id
+        .as_deref()
+        .and_then(ident)
+        .unwrap_or_else(|| format!("thread-{}", a.id))
 }
 
 pub(crate) fn valid_seed(s: &str) -> bool {
-    !s.is_empty() && s.len() <= 128 && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == ':' || c == '-')
+    !s.is_empty()
+        && s.len() <= 128
+        && s.chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == ':' || c == '-')
 }
 
 #[cfg(test)]

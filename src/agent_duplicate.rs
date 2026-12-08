@@ -23,7 +23,8 @@ const WAIT: &str = "Wait for the agent to finish and clear its queue before dupl
 const BUSY: &str = "This agent is already being duplicated.";
 const CHANGED: &str = "The agent changed while it was being duplicated. Try again.";
 const COPY_NAME_FAILED: &str = "OpenRust could not create a unique agent copy name.";
-const CLEANUP_FAILED: &str = "Agent duplication failed and the incomplete copy could not be removed.";
+const CLEANUP_FAILED: &str =
+    "Agent duplication failed and the incomplete copy could not be removed.";
 const IMAGE_INVALID: &str = "Choose a valid PNG, JPEG, or WebP image up to 512 KB.";
 
 /// The gate's sets: sources being copied, and copies not yet in the sidebar.
@@ -32,7 +33,10 @@ struct Gate {
     pending: BTreeSet<String>,
 }
 
-static GATE: Mutex<Gate> = Mutex::new(Gate { duplicating: BTreeSet::new(), pending: BTreeSet::new() });
+static GATE: Mutex<Gate> = Mutex::new(Gate {
+    duplicating: BTreeSet::new(),
+    pending: BTreeSet::new(),
+});
 /// `#acquireCommitLock`: one duplication at a time.
 static COMMIT: Mutex<()> = Mutex::new(());
 /// AgentStore `#avatarUpdateQueue`.
@@ -103,7 +107,9 @@ fn avatar_of(meta: &Map<String, Value>) -> Option<(String, String)> {
 }
 
 fn avatar_path(agent: &str, version: &str, mime: &str) -> PathBuf {
-    avatars_root().join(agent).join(format!("{version}.{}", extension(mime).unwrap_or("png")))
+    avatars_root()
+        .join(agent)
+        .join(format!("{version}.{}", extension(mime).unwrap_or("png")))
 }
 
 /// resolveAvatar.
@@ -114,26 +120,49 @@ fn resolve(agent: &Agent) -> Option<(PathBuf, String, String)> {
 
 /// agentAvatarUrl, as the webview reaches the `openbot-avatar` protocol.
 pub fn avatar_url(agent: &str, meta: &Map<String, Value>) -> Value {
-    let Some((version, mime)) = avatar_of(meta) else { return Value::Null };
+    let Some((version, mime)) = avatar_of(meta) else {
+        return Value::Null;
+    };
     let id: String = url::form_urlencoded::byte_serialize(agent.as_bytes()).collect();
     let mime: String = url::form_urlencoded::byte_serialize(mime.as_bytes()).collect();
-    let base = if cfg!(windows) { "http://openbot-avatar.localhost" } else { "openbot-avatar://localhost" };
+    let base = if cfg!(windows) {
+        "http://openbot-avatar.localhost"
+    } else {
+        "openbot-avatar://localhost"
+    };
     json!(format!("{base}/agent/{id}?v={version}&type={mime}"))
 }
 
 /// The `openbot-avatar` protocol: an agent's current picture, else 404.
 pub fn serve(store: &Store, uri: &str) -> (u16, Option<String>, Vec<u8>) {
     let not_found = (404, None, b"Not found".to_vec());
-    let Ok(url) = url::Url::parse(uri) else { return not_found };
-    let mut segments = url.path_segments().into_iter().flatten().filter(|s| !s.is_empty());
+    let Ok(url) = url::Url::parse(uri) else {
+        return not_found;
+    };
+    let mut segments = url
+        .path_segments()
+        .into_iter()
+        .flatten()
+        .filter(|s| !s.is_empty());
     if segments.next() != Some("agent") {
         return not_found;
     }
-    let id = segments.next().map(|s| url::form_urlencoded::parse(format!("x={s}").as_bytes()).next().map(|(_, v)| v.into_owned()));
+    let id = segments.next().map(|s| {
+        url::form_urlencoded::parse(format!("x={s}").as_bytes())
+            .next()
+            .map(|(_, v)| v.into_owned())
+    });
     let Some(Some(id)) = id else { return not_found };
-    let version = url.query_pairs().find(|(k, _)| k == "v").map(|(_, v)| v.into_owned());
-    let Some(agent) = store.agent(&id) else { return not_found };
-    let Some((path, mime, current)) = resolve(&agent) else { return not_found };
+    let version = url
+        .query_pairs()
+        .find(|(k, _)| k == "v")
+        .map(|(_, v)| v.into_owned());
+    let Some(agent) = store.agent(&id) else {
+        return not_found;
+    };
+    let Some((path, mime, current)) = resolve(&agent) else {
+        return not_found;
+    };
     if version.as_deref() != Some(current.as_str()) {
         return not_found;
     }
@@ -154,7 +183,10 @@ fn write_atomically(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// AgentStore.setAvatar: stores the new picture (or none) and removes the previous file.
 fn set_avatar(ob: &Ob, agent_id: &str, image: Option<(String, Vec<u8>)>) -> Result<Value, String> {
     let _queue = AVATARS.lock().unwrap_or_else(|e| e.into_inner());
-    let mut agent = ob.store.agent(agent_id).ok_or_else(|| format!("Unknown agent: {agent_id}"))?;
+    let mut agent = ob
+        .store
+        .agent(agent_id)
+        .ok_or_else(|| format!("Unknown agent: {agent_id}"))?;
     let previous = resolve(&agent);
     let mut meta = crate::ob::meta(&agent);
     let mut written = None;
@@ -195,14 +227,20 @@ fn parse_set_avatar(p: &Value) -> Result<(String, Option<(String, Vec<u8>)>), St
     if !p.is_object() {
         return Err("Invalid agent avatar request.".into());
     }
-    let id = p["agentId"].as_str().filter(|s| !crate::js::trim(s).is_empty()).ok_or("agentId is required.")?;
+    let id = p["agentId"]
+        .as_str()
+        .filter(|s| !crate::js::trim(s).is_empty())
+        .ok_or("agentId is required.")?;
     if crate::js::len(id) > 128 {
         return Err("agentId is too long.".into());
     }
     let image = match &p["image"] {
         Value::Null => None,
         img => {
-            let mime = img["mimeType"].as_str().filter(|m| extension(m).is_some()).ok_or(IMAGE_INVALID)?;
+            let mime = img["mimeType"]
+                .as_str()
+                .filter(|m| extension(m).is_some())
+                .ok_or(IMAGE_INVALID)?;
             let bytes = crate::js::bytes(&img["bytes"]).ok_or(IMAGE_INVALID)?;
             if !valid_image(mime, &bytes) {
                 return Err(IMAGE_INVALID.into());
@@ -224,12 +262,23 @@ pub fn forget(agent: &str) {
 
 /// duplicateAgentName: "Ana copy", then "Ana copy 2", unique without regard to case.
 pub fn copy_name(source: &str, taken: &[String]) -> Result<String, String> {
-    let pattern = regex::Regex::new(r"(?i)^(.*?)(?: copy(?: ([0-9]+))?)$").map_err(|e| e.to_string())?;
-    let matched = pattern.captures(source).and_then(|c| c.get(1)).map(|m| crate::js::trim(m.as_str()));
-    let base = matched.filter(|b| !b.is_empty()).unwrap_or_else(|| crate::js::trim(source));
-    let existing: std::collections::HashSet<String> = taken.iter().map(|n| n.to_lowercase()).collect();
+    let pattern =
+        regex::Regex::new(r"(?i)^(.*?)(?: copy(?: ([0-9]+))?)$").map_err(|e| e.to_string())?;
+    let matched = pattern
+        .captures(source)
+        .and_then(|c| c.get(1))
+        .map(|m| crate::js::trim(m.as_str()));
+    let base = matched
+        .filter(|b| !b.is_empty())
+        .unwrap_or_else(|| crate::js::trim(source));
+    let existing: std::collections::HashSet<String> =
+        taken.iter().map(|n| n.to_lowercase()).collect();
     for index in 1..=HOST_AGENT_LIMIT + 1 {
-        let suffix = if index == 1 { " copy".to_string() } else { format!(" copy {index}") };
+        let suffix = if index == 1 {
+            " copy".to_string()
+        } else {
+            format!(" copy {index}")
+        };
         let room = NAME_LIMIT.saturating_sub(crate::js::len(&suffix)).max(1);
         let mut cut = String::new();
         for c in base.chars() {
@@ -268,13 +317,31 @@ fn fingerprint(root: &Path) -> String {
     let mut lines = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
         for entry in entries.flatten() {
             let path = entry.path();
-            let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
-            let modified = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
-            let kind = if meta.file_type().is_symlink() { "l" } else if meta.is_dir() { "d" } else { "f" };
-            lines.push(format!("{kind} {} {} {:?}", path.display(), meta.len(), modified));
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            let modified = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+            let kind = if meta.file_type().is_symlink() {
+                "l"
+            } else if meta.is_dir() {
+                "d"
+            } else {
+                "f"
+            };
+            lines.push(format!(
+                "{kind} {} {} {:?}",
+                path.display(),
+                meta.len(),
+                modified
+            ));
             if meta.is_dir() && !meta.file_type().is_symlink() {
                 stack.push(path);
             }
@@ -323,12 +390,20 @@ fn copy_tree(from: &Path, to: &Path, source_root: &Path, copy_root: &Path) -> st
         let meta = std::fs::symlink_metadata(&path)?;
         if meta.file_type().is_symlink() {
             let target = std::fs::read_link(&path)?;
-            let absolute = if target.is_absolute() { target.clone() } else { from.join(&target) };
+            let absolute = if target.is_absolute() {
+                target.clone()
+            } else {
+                from.join(&target)
+            };
             let rewritten = match absolute.strip_prefix(source_root) {
                 Ok(rest) if target.is_absolute() => copy_root.join(rest),
                 _ => target,
             };
-            link(&rewritten, &dest, std::fs::metadata(&path).is_ok_and(|m| m.is_dir()))?;
+            link(
+                &rewritten,
+                &dest,
+                std::fs::metadata(&path).is_ok_and(|m| m.is_dir()),
+            )?;
         } else if meta.is_dir() {
             copy_tree(&path, &dest, source_root, copy_root)?;
         } else {
@@ -352,7 +427,10 @@ fn signature(ob: &Ob, agent: &str) -> Option<String> {
         .iter()
         .map(|m| m.json(agent))
         .collect();
-    let routines: Vec<Value> = crate::routines::list(&ob.store, agent).iter().map(|r| r.to_json()).collect();
+    let routines: Vec<Value> = crate::routines::list(&ob.store, agent)
+        .iter()
+        .map(|r| r.to_json())
+        .collect();
     Some(json!({ "agent": summary, "memories": memories, "routines": routines }).to_string())
 }
 
@@ -366,9 +444,22 @@ fn assert_unchanged(ob: &Ob, agent: &str, before: &str) -> Result<(), String> {
 
 /// The profile fields a copy takes (AgentStore `#duplicateAgent`).
 const COPIED: [&str; 16] = [
-    "title", "description", "notifications", "reasoningEffort", "sessionSettingOverrides", "access",
-    "additionalFolders", "computerUse", "busyMessageMode", "taskLimit", "backupModels", "avatarSeed",
-    "avatarHue", "avatarColor", "chatColor", "liveVoice",
+    "title",
+    "description",
+    "notifications",
+    "reasoningEffort",
+    "sessionSettingOverrides",
+    "access",
+    "additionalFolders",
+    "computerUse",
+    "busyMessageMode",
+    "taskLimit",
+    "backupModels",
+    "avatarSeed",
+    "avatarHue",
+    "avatarColor",
+    "chatColor",
+    "liveVoice",
 ];
 
 fn copied_meta(source: &Agent, copy_workspace: &str) -> Map<String, Value> {
@@ -380,7 +471,11 @@ fn copied_meta(source: &Agent, copy_workspace: &str) -> Map<String, Value> {
         }
     }
     // The seed the source shows (a missing or invalid one is its id).
-    let seed = from.get("avatarSeed").and_then(Value::as_str).filter(|s| crate::ob::valid_seed(s)).unwrap_or(&source.id);
+    let seed = from
+        .get("avatarSeed")
+        .and_then(Value::as_str)
+        .filter(|s| crate::ob::valid_seed(s))
+        .unwrap_or(&source.id);
     m.insert("avatarSeed".into(), json!(seed));
     if from.get("memory") == Some(&Value::Bool(false)) {
         m.insert("memory".into(), json!(false));
@@ -393,9 +488,15 @@ fn copied_meta(source: &Agent, copy_workspace: &str) -> Map<String, Value> {
         let source_root = Path::new(&source.workspace);
         let remapped: Vec<Value> = list
             .iter()
-            .map(|f| match f.as_str().map(Path::new).and_then(|p| p.strip_prefix(source_root).ok()) {
-                Some(rest) => json!(Path::new(copy_workspace).join(rest).to_string_lossy()),
-                None => f.clone(),
+            .map(|f| {
+                match f
+                    .as_str()
+                    .map(Path::new)
+                    .and_then(|p| p.strip_prefix(source_root).ok())
+                {
+                    Some(rest) => json!(Path::new(copy_workspace).join(rest).to_string_lossy()),
+                    None => f.clone(),
+                }
             })
             .collect();
         m.insert("excludedFolders".into(), Value::Array(remapped));
@@ -417,7 +518,8 @@ fn copy_agent(ob: &Ob, source: &Agent, before: &str) -> Result<Agent, String> {
     let mut meta = copied_meta(source, &workspace.to_string_lossy());
     let attempt = (|| -> Result<Agent, String> {
         if source_root.is_dir() {
-            copy_tree(&source_root, &staged, &source_root, &workspace).map_err(|e| e.to_string())?;
+            copy_tree(&source_root, &staged, &source_root, &workspace)
+                .map_err(|e| e.to_string())?;
         } else {
             std::fs::create_dir_all(&staged).map_err(|e| e.to_string())?;
         }
@@ -503,13 +605,20 @@ fn copy_contents(ob: &Ob, source: &Agent, copy: &Agent, before: &str) -> Result<
     }
     assert_unchanged(ob, &source.id, before)?;
     let source_meta = crate::ob::meta(source);
-    if let Some(market) = source_meta.get("marketplaceSource").filter(|v| v.is_object()) {
+    if let Some(market) = source_meta
+        .get("marketplaceSource")
+        .filter(|v| v.is_object())
+    {
         let mut market = market.clone();
         let mapped: Vec<Value> = market["routineIds"]
             .as_array()
             .map(|ids| {
                 ids.iter()
-                    .filter_map(|old| routine_ids.iter().find(|(o, _)| Some(o.as_str()) == old.as_str()))
+                    .filter_map(|old| {
+                        routine_ids
+                            .iter()
+                            .find(|(o, _)| Some(o.as_str()) == old.as_str())
+                    })
                     .map(|(_, new)| json!(new))
                     .collect()
             })
@@ -527,7 +636,10 @@ fn copy_contents(ob: &Ob, source: &Agent, copy: &Agent, before: &str) -> Result<
 /// duplicateAgentIntoLayout: copy, place after the source, commit.
 fn duplicate(ob: &Ob, source_id: &str) -> Result<Value, String> {
     let _one = COMMIT.lock().unwrap_or_else(|e| e.into_inner());
-    let source = ob.store.agent(source_id).ok_or_else(|| format!("Unknown agent: {source_id}"))?;
+    let source = ob
+        .store
+        .agent(source_id)
+        .ok_or_else(|| format!("Unknown agent: {source_id}"))?;
     if gate().duplicating.contains(source_id) {
         return Err(BUSY.into());
     }
@@ -566,7 +678,10 @@ fn duplicate(ob: &Ob, source_id: &str) -> Result<Value, String> {
 }
 
 fn agent_id(p: &Value) -> Result<String, String> {
-    let s = p.as_str().filter(|s| !crate::js::trim(s).is_empty()).ok_or("agentId is required.")?;
+    let s = p
+        .as_str()
+        .filter(|s| !crate::js::trim(s).is_empty())
+        .ok_or("agentId is required.")?;
     if crate::js::len(s) > 128 {
         return Err("agentId is too long.".into());
     }
@@ -576,7 +691,9 @@ fn agent_id(p: &Value) -> Result<String, String> {
 pub fn handle(ob: &Ob, channel: &str, p: &Value) -> Option<Result<Value, String>> {
     Some(match channel {
         "agent:duplicate" => agent_id(p).and_then(|id| duplicate(ob, &id)),
-        "agent:set-avatar" => parse_set_avatar(p).and_then(|(id, image)| set_avatar(ob, &id, image)),
+        "agent:set-avatar" => {
+            parse_set_avatar(p).and_then(|(id, image)| set_avatar(ob, &id, image))
+        }
         _ => return None,
     })
 }
@@ -593,22 +710,44 @@ mod tests {
         assert_eq!(copy_name("Beto Copy 7", &[]).unwrap(), "Beto copy");
         assert_eq!(copy_name(" copy", &[]).unwrap(), "copy copy");
         let long = "x".repeat(90);
-        assert_eq!(copy_name(&long, &[]).unwrap(), format!("{} copy", "x".repeat(75)));
+        assert_eq!(
+            copy_name(&long, &[]).unwrap(),
+            format!("{} copy", "x".repeat(75))
+        );
     }
 
     #[test]
     fn images() {
-        assert!(valid_image("image/png", &[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]));
+        assert!(valid_image(
+            "image/png",
+            &[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]
+        ));
         assert!(!valid_image("image/png", &[0xff, 0xd8, 0xff]));
         assert!(valid_image("image/jpeg", &[0xff, 0xd8, 0xff, 0xe0]));
         assert!(valid_image("image/webp", b"RIFF\0\0\0\0WEBPVP8 "));
         assert!(!valid_image("image/gif", b"GIF89a"));
         assert!(!valid_image("image/jpeg", &vec![0xff; AVATAR_BYTES + 1]));
         let mut meta = Map::new();
-        meta.insert("avatar".into(), json!({ "version": "8f14e45f-ceea-467f-a8f5-6a3f1d2c9b0e", "type": "image/png" }));
+        meta.insert(
+            "avatar".into(),
+            json!({ "version": "8f14e45f-ceea-467f-a8f5-6a3f1d2c9b0e", "type": "image/png" }),
+        );
         let url = avatar_url("ab12", &meta);
-        assert!(url.as_str().unwrap().ends_with("/agent/ab12?v=8f14e45f-ceea-467f-a8f5-6a3f1d2c9b0e&type=image%2Fpng"));
-        assert_eq!(parse_set_avatar(&json!({ "agentId": "a", "image": { "mimeType": "image/png", "bytes": [1] } })).unwrap_err(), IMAGE_INVALID);
-        assert_eq!(parse_set_avatar(&json!({ "agentId": "a", "image": null })).unwrap(), ("a".to_string(), None));
+        assert!(
+            url.as_str()
+                .unwrap()
+                .ends_with("/agent/ab12?v=8f14e45f-ceea-467f-a8f5-6a3f1d2c9b0e&type=image%2Fpng")
+        );
+        assert_eq!(
+            parse_set_avatar(
+                &json!({ "agentId": "a", "image": { "mimeType": "image/png", "bytes": [1] } })
+            )
+            .unwrap_err(),
+            IMAGE_INVALID
+        );
+        assert_eq!(
+            parse_set_avatar(&json!({ "agentId": "a", "image": null })).unwrap(),
+            ("a".to_string(), None)
+        );
     }
 }

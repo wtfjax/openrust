@@ -26,7 +26,8 @@ pub fn command(exe: &Path) -> Command {
         c
     } else if cfg!(windows) && ext == "ps1" {
         let mut c = Command::new("powershell");
-        c.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]).arg(exe);
+        c.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+            .arg(exe);
         c
     } else {
         Command::new(exe)
@@ -37,7 +38,9 @@ pub fn command(exe: &Path) -> Command {
 
 /// Spawn helper with piped stdio.
 pub fn piped(mut cmd: Command) -> Command {
-    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     cmd
 }
 

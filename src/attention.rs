@@ -61,7 +61,9 @@ struct State {
 
 fn state() -> std::sync::MutexGuard<'static, State> {
     static S: OnceLock<Mutex<State>> = OnceLock::new();
-    S.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+    S.get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
 }
 
 static OB: OnceLock<Arc<Ob>> = OnceLock::new();
@@ -78,14 +80,20 @@ fn expire_orphans(store: &crate::store::Store) {
     let rows: Vec<(i64, String)> = db
         .prepare("SELECT id, content FROM messages WHERE role = ?1")
         .and_then(|mut st| {
-            st.query_map([PROMPT_ROLE], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()
+            st.query_map([PROMPT_ROLE], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()
         })
         .unwrap_or_default();
     for (id, content) in rows {
-        let Ok(mut saved) = serde_json::from_str::<Value>(&content) else { continue };
+        let Ok(mut saved) = serde_json::from_str::<Value>(&content) else {
+            continue;
+        };
         if saved["resolution"].is_null() {
             saved["resolution"] = json!({ "status": "expired" });
-            let _ = db.execute("UPDATE messages SET content = ?2 WHERE id = ?1", rusqlite::params![id, saved.to_string()]);
+            let _ = db.execute(
+                "UPDATE messages SET content = ?2 WHERE id = ?1",
+                rusqlite::params![id, saved.to_string()],
+            );
         }
     }
 }
@@ -100,7 +108,10 @@ pub fn asks_first(agent_id: &str) -> bool {
 }
 
 fn thread(ob: &Ob, agent_id: &str) -> String {
-    ob.store.agent(agent_id).map(|a| crate::ob::public_thread(&a)).unwrap_or_else(|| format!("thread-{agent_id}"))
+    ob.store
+        .agent(agent_id)
+        .map(|a| crate::ob::public_thread(&a))
+        .unwrap_or_else(|| format!("thread-{agent_id}"))
 }
 
 fn chars(s: &str) -> usize {
@@ -115,7 +126,9 @@ fn cut(s: &str, n: usize) -> String {
 
 /// promptQuestions.
 pub fn prompt_questions(params: &Value) -> Vec<Value> {
-    let Some(list) = params.get("questions").and_then(Value::as_array) else { return Vec::new() };
+    let Some(list) = params.get("questions").and_then(Value::as_array) else {
+        return Vec::new();
+    };
     list.iter()
         .filter(|q| q.is_object())
         .map(|q| {
@@ -157,7 +170,10 @@ fn uuid() -> String {
 }
 
 fn text(v: &Value, key: &str) -> String {
-    v.get(key).and_then(Value::as_str).unwrap_or_default().to_string()
+    v.get(key)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string()
 }
 
 /// promptQuestionsProblem.
@@ -166,14 +182,19 @@ pub fn questions_problem(questions: &[Value]) -> Option<String> {
         return Some("questions must be a non-empty array of question objects, not text.".into());
     }
     if questions.len() > PROMPT_QUESTIONS {
-        return Some(format!("questions has {} items; the limit is {PROMPT_QUESTIONS}.", questions.len()));
+        return Some(format!(
+            "questions has {} items; the limit is {PROMPT_QUESTIONS}.",
+            questions.len()
+        ));
     }
     let mut ids = std::collections::HashSet::new();
     for (index, q) in questions.iter().enumerate() {
         let at = format!("questions[{index}]");
         let id = text(q, "id");
         if id.is_empty() || chars(&id) > IDENTIFIER {
-            return Some(format!("{at}.id must have 1 to {IDENTIFIER} characters. Leave id out to get one."));
+            return Some(format!(
+                "{at}.id must have 1 to {IDENTIFIER} characters. Leave id out to get one."
+            ));
         }
         if !ids.insert(id) {
             return Some(format!(
@@ -182,13 +203,20 @@ pub fn questions_problem(questions: &[Value]) -> Option<String> {
         }
         let header = text(q, "header");
         if chars(&header) > PROMPT_HEADER {
-            return Some(format!("{at}.header has {} characters; the limit is {PROMPT_HEADER}.", chars(&header)));
+            return Some(format!(
+                "{at}.header has {} characters; the limit is {PROMPT_HEADER}.",
+                chars(&header)
+            ));
         }
         let question = text(q, "question");
         if question.is_empty() || chars(&question) > PROMPT_QUESTION {
-            return Some(format!("{at}.question must have 1 to {PROMPT_QUESTION} characters."));
+            return Some(format!(
+                "{at}.question must have 1 to {PROMPT_QUESTION} characters."
+            ));
         }
-        let Some(options) = q.get("options").and_then(Value::as_array) else { continue };
+        let Some(options) = q.get("options").and_then(Value::as_array) else {
+            continue;
+        };
         if options.len() > PROMPT_OPTIONS {
             return Some(format!(
                 "{at}.options has {} options; the limit is {PROMPT_OPTIONS}. Keep the most likely options: the user can also type an answer.",
@@ -228,8 +256,12 @@ pub fn question_prompt_text(questions: &[Value], resolution: &Value) -> String {
                 } else if q["isSecret"] == true || !response["answers"].is_array() {
                     lines.push("Answer: Private answer".into());
                 } else {
-                    let values: Vec<&str> =
-                        response["answers"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+                    let values: Vec<&str> = response["answers"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .collect();
                     lines.push(format!("Answer: {}", values.join(", ")));
                 }
             }
@@ -242,7 +274,13 @@ pub fn question_prompt_text(questions: &[Value], resolution: &Value) -> String {
 pub type Answers = Map<String, Value>;
 
 fn values(answers: &Answers, id: &str) -> Vec<String> {
-    answers.get(id).and_then(Value::as_array).into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect()
+    answers
+        .get(id)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(String::from))
+        .collect()
 }
 
 /// promptResolution.
@@ -267,7 +305,10 @@ pub fn prompt_resolution(questions: &[Value], answers: &Answers) -> Value {
 }
 
 fn quoted(text: &str) -> String {
-    text.split('\n').map(|line| format!("> {line}")).collect::<Vec<_>>().join("\n")
+    text.split('\n')
+        .map(|line| format!("> {line}"))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// lateAnswerText.
@@ -276,7 +317,8 @@ pub fn late_answer_text(questions: &[Value], answers: &Answers) -> String {
         .iter()
         .filter_map(|q| {
             let given = values(answers, &text(q, "id"));
-            (!given.is_empty()).then(|| format!("{}\n\n{}", quoted(&text(q, "question")), given.join(", ")))
+            (!given.is_empty())
+                .then(|| format!("{}\n\n{}", quoted(&text(q, "question")), given.join(", ")))
         })
         .collect::<Vec<_>>()
         .join("\n\n")
@@ -289,7 +331,11 @@ fn compact_question(q: &Value) -> Value {
         "header": cut(&text(q, "header"), RUNTIME_HEADER),
         "question": cut(&text(q, "question"), RUNTIME_TEXT),
     });
-    if let Some(detail) = q.get("detail").and_then(Value::as_str).filter(|d| !d.is_empty()) {
+    if let Some(detail) = q
+        .get("detail")
+        .and_then(Value::as_str)
+        .filter(|d| !d.is_empty())
+    {
         out["detail"] = json!(cut(detail, RUNTIME_TEXT));
     }
     out["isSecret"] = q["isSecret"].clone();
@@ -311,9 +357,11 @@ fn compact_question(q: &Value) -> Value {
 /// compactRuntimeApproval.
 fn compact_approval(approval: &Value) -> Value {
     let mut out = approval.clone();
-    let long = ["command", "cwd", "reason", "grantRoot"]
-        .iter()
-        .any(|k| approval[*k].as_str().is_some_and(|s| chars(s) > RUNTIME_TEXT));
+    let long = ["command", "cwd", "reason", "grantRoot"].iter().any(|k| {
+        approval[*k]
+            .as_str()
+            .is_some_and(|s| chars(s) > RUNTIME_TEXT)
+    });
     for k in ["command", "cwd", "reason", "grantRoot"] {
         if let Some(s) = approval[k].as_str() {
             out[k] = json!(cut(s, RUNTIME_TEXT));
@@ -353,10 +401,22 @@ pub fn plain(m: &crate::store::Message) -> String {
 }
 
 /// #persistQuestionPrompt.
-fn persist(ob: &Ob, agent_id: &str, turn_id: &str, request_id: &str, questions: &[Value]) -> String {
+fn persist(
+    ob: &Ob,
+    agent_id: &str,
+    turn_id: &str,
+    request_id: &str,
+    questions: &[Value],
+) -> String {
     let message_id = format!("question-prompt:{turn_id}:{request_id}");
     let content = json!({ "requestId": request_id, "turnId": turn_id, "questions": questions, "resolution": Value::Null });
-    ob.store.add_message_ext(agent_id, PROMPT_ROLE, "", &content.to_string(), Some(&message_id));
+    ob.store.add_message_ext(
+        agent_id,
+        PROMPT_ROLE,
+        "",
+        &content.to_string(),
+        Some(&message_id),
+    );
     ob.event(json!({ "type": "conversation", "snapshot": ob.snapshot(agent_id) }));
     message_id
 }
@@ -371,7 +431,9 @@ fn resolve_persisted(ob: &Ob, agent_id: &str, message_id: &str, resolution: Valu
             |r| r.get(0),
         )
         .ok();
-    let Some(mut saved) = saved.and_then(|s| serde_json::from_str::<Value>(&s).ok()) else { return };
+    let Some(mut saved) = saved.and_then(|s| serde_json::from_str::<Value>(&s).ok()) else {
+        return;
+    };
     if !saved["resolution"].is_null() {
         return;
     }
@@ -410,8 +472,12 @@ fn wait<T>(rx: &Receiver<T>, cancel: &Cancel, until: Instant) -> Result<T, bool>
 /// surfacePrompt + the wait of the provider (`item/tool/requestUserInput`). Returns the app-server
 /// result: `{ answers: { id: { answers: [..] } }, note? }`.
 pub fn ask(agent_id: &str, params: &Value, cancel: &Cancel) -> Value {
-    let Some(ob) = ob() else { return json!({ "answers": {} }) };
-    let Some(turn_id) = ob.rt.live(agent_id).map(|l| l.turn_id) else { return json!({ "answers": {} }) };
+    let Some(ob) = ob() else {
+        return json!({ "answers": {} });
+    };
+    let Some(turn_id) = ob.rt.live(agent_id).map(|l| l.turn_id) else {
+        return json!({ "answers": {} });
+    };
     let questions = prompt_questions(params);
     if questions_problem(&questions).is_some() {
         return json!({ "answers": {} });
@@ -473,7 +539,9 @@ pub fn ask(agent_id: &str, params: &Value, cancel: &Cancel) -> Value {
 /// surfaceApproval + the wait of the provider. Returns `accept`, `decline` or `cancel`.
 pub fn approve(agent_id: &str, kind: &str, fields: Value, cancel: &Cancel) -> &'static str {
     let Some(ob) = ob() else { return "cancel" };
-    let Some(turn_id) = ob.rt.live(agent_id).map(|l| l.turn_id) else { return "cancel" };
+    let Some(turn_id) = ob.rt.live(agent_id).map(|l| l.turn_id) else {
+        return "cancel";
+    };
     let request_id = uuid();
     let s = |k: &str| fields.get(k).cloned().unwrap_or(Value::Null);
     let approval = json!({
@@ -486,7 +554,16 @@ pub fn approve(agent_id: &str, kind: &str, fields: Value, cancel: &Cancel) -> &'
         let mut st = state();
         st.order += 1;
         let key = st.order;
-        st.approvals.insert(key, (request_id.clone(), Approval { approval: approval.clone(), reply: tx }));
+        st.approvals.insert(
+            key,
+            (
+                request_id.clone(),
+                Approval {
+                    approval: approval.clone(),
+                    reply: tx,
+                },
+            ),
+        );
         key
     };
     ob.event(json!({ "type": "approval", "approval": approval }));
@@ -511,9 +588,15 @@ fn close(ob: &Ob, p: &Prompt, resolution: Value) {
 fn expire_detached_in_chat(ob: &Ob, agent_id: &str) {
     let gone: Vec<Prompt> = {
         let mut s = state();
-        let keys: Vec<u64> =
-            s.prompts.iter().filter(|(_, p)| p.detached && p.agent_id == agent_id).map(|(k, _)| *k).collect();
-        keys.into_iter().filter_map(|k| s.prompts.remove(&k)).collect()
+        let keys: Vec<u64> = s
+            .prompts
+            .iter()
+            .filter(|(_, p)| p.detached && p.agent_id == agent_id)
+            .map(|(k, _)| *k)
+            .collect();
+        keys.into_iter()
+            .filter_map(|k| s.prompts.remove(&k))
+            .collect()
     };
     for p in &gone {
         close(ob, p, json!({ "status": "expired" }));
@@ -529,10 +612,14 @@ pub fn user_message(ob: &Ob, agent_id: &str) {
         let keys: Vec<u64> = s
             .prompts
             .iter()
-            .filter(|(_, p)| p.agent_id == agent_id && (p.detached || Some(&p.turn_id) == turn.as_ref()))
+            .filter(|(_, p)| {
+                p.agent_id == agent_id && (p.detached || Some(&p.turn_id) == turn.as_ref())
+            })
             .map(|(k, _)| *k)
             .collect();
-        keys.into_iter().filter_map(|k| s.prompts.remove(&k)).collect()
+        keys.into_iter()
+            .filter_map(|k| s.prompts.remove(&k))
+            .collect()
     };
     if gone.is_empty() {
         return;
@@ -554,17 +641,27 @@ pub fn clear_for_turn(ob: &Ob, agent_id: &str, turn_id: &str, completed: bool) {
         let keys: Vec<u64> = s
             .prompts
             .iter()
-            .filter(|(_, p)| p.agent_id == agent_id && p.turn_id == turn_id && !(completed && p.detached))
+            .filter(|(_, p)| {
+                p.agent_id == agent_id && p.turn_id == turn_id && !(completed && p.detached)
+            })
             .map(|(k, _)| *k)
             .collect();
-        let prompts = keys.into_iter().filter_map(|k| s.prompts.remove(&k)).collect();
+        let prompts = keys
+            .into_iter()
+            .filter_map(|k| s.prompts.remove(&k))
+            .collect();
         let keys: Vec<u64> = s
             .approvals
             .iter()
-            .filter(|(_, (_, a))| a.approval["agentId"] == agent_id && a.approval["turnId"] == turn_id)
+            .filter(|(_, (_, a))| {
+                a.approval["agentId"] == agent_id && a.approval["turnId"] == turn_id
+            })
             .map(|(k, _)| *k)
             .collect();
-        let approvals = keys.into_iter().filter_map(|k| s.approvals.remove(&k)).collect();
+        let approvals = keys
+            .into_iter()
+            .filter_map(|k| s.approvals.remove(&k))
+            .collect();
         (prompts, approvals)
     };
     for p in &prompts {
@@ -580,25 +677,46 @@ pub fn clear_for_turn(ob: &Ob, agent_id: &str, turn_id: &str, completed: bool) {
 /// approval), its waiting approvals are accepted.
 pub fn answer_granted_requests(ob: &Ob) {
     let answers_itself = |agent_id: &str| {
-        ob.store.agent(agent_id).is_some_and(|a| !crate::providers::workspace_only(&a))
+        ob.store
+            .agent(agent_id)
+            .is_some_and(|a| !crate::providers::workspace_only(&a))
             && crate::agent_admin::auto_approves_agent(&ob.store, agent_id)
     };
     let waiting: Vec<(u64, String)> = state()
         .approvals
         .iter()
-        .map(|(k, (_, a))| (*k, a.approval["agentId"].as_str().unwrap_or_default().to_string()))
+        .map(|(k, (_, a))| {
+            (
+                *k,
+                a.approval["agentId"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+            )
+        })
         .collect();
-    let keys: Vec<u64> = waiting.into_iter().filter(|(_, agent)| answers_itself(agent)).map(|(k, _)| k).collect();
+    let keys: Vec<u64> = waiting
+        .into_iter()
+        .filter(|(_, agent)| answers_itself(agent))
+        .map(|(k, _)| k)
+        .collect();
     let granted: Vec<(String, Approval)> = {
         let mut s = state();
-        keys.into_iter().filter_map(|k| s.approvals.remove(&k)).collect()
+        keys.into_iter()
+            .filter_map(|k| s.approvals.remove(&k))
+            .collect()
     };
     if granted.is_empty() {
         return;
     }
     for (id, a) in &granted {
         let _ = a.reply.send("accept");
-        resolved(ob, "approval", id, a.approval["agentId"].as_str().unwrap_or_default());
+        resolved(
+            ob,
+            "approval",
+            id,
+            a.approval["agentId"].as_str().unwrap_or_default(),
+        );
     }
     crate::turn_state::emit(ob);
 }
@@ -607,8 +725,15 @@ pub fn answer_granted_requests(ob: &Ob) {
 pub fn forget_agent(ob: &Ob, agent_id: &str) {
     let gone: Vec<Prompt> = {
         let mut s = state();
-        let keys: Vec<u64> = s.prompts.iter().filter(|(_, p)| p.agent_id == agent_id).map(|(k, _)| *k).collect();
-        keys.into_iter().filter_map(|k| s.prompts.remove(&k)).collect()
+        let keys: Vec<u64> = s
+            .prompts
+            .iter()
+            .filter(|(_, p)| p.agent_id == agent_id)
+            .map(|(k, _)| *k)
+            .collect();
+        keys.into_iter()
+            .filter_map(|k| s.prompts.remove(&k))
+            .collect()
     };
     for p in &gone {
         if let Some(tx) = &p.reply {
@@ -624,7 +749,12 @@ pub fn forget_agent(ob: &Ob, agent_id: &str) {
 pub fn runtime_attention() -> (bool, Vec<Value>, Vec<Value>) {
     let s = state();
     let complete = s.prompts.len() + s.approvals.len() <= ATTENTION_LIMIT;
-    let prompts: Vec<Value> = s.prompts.values().take(ATTENTION_LIMIT).map(prompt_json).collect();
+    let prompts: Vec<Value> = s
+        .prompts
+        .values()
+        .take(ATTENTION_LIMIT)
+        .map(prompt_json)
+        .collect();
     let approvals: Vec<Value> = s
         .approvals
         .values()
@@ -650,7 +780,12 @@ fn prompt_json(p: &Prompt) -> Value {
 fn request_id(p: &Value, invalid: &str) -> Result<String, String> {
     match &p["requestId"] {
         Value::String(s) if !s.is_empty() && chars(s) <= IDENTIFIER => Ok(s.clone()),
-        Value::Number(n) if n.as_i64().is_some_and(|n| n.unsigned_abs() <= (1 << 53) - 1) => Ok(n.to_string()),
+        Value::Number(n)
+            if n.as_i64()
+                .is_some_and(|n| n.unsigned_abs() <= (1 << 53) - 1) =>
+        {
+            Ok(n.to_string())
+        }
         _ => Err(invalid.into()),
     }
 }
@@ -672,12 +807,17 @@ fn parse_prompt_response(p: &Value) -> Result<(String, Answers), String> {
     for (key, answer) in given {
         let list = answer.as_array().filter(|l| {
             l.len() <= PROMPT_ANSWERS_PER_QUESTION
-                && l.iter().all(|i| i.as_str().is_some_and(|s| chars(s) <= PROMPT_ANSWER_TEXT))
+                && l.iter()
+                    .all(|i| i.as_str().is_some_and(|s| chars(s) <= PROMPT_ANSWER_TEXT))
         });
         let Some(list) = list.filter(|_| chars(key) <= IDENTIFIER) else {
             return Err("Invalid prompt answer.".into());
         };
-        total += list.iter().filter_map(Value::as_str).map(chars).sum::<usize>();
+        total += list
+            .iter()
+            .filter_map(Value::as_str)
+            .map(chars)
+            .sum::<usize>();
         if total > PROMPT_ANSWERS_TOTAL_TEXT {
             return Err("Prompt answers are too long.".into());
         }
@@ -692,19 +832,31 @@ fn respond_to_prompt(ob: &Ob, p: &Value) -> Result<Value, String> {
     let pending = {
         let mut s = state();
         let key = s.prompts.iter().find(|(_, p)| p.id == id).map(|(k, _)| *k);
-        let Some(key) = key else { return Err("This prompt is no longer active.".into()) };
-        let ids: Vec<String> = s.prompts[&key].questions.iter().map(|q| text(q, "id")).collect();
+        let Some(key) = key else {
+            return Err("This prompt is no longer active.".into());
+        };
+        let ids: Vec<String> = s.prompts[&key]
+            .questions
+            .iter()
+            .map(|q| text(q, "id"))
+            .collect();
         if answers.keys().any(|k| !ids.contains(k)) {
             return Err("A prompt answer does not match an active question.".into());
         }
         s.prompts.remove(&key).expect("present")
     };
     if let Some(tx) = &pending.reply {
-        let result: Map<String, Value> =
-            answers.iter().map(|(k, v)| (k.clone(), json!({ "answers": v }))).collect();
+        let result: Map<String, Value> = answers
+            .iter()
+            .map(|(k, v)| (k.clone(), json!({ "answers": v })))
+            .collect();
         let _ = tx.send(json!({ "answers": result }));
     }
-    close(ob, &pending, prompt_resolution(&pending.questions, &answers));
+    close(
+        ob,
+        &pending,
+        prompt_resolution(&pending.questions, &answers),
+    );
     if pending.detached {
         let late = late_answer_text(&pending.questions, &answers);
         if !late.is_empty() {
@@ -731,12 +883,23 @@ fn respond_to_approval(ob: &Ob, p: &Value) -> Result<Value, String> {
     };
     let pending = {
         let mut s = state();
-        let key = s.approvals.iter().find(|(_, (rid, _))| *rid == id).map(|(k, _)| *k);
-        let Some(key) = key else { return Err("This approval is no longer active.".into()) };
+        let key = s
+            .approvals
+            .iter()
+            .find(|(_, (rid, _))| *rid == id)
+            .map(|(k, _)| *k);
+        let Some(key) = key else {
+            return Err("This approval is no longer active.".into());
+        };
         s.approvals.remove(&key).expect("present")
     };
     let _ = pending.1.reply.send(decision);
-    resolved(ob, "approval", &id, pending.1.approval["agentId"].as_str().unwrap_or_default());
+    resolved(
+        ob,
+        "approval",
+        &id,
+        pending.1.approval["agentId"].as_str().unwrap_or_default(),
+    );
     crate::turn_state::emit(ob);
     Ok(Value::Null)
 }
@@ -744,7 +907,10 @@ fn respond_to_approval(ob: &Ob, p: &Value) -> Result<Value, String> {
 /// parseReadPendingApprovalInput + readPendingApproval.
 fn read_pending_approval(p: &Value) -> Result<Value, String> {
     let invalid = || "Invalid pending approval request.".to_string();
-    let agent = p["agentId"].as_str().filter(|a| !a.is_empty() && chars(a) <= IDENTIFIER).ok_or_else(invalid)?;
+    let agent = p["agentId"]
+        .as_str()
+        .filter(|a| !a.is_empty() && chars(a) <= IDENTIFIER)
+        .ok_or_else(invalid)?;
     let id = match &p["requestId"] {
         Value::String(s) if !s.is_empty() && chars(s) <= IDENTIFIER => s.clone(),
         Value::Number(n) if n.as_f64().is_some_and(f64::is_finite) => n.to_string(),
@@ -766,7 +932,13 @@ pub fn handle(ob: &Ob, channel: &str, p: &Value) -> Option<Result<Value, String>
         // pendingPromptsWithinLimits.
         "agent:list-pending-prompts" => {
             let s = state();
-            Ok(Value::Array(s.prompts.values().take(ATTENTION_LIMIT).map(prompt_json).collect()))
+            Ok(Value::Array(
+                s.prompts
+                    .values()
+                    .take(ATTENTION_LIMIT)
+                    .map(prompt_json)
+                    .collect(),
+            ))
         }
         _ => return None,
     })
@@ -782,7 +954,10 @@ mod tests {
             {"id": "question-0", "header": "Color", "question": "Favorite color?", "options": [{"label": "Red"}, {"label": "Blue", "description": "b"}]},
             {"id": "question-1", "question": "Why?", "isSecret": true},
         ]}));
-        assert_eq!(qs[0]["options"][0], json!({"label": "Red", "description": ""}));
+        assert_eq!(
+            qs[0]["options"][0],
+            json!({"label": "Red", "description": ""})
+        );
         assert_eq!(qs[1]["header"], "Question");
         assert!(questions_problem(&qs).is_none());
         let mut answers = Answers::new();
@@ -793,24 +968,51 @@ mod tests {
             question_prompt_text(&qs, &resolution),
             "Question: Favorite color?\nAnswer: Blue\n\nQuestion: Why?\nAnswer: Private answer"
         );
-        assert_eq!(question_prompt_text(&qs, &Value::Null), "Question: Favorite color?\n\nQuestion: Why?");
-        assert_eq!(late_answer_text(&qs[..1], &answers), "> Favorite color?\n\nBlue");
-        assert_eq!(prompt_resolution(&qs, &Answers::new()), json!({"status": "cancelled"}));
-        let dup = prompt_questions(&json!({"questions": [{"id": "a", "question": "x"}, {"id": "a", "question": "y"}]}));
-        assert!(questions_problem(&dup).unwrap().contains("earlier question"));
+        assert_eq!(
+            question_prompt_text(&qs, &Value::Null),
+            "Question: Favorite color?\n\nQuestion: Why?"
+        );
+        assert_eq!(
+            late_answer_text(&qs[..1], &answers),
+            "> Favorite color?\n\nBlue"
+        );
+        assert_eq!(
+            prompt_resolution(&qs, &Answers::new()),
+            json!({"status": "cancelled"})
+        );
+        let dup = prompt_questions(
+            &json!({"questions": [{"id": "a", "question": "x"}, {"id": "a", "question": "y"}]}),
+        );
+        assert!(
+            questions_problem(&dup)
+                .unwrap()
+                .contains("earlier question")
+        );
         assert!(questions_problem(&[]).unwrap().contains("non-empty"));
     }
 
     #[test]
     fn responses_are_validated() {
-        assert_eq!(parse_prompt_response(&json!({"requestId": ""})).unwrap_err(), "Invalid prompt response.");
-        assert_eq!(parse_prompt_response(&json!({"requestId": "r"})).unwrap_err(), "Prompt answers are required.");
+        assert_eq!(
+            parse_prompt_response(&json!({"requestId": ""})).unwrap_err(),
+            "Invalid prompt response."
+        );
+        assert_eq!(
+            parse_prompt_response(&json!({"requestId": "r"})).unwrap_err(),
+            "Prompt answers are required."
+        );
         assert_eq!(
             parse_prompt_response(&json!({"requestId": "r", "answers": {"a": "x"}})).unwrap_err(),
             "Invalid prompt answer."
         );
         assert!(parse_prompt_response(&json!({"requestId": 7, "answers": {"a": ["x"]}})).is_ok());
-        assert_eq!(read_pending_approval(&json!({"agentId": "a"})).unwrap_err(), "Invalid pending approval request.");
-        assert_eq!(read_pending_approval(&json!({"agentId": "a", "requestId": "r"})).unwrap(), Value::Null);
+        assert_eq!(
+            read_pending_approval(&json!({"agentId": "a"})).unwrap_err(),
+            "Invalid pending approval request."
+        );
+        assert_eq!(
+            read_pending_approval(&json!({"agentId": "a", "requestId": "r"})).unwrap(),
+            Value::Null
+        );
     }
 }

@@ -49,7 +49,9 @@ impl Backend {
         // Detect installed agent CLIs in the background; tell the renderer when done.
         let on_detect = ob.clone();
         let detected = crate::detect::spawn(move |shared| {
-            on_detect.event(serde_json::json!({ "type": "status", "status": crate::status::status(shared) }));
+            on_detect.event(
+                serde_json::json!({ "type": "status", "status": crate::status::status(shared) }),
+            );
         });
         crate::usage_limits::init(ob.clone(), detected.clone());
         let log = std::fs::OpenOptions::new()
@@ -71,11 +73,19 @@ impl Backend {
 
     /// First renderer timing report = the interface is up (used by --bench-startup).
     pub fn renderer_ready(&self) {
-        if let Some(hook) = self.on_ready.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        if let Some(hook) = self
+            .on_ready
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
             hook();
         }
         if let Some(start) = self.bench.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            bench_line(&format!("interface_ready_ms={}", start.elapsed().as_millis()));
+            bench_line(&format!(
+                "interface_ready_ms={}",
+                start.elapsed().as_millis()
+            ));
             // Close normally so WebView2 shuts down with us (no orphan processes).
             match self.app.get() {
                 Some(app) => app.exit(0),
@@ -93,7 +103,11 @@ impl Backend {
     }
 
     pub fn handle(&self, channel: &str, args: Vec<Value>) -> Result<Value, String> {
-        let first = self.seen.lock().unwrap_or_else(|e| e.into_inner()).insert(channel.to_string());
+        let first = self
+            .seen
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(channel.to_string());
         if first {
             if let Some(start) = *self.bench.lock().unwrap_or_else(|e| e.into_inner()) {
                 bench_line(&format!("{:>6} ms  {channel}", start.elapsed().as_millis()));
@@ -114,7 +128,9 @@ impl Backend {
     fn dispatch(&self, channel: &str, arg: Value) -> Result<Value, String> {
         // Scoped requests arrive as { serverId, payload }; OpenRust is a single local server.
         let payload = match &arg {
-            Value::Object(o) if o.contains_key("serverId") && o.contains_key("payload") && o.len() == 2 => {
+            Value::Object(o)
+                if o.contains_key("serverId") && o.contains_key("payload") && o.len() == 2 =>
+            {
                 o["payload"].clone()
             }
             _ => arg.clone(),
@@ -224,6 +240,8 @@ pub async fn openbot_ipc(
 
 #[tauri::command]
 pub fn openrust_log(state: tauri::State<'_, Arc<Backend>>, level: String, text: String) {
-    state.log(&format!("[renderer:{level}] {}", crate::providers::short(&text, 600)));
+    state.log(&format!(
+        "[renderer:{level}] {}",
+        crate::providers::short(&text, 600)
+    ));
 }
-

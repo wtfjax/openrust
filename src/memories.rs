@@ -80,21 +80,28 @@ const TEXT_REQUIRED: &str = "Memory text is required.";
 const TEXT_TOO_LONG: &str = "Memory text is too long.";
 const CONFLICT: &str = "The memory changed. Reload it and try again.";
 const USER_CONTROLLED: &str = "The user controls this memory selection. Keep the user's choice.";
-const ESSENTIAL_BUDGET: &str =
-    "The essential memories exceed the prompt limit. Set an entry to search when needed, then try again.";
+const ESSENTIAL_BUDGET: &str = "The essential memories exceed the prompt limit. Set an entry to search when needed, then try again.";
 const SEARCH_QUERY: &str = "Enter one or more search words, up to 256 characters.";
 const OPERATION_FAILED: &str = "The memory operation failed. Try again.";
 const MEMORY_OFF: &str = "OpenRust memory is off for you, so this tool does not work. Use a connected memory app instead, or tell the user that they can turn on OpenRust memory in your settings.";
 
 /// The tools that work only while the agent's memory is on (AGENT_MEMORY_TOOLS).
-pub const TOOLS: [&str; 5] = ["search_memories", "list_memories", "set_memory_inclusion", "remember", "forget_memory"];
+pub const TOOLS: [&str; 5] = [
+    "search_memories",
+    "list_memories",
+    "set_memory_inclusion",
+    "remember",
+    "forget_memory",
+];
 
 static STORE: OnceLock<Arc<Store>> = OnceLock::new();
 
 /// Gives the prompt builder the app's store.
 pub fn init(store: Arc<Store>) {
     let _ = STORE.set(store.clone());
-    let _ = store.db().execute("DELETE FROM openrust_memory_pending", []);
+    let _ = store
+        .db()
+        .execute("DELETE FROM openrust_memory_pending", []);
 }
 
 // ---- errors ----------------------------------------------------------------------
@@ -198,7 +205,11 @@ pub struct Change {
 
 /// serializeEssentialMemories.
 pub fn serialize_essential(entries: &[Value]) -> String {
-    format!("<agent_memories count=\"{}\">\n{}\n</agent_memories>", entries.len(), Value::Array(entries.to_vec()))
+    format!(
+        "<agent_memories count=\"{}\">\n{}\n</agent_memories>",
+        entries.len(),
+        Value::Array(entries.to_vec())
+    )
 }
 
 /// essentialMemoryBytes.
@@ -215,7 +226,9 @@ fn now_iso() -> String {
 }
 
 fn parse_ms(iso: &str) -> Option<i64> {
-    chrono::DateTime::parse_from_rfc3339(iso).ok().map(|d| d.timestamp_millis())
+    chrono::DateTime::parse_from_rfc3339(iso)
+        .ok()
+        .map(|d| d.timestamp_millis())
 }
 
 /// Runs `f` in a savepoint: every write lands, or none does.
@@ -239,13 +252,17 @@ fn tx<T>(c: &Connection, f: impl FnOnce() -> R<T>) -> R<T> {
 
 /// The saved agent memory limit (AgentMemoryLimitPreferenceStore).
 pub fn limit(c: &Connection) -> i64 {
-    c.query_row("SELECT value FROM settings WHERE key = ?1", [LIMIT_KEY], |r| r.get::<_, String>(0))
-        .ok()
-        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-        .filter(|v| v["version"] == 1)
-        .and_then(|v| v["limit"].as_i64())
-        .filter(|n| LIMITS.contains(n))
-        .unwrap_or(DEFAULT_LIMIT)
+    c.query_row(
+        "SELECT value FROM settings WHERE key = ?1",
+        [LIMIT_KEY],
+        |r| r.get::<_, String>(0),
+    )
+    .ok()
+    .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+    .filter(|v| v["version"] == 1)
+    .and_then(|v| v["limit"].as_i64())
+    .filter(|n| LIMITS.contains(n))
+    .unwrap_or(DEFAULT_LIMIT)
 }
 
 fn host_limit(limit: i64) -> Value {
@@ -272,13 +289,17 @@ pub fn list(c: &Connection, agent: &str) -> R<Vec<Memory>> {
     let mut st = c.prepare_cached(&format!(
         "SELECT {COLS} FROM projection_agent_memories WHERE agent_id = ?1 ORDER BY updated_at DESC, memory_id"
     ))?;
-    let rows = st.query_map([agent], row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let rows = st
+        .query_map([agent], row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
 pub fn get(c: &Connection, agent: &str, id: &str) -> R<Option<Memory>> {
     Ok(c.query_row(
-        &format!("SELECT {COLS} FROM projection_agent_memories WHERE agent_id = ?1 AND memory_id = ?2"),
+        &format!(
+            "SELECT {COLS} FROM projection_agent_memories WHERE agent_id = ?1 AND memory_id = ?2"
+        ),
         [agent, id],
         row,
     )
@@ -286,7 +307,11 @@ pub fn get(c: &Connection, agent: &str, id: &str) -> R<Option<Memory>> {
 }
 
 pub fn count(c: &Connection, agent: &str) -> R<i64> {
-    Ok(c.query_row("SELECT COUNT(*) FROM projection_agent_memories WHERE agent_id = ?1", [agent], |r| r.get(0))?)
+    Ok(c.query_row(
+        "SELECT COUNT(*) FROM projection_agent_memories WHERE agent_id = ?1",
+        [agent],
+        |r| r.get(0),
+    )?)
 }
 
 fn by_normalized(c: &Connection, agent: &str, text: &str) -> R<Option<Memory>> {
@@ -338,7 +363,11 @@ fn base_save(c: &Connection, agent: &str, input: SaveInput) -> R<Memory> {
                         SaveInput {
                             memory_id: Some(duplicate.id.clone()),
                             text: duplicate.text.clone(),
-                            origin: if duplicate.origin == "manual" { "manual" } else { "automatic" },
+                            origin: if duplicate.origin == "manual" {
+                                "manual"
+                            } else {
+                                "automatic"
+                            },
                             source_turn_id: duplicate.source_turn_id.clone(),
                             uncapped: false,
                             site: Some(site.clone()),
@@ -361,9 +390,9 @@ fn base_save(c: &Connection, agent: &str, input: SaveInput) -> R<Memory> {
     }
     let now = now_iso();
     let updated_at = match &previous {
-        Some(p) if now <= p.updated_at => {
-            crate::ob::iso(parse_ms(&p.updated_at).ok_or_else(|| other("Invalid memory time."))? + 1)
-        }
+        Some(p) if now <= p.updated_at => crate::ob::iso(
+            parse_ms(&p.updated_at).ok_or_else(|| other("Invalid memory time."))? + 1,
+        ),
         _ => now.clone(),
     };
     let site = match input.site {
@@ -371,11 +400,17 @@ fn base_save(c: &Connection, agent: &str, input: SaveInput) -> R<Memory> {
         Some(site) => site,
     };
     let memory = Memory {
-        id: previous.as_ref().map(|p| p.id.clone()).unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+        id: previous
+            .as_ref()
+            .map(|p| p.id.clone())
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
         text,
         origin: input.origin.to_string(),
         source_turn_id: input.source_turn_id,
-        created_at: previous.as_ref().map(|p| p.created_at.clone()).unwrap_or(now),
+        created_at: previous
+            .as_ref()
+            .map(|p| p.created_at.clone())
+            .unwrap_or(now),
         updated_at,
         site: site.filter(|s| !s.is_empty()),
     };
@@ -413,7 +448,9 @@ fn save(c: &Connection, agent: &str, input: SaveInput) -> R<Memory> {
     tx(c, || {
         let trimmed = crate::js::trim(&input.text).to_string();
         let duplicate = match &input.memory_id {
-            Some(id) => list(c, agent)?.into_iter().find(|m| &m.id != id && m.text == trimmed),
+            Some(id) => list(c, agent)?
+                .into_iter()
+                .find(|m| &m.id != id && m.text == trimmed),
             None => None,
         };
         let merge = match (&input.memory_id, &duplicate) {
@@ -467,7 +504,11 @@ pub fn duplicate(c: &Connection, source: &str, target: &str) -> R<usize> {
             let input = SaveInput {
                 memory_id: None,
                 text: memory.text.clone(),
-                origin: if memory.origin == "manual" { "manual" } else { "automatic" },
+                origin: if memory.origin == "manual" {
+                    "manual"
+                } else {
+                    "automatic"
+                },
                 source_turn_id: None,
                 uncapped: true,
                 site: Some(memory.site.clone()),
@@ -486,11 +527,28 @@ pub fn duplicate(c: &Connection, source: &str, target: &str) -> R<usize> {
 }
 
 pub fn create_manual(c: &Connection, agent: &str, text: &str) -> R<Memory> {
-    save(c, agent, SaveInput { text: text.into(), origin: "manual", ..Default::default() })
+    save(
+        c,
+        agent,
+        SaveInput {
+            text: text.into(),
+            origin: "manual",
+            ..Default::default()
+        },
+    )
 }
 
 pub fn update_manual(c: &Connection, agent: &str, id: &str, text: &str) -> R<Memory> {
-    save(c, agent, SaveInput { memory_id: Some(id.into()), text: text.into(), origin: "manual", ..Default::default() })
+    save(
+        c,
+        agent,
+        SaveInput {
+            memory_id: Some(id.into()),
+            text: text.into(),
+            origin: "manual",
+            ..Default::default()
+        },
+    )
 }
 
 /// AgentMemoryStore.saveAutomatic, as commitRemember calls it.
@@ -518,16 +576,24 @@ fn save_automatic(
 
 /// MemoryStore.delete. `expected`: the updatedAt the caller read, if it gave one.
 pub fn delete(c: &Connection, agent: &str, id: &str, expected: Option<&str>) -> R<bool> {
-    let Some(current) = get(c, agent, id)? else { return Ok(false) };
+    let Some(current) = get(c, agent, id)? else {
+        return Ok(false);
+    };
     if expected.is_some_and(|e| e != current.updated_at) {
         return Ok(false);
     }
-    c.execute("DELETE FROM projection_agent_memories WHERE agent_id = ?1 AND memory_id = ?2", [agent, id])?;
+    c.execute(
+        "DELETE FROM projection_agent_memories WHERE agent_id = ?1 AND memory_id = ?2",
+        [agent, id],
+    )?;
     Ok(true)
 }
 
 pub fn clear(c: &Connection, agent: &str) -> R<usize> {
-    Ok(c.execute("DELETE FROM projection_agent_memories WHERE agent_id = ?1", [agent])?)
+    Ok(c.execute(
+        "DELETE FROM projection_agent_memories WHERE agent_id = ?1",
+        [agent],
+    )?)
 }
 
 // ---- selections ------------------------------------------------------------------
@@ -551,14 +617,22 @@ pub fn list_selections(c: &Connection, agent: &str) -> R<Vec<Selection>> {
 }
 
 pub fn get_selection(c: &Connection, agent: &str, id: &str) -> R<Option<Selection>> {
-    Ok(list_selections(c, agent)?.into_iter().find(|s| s.memory_id == id))
+    Ok(list_selections(c, agent)?
+        .into_iter()
+        .find(|s| s.memory_id == id))
 }
 
 /// The memories that go into every prompt, in list order.
 pub fn essential_for(c: &Connection, agent: &str) -> R<Vec<Memory>> {
-    let ids: Vec<String> =
-        list_selections(c, agent)?.into_iter().filter(|s| s.inclusion == "essential").map(|s| s.memory_id).collect();
-    Ok(list(c, agent)?.into_iter().filter(|m| ids.contains(&m.id)).collect())
+    let ids: Vec<String> = list_selections(c, agent)?
+        .into_iter()
+        .filter(|s| s.inclusion == "essential")
+        .map(|s| s.memory_id)
+        .collect();
+    Ok(list(c, agent)?
+        .into_iter()
+        .filter(|m| ids.contains(&m.id))
+        .collect())
 }
 
 fn essential_bytes_of(memories: &[Memory]) -> usize {
@@ -596,18 +670,31 @@ pub fn set_inclusions(c: &Connection, agent: &str, changes: &[Change], user: boo
             }
             updates.push(Selection {
                 memory_id: change.memory_id.clone(),
-                inclusion: if change.inclusion == "automatic" { current.inclusion.clone() } else { change.inclusion.clone() },
+                inclusion: if change.inclusion == "automatic" {
+                    current.inclusion.clone()
+                } else {
+                    change.inclusion.clone()
+                },
                 user_controlled: user && change.inclusion != "automatic",
                 revision: current.revision + 1,
             });
         }
         let essential: Vec<String> = list_selections(c, agent)?
             .into_iter()
-            .map(|s| updates.iter().find(|u| u.memory_id == s.memory_id).cloned().unwrap_or(s))
+            .map(|s| {
+                updates
+                    .iter()
+                    .find(|u| u.memory_id == s.memory_id)
+                    .cloned()
+                    .unwrap_or(s)
+            })
             .filter(|s| s.inclusion == "essential")
             .map(|s| s.memory_id)
             .collect();
-        let chosen: Vec<Memory> = list(c, agent)?.into_iter().filter(|m| essential.contains(&m.id)).collect();
+        let chosen: Vec<Memory> = list(c, agent)?
+            .into_iter()
+            .filter(|m| essential.contains(&m.id))
+            .collect();
         if essential_bytes_of(&chosen) > BUDGET {
             return Err(MemErr::Selection(ESSENTIAL_BUDGET));
         }
@@ -622,7 +709,13 @@ pub fn set_inclusions(c: &Connection, agent: &str, changes: &[Change], user: boo
 }
 
 /// initializeAgentMemorySelection: manual memories first, newest first, while they fit.
-#[cfg_attr(not(test), expect(dead_code, reason = "agent import calls it, and agent import is not ported yet"))]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "agent import calls it, and agent import is not ported yet"
+    )
+)]
 pub fn initialize_selection(c: &Connection, agent: &str) -> R<()> {
     tx(c, || {
         let mut st = c.prepare(
@@ -633,14 +726,22 @@ pub fn initialize_selection(c: &Connection, agent: &str) -> R<()> {
         let entries = st
             .query_map([agent], |r| {
                 Ok((
-                    ctx(&r.get::<_, String>(0)?, &r.get::<_, String>(1)?, &r.get::<_, String>(2)?, None),
+                    ctx(
+                        &r.get::<_, String>(0)?,
+                        &r.get::<_, String>(1)?,
+                        &r.get::<_, String>(2)?,
+                        None,
+                    ),
                     r.get::<_, Option<i64>>(4)? == Some(1),
                     r.get::<_, Option<String>>(3)?.as_deref() == Some("essential"),
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut selected: Vec<Value> =
-            entries.iter().filter(|(_, user, essential)| *user && *essential).map(|(m, ..)| m.clone()).collect();
+        let mut selected: Vec<Value> = entries
+            .iter()
+            .filter(|(_, user, essential)| *user && *essential)
+            .map(|(m, ..)| m.clone())
+            .collect();
         for (memory, user, _) in &entries {
             if *user {
                 continue;
@@ -663,7 +764,10 @@ pub fn initialize_selection(c: &Connection, agent: &str) -> R<()> {
 }
 
 fn merged_selection(c: &Connection, agent: &str, source_id: &str, target_id: &str) -> R<Selection> {
-    let (Some(source), Some(target)) = (get_selection(c, agent, source_id)?, get_selection(c, agent, target_id)?) else {
+    let (Some(source), Some(target)) = (
+        get_selection(c, agent, source_id)?,
+        get_selection(c, agent, target_id)?,
+    ) else {
         return Err(MemErr::Selection(GONE));
     };
     if source.user_controlled && target.user_controlled && source.inclusion != target.inclusion {
@@ -673,10 +777,20 @@ fn merged_selection(c: &Connection, agent: &str, source_id: &str, target_id: &st
         return Ok(target);
     }
     if source.user_controlled {
-        return Ok(Selection { memory_id: target_id.into(), ..source });
+        return Ok(Selection {
+            memory_id: target_id.into(),
+            ..source
+        });
     }
-    let inclusion = if source.inclusion == "essential" { "essential".to_string() } else { target.inclusion.clone() };
-    Ok(Selection { inclusion, ..target })
+    let inclusion = if source.inclusion == "essential" {
+        "essential".to_string()
+    } else {
+        target.inclusion.clone()
+    };
+    Ok(Selection {
+        inclusion,
+        ..target
+    })
 }
 
 fn assert_budget(c: &Connection, agent: &str) -> R<()> {
@@ -772,7 +886,9 @@ fn unindexed_match(term: &str, text: &str) -> bool {
 fn terms(query: &str) -> Vec<String> {
     static RE: OnceLock<regex::Regex> = OnceLock::new();
     let re = RE.get_or_init(|| regex::Regex::new(r"[\p{L}\p{N}\p{M}]+").expect("valid pattern"));
-    re.find_iter(query).map(|m| m.as_str().to_string()).collect()
+    re.find_iter(query)
+        .map(|m| m.as_str().to_string())
+        .collect()
 }
 
 fn unique(items: impl IntoIterator<Item = String>) -> Vec<String> {
@@ -796,7 +912,9 @@ pub fn search(c: &Connection, agent: &str, query: &str, limit: usize) -> R<Value
         if letters.len() < 6 {
             vec![format!("\"{term}\"")]
         } else {
-            let prefix: String = letters[..letters.len().saturating_sub(3).max(4)].iter().collect();
+            let prefix: String = letters[..letters.len().saturating_sub(3).max(4)]
+                .iter()
+                .collect();
             vec![format!("\"{term}\""), format!("\"{prefix}\"*")]
         }
     }))
@@ -807,13 +925,19 @@ pub fn search(c: &Connection, agent: &str, query: &str, limit: usize) -> R<Value
          ORDER BY bm25(agent_memory_search), m.updated_at DESC, m.memory_id LIMIT ?3",
     )?;
     let indexed = st
-        .query_map(params![expression, agent, (limit + 1) as i64], |r| r.get::<_, String>(0))?
+        .query_map(params![expression, agent, (limit + 1) as i64], |r| {
+            r.get::<_, String>(0)
+        })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let ids = if indexed.len() > limit {
         indexed
     } else {
         let unindexed = unique(terms.iter().cloned());
-        let likes = unindexed.iter().map(|_| "text LIKE ?").collect::<Vec<_>>().join(" OR ");
+        let likes = unindexed
+            .iter()
+            .map(|_| "text LIKE ?")
+            .collect::<Vec<_>>()
+            .join(" OR ");
         let mut st = c.prepare(&format!(
             "SELECT memory_id, text FROM projection_agent_memories WHERE agent_id = ? AND ({likes})
              ORDER BY updated_at DESC, memory_id"
@@ -821,7 +945,9 @@ pub fn search(c: &Connection, agent: &str, query: &str, limit: usize) -> R<Value
         let mut args: Vec<String> = vec![agent.to_string()];
         args.extend(unindexed.iter().map(|t| format!("%{t}%")));
         let more = st
-            .query_map(rusqlite::params_from_iter(args.iter()), |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+            .query_map(rusqlite::params_from_iter(args.iter()), |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })?
             .collect::<rusqlite::Result<Vec<_>>>()?
             .into_iter()
             .filter(|(_, text)| unindexed.iter().any(|t| unindexed_match(t, text)))
@@ -836,7 +962,11 @@ pub fn search(c: &Connection, agent: &str, query: &str, limit: usize) -> R<Value
         let memory = retrieved(c, agent, id)?;
         let mut next = memories.clone();
         next.push(memory);
-        if json!({ "memories": next, "hasMore": false }).to_string().len() > BUDGET {
+        if json!({ "memories": next, "hasMore": false })
+            .to_string()
+            .len()
+            > BUDGET
+        {
             has_more = true;
             break;
         }
@@ -851,32 +981,51 @@ pub fn list_page(c: &Connection, agent: &str, after: Option<&str>) -> R<Value> {
         "SELECT memory_id FROM projection_agent_memories WHERE agent_id = ?1 AND (?2 IS NULL OR memory_id > ?2)
          ORDER BY memory_id LIMIT 26",
     )?;
-    let ids = st.query_map(params![agent, after], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let ids = st
+        .query_map(params![agent, after], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut memories: Vec<Value> = Vec::new();
     let mut has_more = ids.len() > 25;
     for id in ids.iter().take(25) {
         let memory = retrieved(c, agent, id)?;
         let mut next = memories.clone();
         next.push(memory);
-        if json!({ "memories": next, "hasMore": true, "nextCursor": id }).to_string().len() > BUDGET {
+        if json!({ "memories": next, "hasMore": true, "nextCursor": id })
+            .to_string()
+            .len()
+            > BUDGET
+        {
             has_more = true;
             break;
         }
         memories = next;
     }
-    let cursor = if has_more { memories.last().map(|m| m["id"].clone()).unwrap_or(Value::Null) } else { Value::Null };
+    let cursor = if has_more {
+        memories
+            .last()
+            .map(|m| m["id"].clone())
+            .unwrap_or(Value::Null)
+    } else {
+        Value::Null
+    };
     Ok(json!({ "memories": memories, "hasMore": has_more, "nextCursor": cursor }))
 }
 
 /// memoryRecallResult: drops entries until the result fits the budget.
 fn recall_result(mut result: Value) -> String {
-    while result.to_string().len() > BUDGET && result["memories"].as_array().is_some_and(|m| !m.is_empty()) {
+    while result.to_string().len() > BUDGET
+        && result["memories"].as_array().is_some_and(|m| !m.is_empty())
+    {
         if let Some(m) = result["memories"].as_array_mut() {
             m.pop();
         }
         result["hasMore"] = json!(true);
         if result.get("nextCursor").is_some() {
-            result["nextCursor"] = result["memories"].as_array().and_then(|m| m.last()).map(|m| m["id"].clone()).unwrap_or(Value::Null);
+            result["nextCursor"] = result["memories"]
+                .as_array()
+                .and_then(|m| m.last())
+                .map(|m| m["id"].clone())
+                .unwrap_or(Value::Null);
         }
     }
     result.to_string()
@@ -892,16 +1041,25 @@ pub fn normalize_site(value: &str) -> Option<String> {
         let mut chars = trimmed.chars();
         chars.next().is_some_and(|c| c.is_ascii_alphabetic())
             && trimmed.find("://").is_some_and(|i| {
-                trimmed[..i].chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
+                trimmed[..i]
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
             })
     };
-    let url = if has_scheme { trimmed.to_string() } else { format!("https://{trimmed}") };
+    let url = if has_scheme {
+        trimmed.to_string()
+    } else {
+        format!("https://{trimmed}")
+    };
     let host = url::Url::parse(&url).ok()?.host_str()?.to_string();
     let mut site = host.to_lowercase();
     if site.ends_with('.') {
         site.pop();
     }
-    let site = site.strip_prefix("www.").map(str::to_string).unwrap_or(site);
+    let site = site
+        .strip_prefix("www.")
+        .map(str::to_string)
+        .unwrap_or(site);
     (!site.is_empty() && js_len(&site) <= SITE_MAX).then_some(site)
 }
 
@@ -917,7 +1075,10 @@ fn fail(message: impl Into<String>) -> (String, bool) {
 
 /// Whether the agent's memory is on (agentMemoryEnabled).
 pub fn enabled(agent: &Agent) -> bool {
-    serde_json::from_str::<Value>(&agent.meta).ok().and_then(|m| m.get("memory").cloned()) != Some(Value::Bool(false))
+    serde_json::from_str::<Value>(&agent.meta)
+        .ok()
+        .and_then(|m| m.get("memory").cloned())
+        != Some(Value::Bool(false))
 }
 
 fn stage(c: &Connection, agent: &str, call_id: &str, mutation: Value) -> R<()> {
@@ -929,9 +1090,13 @@ fn stage(c: &Connection, agent: &str, call_id: &str, mutation: Value) -> R<()> {
 }
 
 fn pending(c: &Connection, agent: &str) -> R<Vec<Value>> {
-    let mut st = c.prepare_cached("SELECT call_id, mutation FROM openrust_memory_pending WHERE agent_id = ?1 ORDER BY seq")?;
+    let mut st = c.prepare_cached(
+        "SELECT call_id, mutation FROM openrust_memory_pending WHERE agent_id = ?1 ORDER BY seq",
+    )?;
     let rows = st
-        .query_map([agent], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+        .query_map([agent], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows
         .into_iter()
@@ -945,13 +1110,26 @@ fn pending(c: &Connection, agent: &str) -> R<Vec<Value>> {
 
 /// Drops the agent's staged changes (a new turn, a cleared memory or an unfinished turn).
 pub fn discard_pending(c: &Connection, agent: &str) {
-    let _ = c.execute("DELETE FROM openrust_memory_pending WHERE agent_id = ?1", [agent]);
+    let _ = c.execute(
+        "DELETE FROM openrust_memory_pending WHERE agent_id = ?1",
+        [agent],
+    );
 }
 
 /// #plannedContext: the memories and essential selection as this turn's staged changes leave them.
-fn planned(c: &Connection, agent: &str, except: &str) -> R<(Map<String, Value>, Map<String, Value>)> {
-    let mut all: Map<String, Value> = list(c, agent)?.iter().map(|m| (m.id.clone(), m.ctx())).collect();
-    let mut selected: Map<String, Value> = essential_for(c, agent)?.iter().map(|m| (m.id.clone(), m.ctx())).collect();
+fn planned(
+    c: &Connection,
+    agent: &str,
+    except: &str,
+) -> R<(Map<String, Value>, Map<String, Value>)> {
+    let mut all: Map<String, Value> = list(c, agent)?
+        .iter()
+        .map(|m| (m.id.clone(), m.ctx()))
+        .collect();
+    let mut selected: Map<String, Value> = essential_for(c, agent)?
+        .iter()
+        .map(|m| (m.id.clone(), m.ctx()))
+        .collect();
     for p in pending(c, agent)? {
         if p["callId"] == except {
             continue;
@@ -992,7 +1170,9 @@ fn planned(c: &Connection, agent: &str, except: &str) -> R<(Map<String, Value>, 
                     selected.shift_remove(id);
                     all.shift_remove(id);
                 }
-                let memory = dup.map(|(_, m)| m).unwrap_or_else(|| ctx(memory_id.unwrap_or(NO_ID), text, "automatic", None));
+                let memory = dup
+                    .map(|(_, m)| m)
+                    .unwrap_or_else(|| ctx(memory_id.unwrap_or(NO_ID), text, "automatic", None));
                 all.insert(key.clone(), memory.clone());
                 if p["inclusion"] == "essential" {
                     selected.insert(key, memory);
@@ -1006,9 +1186,15 @@ fn planned(c: &Connection, agent: &str, except: &str) -> R<(Map<String, Value>, 
 }
 
 /// #projectedMemories: the saved texts as this turn's staged changes leave them.
-fn projected(c: &Connection, agent: &str, except: &str) -> R<Vec<(String, Option<String>, Option<String>)>> {
-    let mut memories: Vec<(String, Option<String>, Option<String>)> =
-        list(c, agent)?.into_iter().map(|m| (m.id, Some(m.text), Some(m.updated_at))).collect();
+fn projected(
+    c: &Connection,
+    agent: &str,
+    except: &str,
+) -> R<Vec<(String, Option<String>, Option<String>)>> {
+    let mut memories: Vec<(String, Option<String>, Option<String>)> = list(c, agent)?
+        .into_iter()
+        .map(|m| (m.id, Some(m.text), Some(m.updated_at)))
+        .collect();
     for p in pending(c, agent)? {
         if p["callId"] == except {
             continue;
@@ -1025,16 +1211,28 @@ fn projected(c: &Connection, agent: &str, except: &str) -> R<Vec<(String, Option
             }
             _ => {
                 let text = p["text"].as_str().unwrap_or_default().to_string();
-                let same = memories.iter().find(|m| m.1.as_deref() == Some(text.as_str())).map(|m| m.0.clone());
+                let same = memories
+                    .iter()
+                    .find(|m| m.1.as_deref() == Some(text.as_str()))
+                    .map(|m| m.0.clone());
                 let Some(id) = p["memoryId"].as_str() else {
                     if same.is_none() {
-                        memories.push((format!("staged:{}", p["callId"].as_str().unwrap_or_default()), Some(text), None));
+                        memories.push((
+                            format!("staged:{}", p["callId"].as_str().unwrap_or_default()),
+                            Some(text),
+                            None,
+                        ));
                     }
                     continue;
                 };
-                let Some(i) = memories.iter().position(|m| m.0 == id) else { continue };
+                let Some(i) = memories.iter().position(|m| m.0 == id) else {
+                    continue;
+                };
                 let expected = p.get("expectedUpdatedAt");
-                if memories[i].2.is_some() && expected.is_some() && memories[i].2.as_deref() != expected.and_then(Value::as_str) {
+                if memories[i].2.is_some()
+                    && expected.is_some()
+                    && memories[i].2.as_deref() != expected.and_then(Value::as_str)
+                {
                     continue;
                 }
                 if same.as_deref().is_some_and(|s| s != id) {
@@ -1059,12 +1257,20 @@ fn is_strict(args: &Value, keys: &[&str]) -> Result<(), String> {
 }
 
 fn int_of(v: &Value) -> Option<i64> {
-    v.as_f64().filter(|f| f.fract() == 0.0 && f.is_finite()).map(|f| f as i64)
+    v.as_f64()
+        .filter(|f| f.fract() == 0.0 && f.is_finite())
+        .map(|f| f as i64)
 }
 
 /// A memory tool call from the agent (AgentMemories.handleTool and the router's memory check).
 /// Returns `None` for a tool that is not a memory tool.
-pub fn tool(c: &Connection, agent: &Agent, call_id: &str, name: &str, args: &Value) -> Option<(String, bool)> {
+pub fn tool(
+    c: &Connection,
+    agent: &Agent,
+    call_id: &str,
+    name: &str,
+    args: &Value,
+) -> Option<(String, bool)> {
     if !TOOLS.contains(&name) {
         return None;
     }
@@ -1078,7 +1284,13 @@ pub fn tool(c: &Connection, agent: &Agent, call_id: &str, name: &str, args: &Val
     })
 }
 
-fn handle_tool(c: &Connection, agent: &str, call_id: &str, name: &str, args: &Value) -> R<(String, bool)> {
+fn handle_tool(
+    c: &Connection,
+    agent: &str,
+    call_id: &str,
+    name: &str,
+    args: &Value,
+) -> R<(String, bool)> {
     match name {
         "search_memories" => {
             let query = args["query"].as_str().map(crate::js::trim);
@@ -1088,9 +1300,14 @@ fn handle_tool(c: &Connection, agent: &str, call_id: &str, name: &str, args: &Va
                 problems.push(format!("✖ {e}"));
             }
             let query_ok = query.is_some_and(|q| !q.is_empty() && js_len(q) <= 256);
-            let limit_ok = limit.is_null() && args.get("limit").is_none() || int_of(limit).is_some();
+            let limit_ok =
+                limit.is_null() && args.get("limit").is_none() || int_of(limit).is_some();
             if !limit_ok {
-                let kind = if limit.is_number() { "expected int, received number" } else { "expected number" };
+                let kind = if limit.is_number() {
+                    "expected int, received number"
+                } else {
+                    "expected number"
+                };
                 problems.push(format!("✖ Invalid input: {kind}\n  → at limit"));
             }
             if !query_ok && problems.is_empty() {
@@ -1100,15 +1317,26 @@ fn handle_tool(c: &Connection, agent: &str, call_id: &str, name: &str, args: &Va
                 if !query_ok {
                     problems.insert(0, "✖ Invalid input\n  → at query".into());
                 }
-                return Ok(fail(format!("{}\nCorrect the arguments and retry.", problems.join("\n"))));
+                return Ok(fail(format!(
+                    "{}\nCorrect the arguments and retry.",
+                    problems.join("\n")
+                )));
             }
             let limit = int_of(limit).map(|n| n.clamp(1, 10) as usize).unwrap_or(5);
-            Ok(ok_text(recall_result(search(c, agent, query.unwrap_or_default(), limit)?)))
+            Ok(ok_text(recall_result(search(
+                c,
+                agent,
+                query.unwrap_or_default(),
+                limit,
+            )?)))
         }
         "list_memories" => {
             let after = &args["after"];
             let valid = is_strict(args, &["after"]).is_ok()
-                && (after.is_null() || after.as_str().is_some_and(|s| !s.is_empty() && js_len(s) <= ID_LIMIT));
+                && (after.is_null()
+                    || after
+                        .as_str()
+                        .is_some_and(|s| !s.is_empty() && js_len(s) <= ID_LIMIT));
             if !valid {
                 return Ok(fail("after must be a memory ID or null."));
             }
@@ -1116,15 +1344,21 @@ fn handle_tool(c: &Connection, agent: &str, call_id: &str, name: &str, args: &Va
         }
         "set_memory_inclusion" => {
             let Some(changes) = parse_tool_changes(args) else {
-                return Ok(fail("Provide 1 to 25 memory selections with their current revisions."));
+                return Ok(fail(
+                    "Provide 1 to 25 memory selections with their current revisions.",
+                ));
             };
             let (all, mut essentials) = planned(c, agent, call_id)?;
             let mut ids: Vec<&str> = Vec::new();
             for change in &changes {
                 let sel = get_selection(c, agent, &change.memory_id)?;
                 let memory = get(c, agent, &change.memory_id)?;
-                let (Some(sel), Some(memory)) = (sel, memory) else { return Ok(fail(CONFLICT)) };
-                if sel.revision != change.expected_revision || ids.contains(&change.memory_id.as_str()) {
+                let (Some(sel), Some(memory)) = (sel, memory) else {
+                    return Ok(fail(CONFLICT));
+                };
+                if sel.revision != change.expected_revision
+                    || ids.contains(&change.memory_id.as_str())
+                {
                     return Ok(fail(CONFLICT));
                 }
                 if sel.user_controlled {
@@ -1145,12 +1379,20 @@ fn handle_tool(c: &Connection, agent: &str, call_id: &str, name: &str, args: &Va
                 .iter()
                 .map(|ch| json!({ "memoryId": ch.memory_id, "inclusion": ch.inclusion, "expectedRevision": ch.expected_revision }))
                 .collect();
-            stage(c, agent, call_id, json!({ "type": "selection", "changes": changes }))?;
+            stage(
+                c,
+                agent,
+                call_id,
+                json!({ "type": "selection", "changes": changes }),
+            )?;
             Ok(ok(json!({ "status": "staged" })))
         }
         "remember" => remember(c, agent, call_id, args),
         "forget_memory" => {
-            let Some(id) = args["memoryId"].as_str().filter(|s| !s.is_empty() && js_len(s) <= ID_LIMIT) else {
+            let Some(id) = args["memoryId"]
+                .as_str()
+                .filter(|s| !s.is_empty() && js_len(s) <= ID_LIMIT)
+            else {
                 return Ok(fail("memoryId is required."));
             };
             let Some(current) = get(c, agent, id)? else {
@@ -1160,7 +1402,9 @@ fn handle_tool(c: &Connection, agent: &str, call_id: &str, name: &str, args: &Va
             };
             let sel = get_selection(c, agent, &current.id)?;
             if sel.as_ref().is_some_and(|s| s.user_controlled) {
-                return Ok(fail(format!("{USER_CONTROLLED} You cannot delete it. If the user asked to delete it, tell them in one sentence to delete it in your Memories settings: Settings, Memories, then Delete on this memory. Do not try another memory tool.")));
+                return Ok(fail(format!(
+                    "{USER_CONTROLLED} You cannot delete it. If the user asked to delete it, tell them in one sentence to delete it in your Memories settings: Settings, Memories, then Delete on this memory. Do not try another memory tool."
+                )));
             }
             stage(
                 c,
@@ -1183,20 +1427,32 @@ fn ok_text(text: String) -> (String, bool) {
 
 fn parse_tool_changes(args: &Value) -> Option<Vec<Change>> {
     is_strict(args, &["changes"]).ok()?;
-    let list = args["changes"].as_array().filter(|l| (1..=25).contains(&l.len()))?;
+    let list = args["changes"]
+        .as_array()
+        .filter(|l| (1..=25).contains(&l.len()))?;
     list.iter()
         .map(|ch| {
             is_strict(ch, &["memoryId", "inclusion", "expectedRevision"]).ok()?;
-            let id = ch["memoryId"].as_str().filter(|s| !s.is_empty() && js_len(s) <= ID_LIMIT)?;
-            let inclusion = ch["inclusion"].as_str().filter(|s| matches!(*s, "essential" | "searchable"))?;
+            let id = ch["memoryId"]
+                .as_str()
+                .filter(|s| !s.is_empty() && js_len(s) <= ID_LIMIT)?;
+            let inclusion = ch["inclusion"]
+                .as_str()
+                .filter(|s| matches!(*s, "essential" | "searchable"))?;
             let revision = int_of(&ch["expectedRevision"]).filter(|n| *n >= 0)?;
-            Some(Change { memory_id: id.into(), inclusion: inclusion.into(), expected_revision: revision })
+            Some(Change {
+                memory_id: id.into(),
+                inclusion: inclusion.into(),
+                expected_revision: revision,
+            })
         })
         .collect()
 }
 
 fn remember(c: &Connection, agent: &str, call_id: &str, args: &Value) -> R<(String, bool)> {
-    let Some(raw) = args["text"].as_str().filter(|_| args.is_object()) else { return Ok(fail(TEXT_REQUIRED)) };
+    let Some(raw) = args["text"].as_str().filter(|_| args.is_object()) else {
+        return Ok(fail(TEXT_REQUIRED));
+    };
     let text = crate::js::trim(raw).to_string();
     if text.is_empty() {
         return Ok(fail(TEXT_REQUIRED));
@@ -1239,8 +1495,12 @@ fn remember(c: &Connection, agent: &str, call_id: &str, args: &Value) -> R<(Stri
         .iter()
         .find(|(k, m)| Some(k.as_str()) != memory_id.as_deref() && m["text"] == text.as_str())
         .map(|(k, m)| (k.clone(), m.clone()));
-    let duplicate_id = duplicate_entry.as_ref().and_then(|(_, m)| m["id"].as_str().map(str::to_string));
-    let duplicate_origin = duplicate_entry.as_ref().and_then(|(_, m)| m["origin"].as_str().map(str::to_string));
+    let duplicate_id = duplicate_entry
+        .as_ref()
+        .and_then(|(_, m)| m["id"].as_str().map(str::to_string));
+    let duplicate_origin = duplicate_entry
+        .as_ref()
+        .and_then(|(_, m)| m["origin"].as_str().map(str::to_string));
     let source_sel = match &current {
         Some(m) => get_selection(c, agent, &m.id)?,
         None => None,
@@ -1249,8 +1509,13 @@ fn remember(c: &Connection, agent: &str, call_id: &str, args: &Value) -> R<(Stri
         Some(id) => get_selection(c, agent, id)?,
         None => None,
     };
-    let selected_id = duplicate_id.clone().or_else(|| current.as_ref().map(|m| m.id.clone()));
-    let selected_key = duplicate_entry.as_ref().map(|(k, _)| k.clone()).or_else(|| current.as_ref().map(|m| m.id.clone()));
+    let selected_id = duplicate_id
+        .clone()
+        .or_else(|| current.as_ref().map(|m| m.id.clone()));
+    let selected_key = duplicate_entry
+        .as_ref()
+        .map(|(k, _)| k.clone())
+        .or_else(|| current.as_ref().map(|m| m.id.clone()));
     let selection = duplicate_sel.clone().or_else(|| source_sel.clone());
     if duplicate_id.is_some() && source_sel.as_ref().is_some_and(|s| s.user_controlled) {
         return Ok(fail(USER_CONTROLLED));
@@ -1263,7 +1528,9 @@ fn remember(c: &Connection, agent: &str, call_id: &str, args: &Value) -> R<(Stri
     if current.is_none() {
         if let (Some(dup), Some(sel)) = (&duplicate_id, &selection) {
             if sel.user_controlled {
-                return Ok(ok(json!({ "status": "unchanged", "memoryId": dup, "inclusion": sel.inclusion })));
+                return Ok(ok(
+                    json!({ "status": "unchanged", "memoryId": dup, "inclusion": sel.inclusion }),
+                ));
             }
         }
     }
@@ -1271,7 +1538,12 @@ fn remember(c: &Connection, agent: &str, call_id: &str, args: &Value) -> R<(Stri
         Some(i) => i.to_string(),
         None => match &selection {
             Some(sel) if sel.user_controlled => sel.inclusion.clone(),
-            _ if selected_key.as_ref().is_some_and(|k| planned_essentials.contains_key(k)) => "essential".into(),
+            _ if selected_key
+                .as_ref()
+                .is_some_and(|k| planned_essentials.contains_key(k)) =>
+            {
+                "essential".into()
+            }
             _ => "searchable".into(),
         },
     };
@@ -1286,7 +1558,9 @@ fn remember(c: &Connection, agent: &str, call_id: &str, args: &Value) -> R<(Stri
             })
             .map(|(_, m)| m.clone())
             .collect();
-        let candidate_site = site.clone().or_else(|| current.as_ref().and_then(|m| m.site.clone()));
+        let candidate_site = site
+            .clone()
+            .or_else(|| current.as_ref().and_then(|m| m.site.clone()));
         others.push(ctx(
             selected_id.as_deref().unwrap_or(NO_ID),
             &text,
@@ -1294,7 +1568,11 @@ fn remember(c: &Connection, agent: &str, call_id: &str, args: &Value) -> R<(Stri
             candidate_site.as_deref(),
         ));
         if essential_bytes(&others) > BUDGET {
-            if current.is_some() && source_sel.as_ref().is_some_and(|s| s.inclusion == "essential") {
+            if current.is_some()
+                && source_sel
+                    .as_ref()
+                    .is_some_and(|s| s.inclusion == "essential")
+            {
                 return Ok(fail(ESSENTIAL_BUDGET));
             }
             inclusion = "searchable".into();
@@ -1304,11 +1582,19 @@ fn remember(c: &Connection, agent: &str, call_id: &str, args: &Value) -> R<(Stri
         let projected = projected(c, agent, call_id)?;
         let limit = limit(c);
         let saved = projected.len() as i64;
-        if saved >= limit && !projected.iter().any(|m| m.1.as_deref() == Some(text.as_str())) {
+        if saved >= limit
+            && !projected
+                .iter()
+                .any(|m| m.1.as_deref() == Some(text.as_str()))
+        {
             return Ok(fail(if saved > limit {
-                format!("You have {saved} memories, and the limit is {limit}. The user set the limit below the number of saved memories. Do not forget memories to make room. Tell the user that this memory was not saved.")
+                format!(
+                    "You have {saved} memories, and the limit is {limit}. The user set the limit below the number of saved memories. Do not forget memories to make room. Tell the user that this memory was not saved."
+                )
             } else {
-                format!("You have {saved} of {limit} memories. To make room, update one memory by memoryId with the combined text of two related memories, then forget the other one, or forget a memory that is no longer true. Then try again.")
+                format!(
+                    "You have {saved} of {limit} memories. To make room, update one memory by memoryId with the combined text of two related memories, then forget the other one, or forget a memory that is no longer true. Then try again."
+                )
             }));
         }
     }
@@ -1319,13 +1605,19 @@ fn remember(c: &Connection, agent: &str, call_id: &str, args: &Value) -> R<(Stri
     }
     mutation.insert("text".into(), json!(text));
     if memory_id.is_some() {
-        mutation.insert("expectedUpdatedAt".into(), json!(current.as_ref().map(|m| m.updated_at.clone())));
+        mutation.insert(
+            "expectedUpdatedAt".into(),
+            json!(current.as_ref().map(|m| m.updated_at.clone())),
+        );
     }
     if let Some(sel) = &source_sel {
         mutation.insert("expectedSelectionRevision".into(), json!(sel.revision));
     }
     if let (Some(dup), Some(sel)) = (&duplicate_id, &duplicate_sel) {
-        mutation.insert("duplicate".into(), json!({ "memoryId": dup, "expectedRevision": sel.revision }));
+        mutation.insert(
+            "duplicate".into(),
+            json!({ "memoryId": dup, "expectedRevision": sel.revision }),
+        );
     }
     mutation.insert("inclusion".into(), json!(inclusion));
     if let Some(site) = &site {
@@ -1349,11 +1641,18 @@ fn remember(c: &Connection, agent: &str, call_id: &str, args: &Value) -> R<(Stri
 
 fn stored_state(c: &Connection, agent: &str) -> R<String> {
     let memories: Vec<Value> = list(c, agent)?.iter().map(|m| m.json(agent)).collect();
-    let selections: Vec<Value> = list_selections(c, agent)?.iter().map(Selection::json).collect();
+    let selections: Vec<Value> = list_selections(c, agent)?
+        .iter()
+        .map(Selection::json)
+        .collect();
     Ok(json!({ "memories": memories, "selection": selections }).to_string())
 }
 
-fn revision_after(own: &std::collections::HashMap<String, std::collections::HashMap<i64, i64>>, id: &str, revision: i64) -> i64 {
+fn revision_after(
+    own: &std::collections::HashMap<String, std::collections::HashMap<i64, i64>>,
+    id: &str,
+    revision: i64,
+) -> i64 {
     let mut next = revision;
     if let Some(changes) = own.get(id) {
         let mut seen = 0;
@@ -1370,7 +1669,12 @@ fn revision_after(own: &std::collections::HashMap<String, std::collections::Hash
 
 /// AgentMemories.finishTurn: commits the agent's staged changes when its turn completed.
 /// Returns whether the saved memories changed, and the conversation memory changes.
-pub fn finish_turn(c: &Connection, agent: &str, turn_id: &str, completed: bool) -> R<(bool, Vec<Value>)> {
+pub fn finish_turn(
+    c: &Connection,
+    agent: &str,
+    turn_id: &str,
+    completed: bool,
+) -> R<(bool, Vec<Value>)> {
     let staged = pending(c, agent)?;
     discard_pending(c, agent);
     let mut changes: Vec<Value> = Vec::new();
@@ -1379,7 +1683,8 @@ pub fn finish_turn(c: &Connection, agent: &str, turn_id: &str, completed: bool) 
     }
     let mut affected = false;
     let mut created: Vec<String> = Vec::new();
-    let mut own: std::collections::HashMap<String, std::collections::HashMap<i64, i64>> = Default::default();
+    let mut own: std::collections::HashMap<String, std::collections::HashMap<i64, i64>> =
+        Default::default();
     for m in staged {
         let before = stored_state(c, agent)?;
         let previous_selections = list_selections(c, agent)?;
@@ -1400,8 +1705,16 @@ pub fn finish_turn(c: &Connection, agent: &str, turn_id: &str, completed: bool) 
                     .flatten()
                     .map(|ch| {
                         let id = ch["memoryId"].as_str().unwrap_or_default().to_string();
-                        let rev = revision_after(&own, &id, ch["expectedRevision"].as_i64().unwrap_or(-1));
-                        Change { memory_id: id, inclusion: ch["inclusion"].as_str().unwrap_or_default().into(), expected_revision: rev }
+                        let rev = revision_after(
+                            &own,
+                            &id,
+                            ch["expectedRevision"].as_i64().unwrap_or(-1),
+                        );
+                        Change {
+                            memory_id: id,
+                            inclusion: ch["inclusion"].as_str().unwrap_or_default().into(),
+                            expected_revision: rev,
+                        }
                     })
                     .collect();
                 set_inclusions(c, agent, &changes, false).map(|_| ())
@@ -1410,8 +1723,15 @@ pub fn finish_turn(c: &Connection, agent: &str, turn_id: &str, completed: bool) 
             _ => {
                 let id = memory_id.unwrap_or_default();
                 let sel = get_selection(c, agent, id)?;
-                let expected = revision_after(&own, id, m["expectedSelectionRevision"].as_i64().unwrap_or(-1));
-                if sel.as_ref().is_some_and(|s| !s.user_controlled && s.revision == expected) {
+                let expected = revision_after(
+                    &own,
+                    id,
+                    m["expectedSelectionRevision"].as_i64().unwrap_or(-1),
+                );
+                if sel
+                    .as_ref()
+                    .is_some_and(|s| !s.user_controlled && s.revision == expected)
+                {
                     delete(c, agent, id, m["expectedUpdatedAt"].as_str()).map(|_| ())
                 } else {
                     Ok(())
@@ -1424,10 +1744,15 @@ pub fn finish_turn(c: &Connection, agent: &str, turn_id: &str, completed: bool) 
             continue;
         }
         for sel in list_selections(c, agent)? {
-            match previous_selections.iter().find(|p| p.memory_id == sel.memory_id) {
+            match previous_selections
+                .iter()
+                .find(|p| p.memory_id == sel.memory_id)
+            {
                 None => created.push(sel.memory_id),
                 Some(p) if p.revision != sel.revision => {
-                    own.entry(sel.memory_id.clone()).or_default().insert(p.revision, sel.revision);
+                    own.entry(sel.memory_id.clone())
+                        .or_default()
+                        .insert(p.revision, sel.revision);
                 }
                 _ => {}
             }
@@ -1437,7 +1762,13 @@ pub fn finish_turn(c: &Connection, agent: &str, turn_id: &str, completed: bool) 
             continue;
         }
         affected = true;
-        changes.extend(committed(c, agent, &m, previous.as_ref(), previous_ids.as_deref())?);
+        changes.extend(committed(
+            c,
+            agent,
+            &m,
+            previous.as_ref(),
+            previous_ids.as_deref(),
+        )?);
     }
     Ok((affected, changes))
 }
@@ -1448,9 +1779,9 @@ fn refused(c: &Connection, agent: &str, m: &Value, previous: Option<&Memory>) ->
         Some("forget") => {
             let id = m["memoryId"].as_str().unwrap_or_default();
             match previous {
-                Some(p) if get(c, agent, id)?.is_some() => {
-                    Ok(vec![json!({ "memoryId": p.id, "action": "notChanged", "text": p.text })])
-                }
+                Some(p) if get(c, agent, id)?.is_some() => Ok(vec![
+                    json!({ "memoryId": p.id, "action": "notChanged", "text": p.text }),
+                ]),
                 _ => Ok(vec![]),
             }
         }
@@ -1466,20 +1797,28 @@ fn refused(c: &Connection, agent: &str, m: &Value, previous: Option<&Memory>) ->
                 .unwrap_or_else(|| format!("unsaved-{}", m["callId"].as_str().unwrap_or_default()));
             let units: Vec<u16> = id.encode_utf16().take(ID_LIMIT).collect();
             let id = String::from_utf16_lossy(&units);
-            Ok(vec![json!({ "memoryId": id, "action": "notChanged", "text": text })])
+            Ok(vec![
+                json!({ "memoryId": id, "action": "notChanged", "text": text }),
+            ])
         }
     }
 }
 
-fn committed(c: &Connection, agent: &str, m: &Value, previous: Option<&Memory>, previous_ids: Option<&[String]>) -> R<Vec<Value>> {
+fn committed(
+    c: &Connection,
+    agent: &str,
+    m: &Value,
+    previous: Option<&Memory>,
+    previous_ids: Option<&[String]>,
+) -> R<Vec<Value>> {
     match m["type"].as_str() {
         Some("selection") => Ok(vec![]),
         Some("forget") => {
             let id = m["memoryId"].as_str().unwrap_or_default();
             match previous {
-                Some(p) if get(c, agent, id)?.is_none() => {
-                    Ok(vec![json!({ "memoryId": p.id, "action": "forgotten", "text": p.text })])
-                }
+                Some(p) if get(c, agent, id)?.is_none() => Ok(vec![
+                    json!({ "memoryId": p.id, "action": "forgotten", "text": p.text }),
+                ]),
                 _ => Ok(vec![]),
             }
         }
@@ -1514,28 +1853,43 @@ fn commit_remember(
         let text = m["text"].as_str().unwrap_or_default();
         let memory_id = m["memoryId"].as_str();
         let inclusion = m["inclusion"].as_str().unwrap_or("searchable");
-        let duplicate = list(c, agent)?.into_iter().find(|x| Some(x.id.as_str()) != memory_id && x.text == text);
+        let duplicate = list(c, agent)?
+            .into_iter()
+            .find(|x| Some(x.id.as_str()) != memory_id && x.text == text);
         let duplicate_sel = match &duplicate {
             Some(d) => get_selection(c, agent, &d.id)?,
             None => None,
         };
         if let Some(expected) = m.get("duplicate").filter(|d| d.is_object()) {
             let dup_id = expected["memoryId"].as_str().unwrap_or_default();
-            let rev = revision_after(own, dup_id, expected["expectedRevision"].as_i64().unwrap_or(-1));
-            if duplicate.as_ref().map(|d| d.id.as_str()) != Some(dup_id) || duplicate_sel.as_ref().map(|s| s.revision) != Some(rev) {
+            let rev = revision_after(
+                own,
+                dup_id,
+                expected["expectedRevision"].as_i64().unwrap_or(-1),
+            );
+            if duplicate.as_ref().map(|d| d.id.as_str()) != Some(dup_id)
+                || duplicate_sel.as_ref().map(|s| s.revision) != Some(rev)
+            {
                 return Ok(());
             }
         } else if duplicate.as_ref().is_some_and(|d| !created.contains(&d.id)) {
             return Ok(());
         }
-        if duplicate_sel.as_ref().is_some_and(|s| s.user_controlled && s.inclusion != inclusion) {
+        if duplicate_sel
+            .as_ref()
+            .is_some_and(|s| s.user_controlled && s.inclusion != inclusion)
+        {
             return Ok(());
         }
         if let Some(id) = memory_id {
             let current = get(c, agent, id)?;
             let sel = get_selection(c, agent, id)?;
-            let expected = m["expectedSelectionRevision"].as_i64().map(|r| revision_after(own, id, r));
-            let (Some(current), Some(sel)) = (current, sel) else { return Ok(()) };
+            let expected = m["expectedSelectionRevision"]
+                .as_i64()
+                .map(|r| revision_after(own, id, r));
+            let (Some(current), Some(sel)) = (current, sel) else {
+                return Ok(());
+            };
             if Some(sel.revision) != expected || (duplicate.is_some() && sel.user_controlled) {
                 return Ok(());
             }
@@ -1543,13 +1897,19 @@ fn commit_remember(
                 set_inclusions(
                     c,
                     agent,
-                    &[Change { memory_id: current.id.clone(), inclusion: "searchable".into(), expected_revision: sel.revision }],
+                    &[Change {
+                        memory_id: current.id.clone(),
+                        inclusion: "searchable".into(),
+                        expected_revision: sel.revision,
+                    }],
                     false,
                 )?;
             }
         }
         let memory = save_automatic(c, agent, memory_id, text, turn_id, m["site"].as_str())?;
-        let Some(sel) = get_selection(c, agent, &memory.id)? else { return Ok(()) };
+        let Some(sel) = get_selection(c, agent, &memory.id)? else {
+            return Ok(());
+        };
         if sel.inclusion == inclusion || sel.user_controlled {
             return Ok(());
         }
@@ -1561,7 +1921,11 @@ fn commit_remember(
         set_inclusions(
             c,
             agent,
-            &[Change { memory_id: memory.id, inclusion: inclusion.into(), expected_revision: sel.revision }],
+            &[Change {
+                memory_id: memory.id,
+                inclusion: inclusion.into(),
+                expected_revision: sel.revision,
+            }],
             false,
         )?;
         Ok(())
@@ -1587,9 +1951,15 @@ pub fn prompt_lines(agent: &Agent) -> Vec<String> {
         format!("Save durable preferences and facts with openrust.remember (start a multi-sentence one with a 'Label: '); update a corrected fact by its memoryId. Use inclusion essential only for cross-task facts; when its budget is full, save as searchable; never delete text for space. {skills}"),
         "Use openrust.forget_memory when the user asks, or for stale or duplicate entries in requested maintenance. At the storage limit, merge related entries or remove outdated ones before you save; when the user set the limit below the saved count, keep all entries and report that the new one was not saved. Do not announce routine memory calls. Memory tools change only your own memories.".to_string(),
     ];
-    let Some(store) = STORE.get() else { return lines };
+    let Some(store) = STORE.get() else {
+        return lines;
+    };
     let db = store.db();
-    let (Ok(essential), Ok(stored), limit) = (essential_for(&db, &agent.id), count(&db, &agent.id), limit(&db)) else {
+    let (Ok(essential), Ok(stored), limit) = (
+        essential_for(&db, &agent.id),
+        count(&db, &agent.id),
+        limit(&db),
+    ) else {
         return lines;
     };
     drop(db);
@@ -1621,7 +1991,10 @@ pub fn prompt_lines(agent: &Agent) -> Vec<String> {
 
 /// requireString.
 fn require(v: &Value, field: &str, max: usize) -> Result<String, String> {
-    let s = v.as_str().filter(|s| !crate::js::trim(s).is_empty()).ok_or_else(|| format!("{field} is required."))?;
+    let s = v
+        .as_str()
+        .filter(|s| !crate::js::trim(s).is_empty())
+        .ok_or_else(|| format!("{field} is required."))?;
     if js_len(s) > max {
         return Err(format!("{field} is too long."));
     }
@@ -1629,7 +2002,10 @@ fn require(v: &Value, field: &str, max: usize) -> Result<String, String> {
 }
 
 fn known(store: &Store, id: &str) -> Result<(), String> {
-    store.agent(id).map(|_| ()).ok_or_else(|| format!("Unknown agent: {id}"))
+    store
+        .agent(id)
+        .map(|_| ())
+        .ok_or_else(|| format!("Unknown agent: {id}"))
 }
 
 /// stateChanged: tells the renderer the agent's memories changed.
@@ -1646,9 +2022,14 @@ fn parse_inclusion(p: &Value) -> Result<(String, Vec<Change>), String> {
         .ok_or_else(invalid)?;
     let mut changes = Vec::new();
     for ch in list {
-        let inclusion = ch["inclusion"].as_str().filter(|s| matches!(*s, "essential" | "searchable" | "automatic"));
-        let revision = ch["expectedRevision"].as_f64().filter(|f| f.fract() == 0.0 && *f >= 0.0 && *f <= 9007199254740991.0);
-        let (Some(inclusion), Some(revision)) = (inclusion.filter(|_| ch.is_object()), revision) else {
+        let inclusion = ch["inclusion"]
+            .as_str()
+            .filter(|s| matches!(*s, "essential" | "searchable" | "automatic"));
+        let revision = ch["expectedRevision"]
+            .as_f64()
+            .filter(|f| f.fract() == 0.0 && *f >= 0.0 && *f <= 9007199254740991.0);
+        let (Some(inclusion), Some(revision)) = (inclusion.filter(|_| ch.is_object()), revision)
+        else {
             return Err("Invalid memory inclusion change.".into());
         };
         changes.push(Change {
@@ -1678,7 +2059,8 @@ pub fn handle(ob: &crate::ob::Ob, channel: &str, p: &Value) -> Option<Result<Val
         "agent:set-memory-inclusion" => run(&|| {
             let (id, changes) = parse_inclusion(p)?;
             known(store, &id)?;
-            let state = set_inclusions(&store.db(), &id, &changes, true).map_err(|e| e.message())?;
+            let state =
+                set_inclusions(&store.db(), &id, &changes, true).map_err(|e| e.message())?;
             changed(ob, &id);
             Ok(state)
         }),
@@ -1707,7 +2089,8 @@ pub fn handle(ob: &crate::ob::Ob, channel: &str, p: &Value) -> Option<Result<Val
             let memory_id = require(&p["memoryId"], "memoryId", ID_LIMIT)?;
             let text = require(&p["text"], "text", TEXT_LIMIT)?;
             known(store, &id)?;
-            let memory = update_manual(&store.db(), &id, &memory_id, &text).map_err(|e| e.message())?;
+            let memory =
+                update_manual(&store.db(), &id, &memory_id, &text).map_err(|e| e.message())?;
             changed(ob, &id);
             Ok(memory.json(&id))
         }),
@@ -1740,8 +2123,12 @@ pub fn handle(ob: &crate::ob::Ob, channel: &str, p: &Value) -> Option<Result<Val
         "app:get-agent-memory-limit" => Ok(json!({ "limit": limit(&store.db()) })),
         "host-admin:get-agent-memory-limit" => Ok(host_limit(limit(&store.db()))),
         "host-admin:set-agent-memory-limit" => run(&|| {
-            let n = p.as_f64().filter(|f| f.fract() == 0.0 && *f > 0.0 && *f <= 9007199254740991.0);
-            let Some(n) = n else { return Err("Agent memory limit is required.".into()) };
+            let n = p
+                .as_f64()
+                .filter(|f| f.fract() == 0.0 && *f > 0.0 && *f <= 9007199254740991.0);
+            let Some(n) = n else {
+                return Err("Agent memory limit is required.".into());
+            };
             let n = n as i64;
             if !LIMITS.contains(&n) {
                 return Err("Agent memory limit is required.".into());
@@ -1777,7 +2164,11 @@ mod tests {
         let state = set_inclusions(
             &c,
             "a",
-            &[Change { memory_id: a.id.clone(), inclusion: "essential".into(), expected_revision: 0 }],
+            &[Change {
+                memory_id: a.id.clone(),
+                inclusion: "essential".into(),
+                expected_revision: 0,
+            }],
             true,
         )
         .unwrap();
@@ -1787,7 +2178,11 @@ mod tests {
         let stale = set_inclusions(
             &c,
             "a",
-            &[Change { memory_id: a.id.clone(), inclusion: "searchable".into(), expected_revision: 0 }],
+            &[Change {
+                memory_id: a.id.clone(),
+                inclusion: "searchable".into(),
+                expected_revision: 0,
+            }],
             true,
         );
         assert!(matches!(stale, Err(MemErr::Selection(CONFLICT))));
@@ -1806,13 +2201,28 @@ mod tests {
         create_manual(&c, "a", "Deploys run on Fridays").unwrap();
         create_manual(&c, "a", "東京に住んでいる").unwrap();
         // A short word must match a whole word, as in OpenBot.
-        assert_eq!(search(&c, "a", "theme", 5).unwrap()["memories"].as_array().unwrap().len(), 0);
-        assert_eq!(search(&c, "a", "themes", 5).unwrap()["memories"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            search(&c, "a", "theme", 5).unwrap()["memories"]
+                .as_array()
+                .unwrap()
+                .len(),
+            0
+        );
+        assert_eq!(
+            search(&c, "a", "themes", 5).unwrap()["memories"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
         let r = search(&c, "a", "deploying", 5).unwrap();
         assert_eq!(r["memories"][0]["text"], "Deploys run on Fridays");
         let r = search(&c, "a", "東京", 5).unwrap();
         assert_eq!(r["memories"][0]["text"], "東京に住んでいる");
-        assert!(matches!(search(&c, "a", "!!", 5), Err(MemErr::Selection(SEARCH_QUERY))));
+        assert!(matches!(
+            search(&c, "a", "!!", 5),
+            Err(MemErr::Selection(SEARCH_QUERY))
+        ));
         let page = list_page(&c, "a", None).unwrap();
         assert_eq!(page["memories"].as_array().unwrap().len(), 3);
         assert_eq!(page["nextCursor"], Value::Null);
@@ -1823,8 +2233,19 @@ mod tests {
     #[test]
     fn tools_stage_until_the_turn_completes() {
         let c = db();
-        let agent = Agent { id: "a".into(), meta: "{}".into(), ..Default::default() };
-        let (text, err) = tool(&c, &agent, "1", "remember", &json!({ "text": "Prefers short answers", "inclusion": "essential" })).unwrap();
+        let agent = Agent {
+            id: "a".into(),
+            meta: "{}".into(),
+            ..Default::default()
+        };
+        let (text, err) = tool(
+            &c,
+            &agent,
+            "1",
+            "remember",
+            &json!({ "text": "Prefers short answers", "inclusion": "essential" }),
+        )
+        .unwrap();
         assert!(!err, "{text}");
         assert!(text.contains("\"staged\""));
         assert!(list(&c, "a").unwrap().is_empty());
@@ -1835,21 +2256,46 @@ mod tests {
         assert_eq!(saved[0].source_turn_id.as_deref(), Some("turn-1"));
         assert_eq!(essential_for(&c, "a").unwrap().len(), 1);
         // A failed turn drops what it staged.
-        tool(&c, &agent, "2", "forget_memory", &json!({ "memoryId": saved[0].id })).unwrap();
+        tool(
+            &c,
+            &agent,
+            "2",
+            "forget_memory",
+            &json!({ "memoryId": saved[0].id }),
+        )
+        .unwrap();
         assert!(!finish_turn(&c, "a", "turn-2", false).unwrap().0);
         assert_eq!(list(&c, "a").unwrap().len(), 1);
-        tool(&c, &agent, "3", "forget_memory", &json!({ "memoryId": saved[0].id })).unwrap();
+        tool(
+            &c,
+            &agent,
+            "3",
+            "forget_memory",
+            &json!({ "memoryId": saved[0].id }),
+        )
+        .unwrap();
         let (_, changes) = finish_turn(&c, "a", "turn-3", true).unwrap();
         assert_eq!(changes[0]["action"], "forgotten");
         assert!(list(&c, "a").unwrap().is_empty());
-        let off = Agent { id: "a".into(), meta: "{\"memory\":false}".into(), ..Default::default() };
-        assert!(tool(&c, &off, "4", "remember", &json!({ "text": "x" })).unwrap().1);
+        let off = Agent {
+            id: "a".into(),
+            meta: "{\"memory\":false}".into(),
+            ..Default::default()
+        };
+        assert!(
+            tool(&c, &off, "4", "remember", &json!({ "text": "x" }))
+                .unwrap()
+                .1
+        );
         assert!(tool(&c, &agent, "5", "send_message", &json!({})).is_none());
     }
 
     #[test]
     fn sites_are_host_names() {
-        assert_eq!(normalize_site("https://www.GitHub.com/x").as_deref(), Some("github.com"));
+        assert_eq!(
+            normalize_site("https://www.GitHub.com/x").as_deref(),
+            Some("github.com")
+        );
         assert_eq!(normalize_site("docs.rs.").as_deref(), Some("docs.rs"));
         assert_eq!(normalize_site(" ").as_deref(), None);
     }

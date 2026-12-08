@@ -8,9 +8,9 @@ pub fn undefined() -> serde_json::Value {
 }
 
 pub fn is_undefined(value: &serde_json::Value) -> bool {
-    value
-        .as_object()
-        .is_some_and(|o| o.len() == 1 && o.get("$undefined") == Some(&serde_json::Value::Bool(true)))
+    value.as_object().is_some_and(|o| {
+        o.len() == 1 && o.get("$undefined") == Some(&serde_json::Value::Bool(true))
+    })
 }
 
 /// A character that JavaScript's `\s` and `String.prototype.trim` treat as white space.
@@ -55,5 +55,7 @@ pub fn bytes(value: &serde_json::Value) -> Option<Vec<u8>> {
     if o.len() != 1 {
         return None;
     }
-    base64::engine::general_purpose::STANDARD.decode(o.get("__openrustBytes")?.as_str()?).ok()
+    base64::engine::general_purpose::STANDARD
+        .decode(o.get("__openrustBytes")?.as_str()?)
+        .ok()
 }

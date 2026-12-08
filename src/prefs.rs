@@ -13,17 +13,72 @@ fn defaults() -> &'static serde_json::Map<String, Value> {
 
 /// Setter channel -> (getter channel, change event, whether the input replaces the value).
 const SETTERS: &[(&str, &str, Option<&str>, bool)] = &[
-    ("app:set-analytics-preference", "app:get-analytics-preference", Some("app:analytics-preference"), false),
-    ("app:set-appearance-preference", "app:get-appearance-preference", Some("app:appearance-preference"), false),
-    ("app:set-behavior-preference", "app:get-behavior-preference", None, false),
-    ("app:set-external-link-preference", "app:get-external-link-preference", None, true),
-    ("app:set-interface-size-preference", "app:get-interface-size-preference", Some("app:interface-size-preference"), false),
-    ("app:set-language-preference", "app:get-language-preference", Some("app:language-preference"), false),
-    ("app:set-logo-color-preference", "app:get-logo-color-preference", Some("app:logo-color-preference"), false),
-    ("app:set-remote-session-reuse", "app:get-remote-session-reuse", None, false),
-    ("dynamic-island:set-preference", "dynamic-island:get-preference", Some("dynamic-island:preference"), false),
-    ("notifications:set-preference", "notifications:get-preference", None, true),
-    ("update:set-preference", "update:get-preference", Some("update:preference-event"), false),
+    (
+        "app:set-analytics-preference",
+        "app:get-analytics-preference",
+        Some("app:analytics-preference"),
+        false,
+    ),
+    (
+        "app:set-appearance-preference",
+        "app:get-appearance-preference",
+        Some("app:appearance-preference"),
+        false,
+    ),
+    (
+        "app:set-behavior-preference",
+        "app:get-behavior-preference",
+        None,
+        false,
+    ),
+    (
+        "app:set-external-link-preference",
+        "app:get-external-link-preference",
+        None,
+        true,
+    ),
+    (
+        "app:set-interface-size-preference",
+        "app:get-interface-size-preference",
+        Some("app:interface-size-preference"),
+        false,
+    ),
+    (
+        "app:set-language-preference",
+        "app:get-language-preference",
+        Some("app:language-preference"),
+        false,
+    ),
+    (
+        "app:set-logo-color-preference",
+        "app:get-logo-color-preference",
+        Some("app:logo-color-preference"),
+        false,
+    ),
+    (
+        "app:set-remote-session-reuse",
+        "app:get-remote-session-reuse",
+        None,
+        false,
+    ),
+    (
+        "dynamic-island:set-preference",
+        "dynamic-island:get-preference",
+        Some("dynamic-island:preference"),
+        false,
+    ),
+    (
+        "notifications:set-preference",
+        "notifications:get-preference",
+        None,
+        true,
+    ),
+    (
+        "update:set-preference",
+        "update:get-preference",
+        Some("update:preference-event"),
+        false,
+    ),
     ("crm:set-settings", "crm:settings", None, true),
     ("email:set-settings", "email:settings", None, true),
 ];
@@ -37,7 +92,10 @@ fn contract_default(channel: &str) -> Option<Value> {
 }
 
 fn default_value(channel: &str) -> Option<Value> {
-    defaults().get(channel).cloned().or_else(|| contract_default(channel))
+    defaults()
+        .get(channel)
+        .cloned()
+        .or_else(|| contract_default(channel))
 }
 
 /// Channels that take no action in OpenRust (OpenBot's cloud, built-in
@@ -61,7 +119,10 @@ pub fn current(b: &Backend, channel: &str) -> Option<Value> {
 }
 
 pub fn current_in(store: &crate::store::Store, channel: &str) -> Option<Value> {
-    if let Some(saved) = store.setting(&key(channel)).and_then(|s| serde_json::from_str(&s).ok()) {
+    if let Some(saved) = store
+        .setting(&key(channel))
+        .and_then(|s| serde_json::from_str(&s).ok())
+    {
         return Some(saved);
     }
     default_value(channel)
@@ -113,7 +174,8 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
     // Per-agent answers are templates with the agent id left as __AGENT__.
     let agent = p.as_str().unwrap_or("");
     let value = if value.to_string().contains("__AGENT__") {
-        serde_json::from_str(&value.to_string().replace("__AGENT__", &json_escape(agent))).unwrap_or(Value::Null)
+        serde_json::from_str(&value.to_string().replace("__AGENT__", &json_escape(agent)))
+            .unwrap_or(Value::Null)
     } else {
         current(b, channel).unwrap_or_else(|| value.clone())
     };
@@ -134,9 +196,13 @@ fn json_escape(s: &str) -> String {
 /// The value chosen last time becomes the one in effect now (`useGpuAtStart`).
 pub fn use_gpu_at_start(store: &crate::store::Store) -> bool {
     let k = key("app:get-behavior-preference");
-    let saved = store.setting(&k).and_then(|s| serde_json::from_str::<Value>(&s).ok());
+    let saved = store
+        .setting(&k)
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok());
     let Some(mut behavior) = saved else {
-        return defaults()["app:get-behavior-preference"]["useGpu"].as_bool().unwrap_or(false);
+        return defaults()["app:get-behavior-preference"]["useGpu"]
+            .as_bool()
+            .unwrap_or(false);
     };
     let gpu = behavior["useGpu"].as_bool().unwrap_or(false);
     if behavior["useGpuAtStart"].as_bool() != Some(gpu) {
@@ -153,7 +219,10 @@ pub fn frame_theme(app: &tauri::AppHandle, appearance: &Value) {
     let palette = appearance["palette"].as_str();
     let scheme = appearance["palettes"]
         .as_array()
-        .and_then(|list| list.iter().find(|p| palette.is_some() && p["id"].as_str() == palette))
+        .and_then(|list| {
+            list.iter()
+                .find(|p| palette.is_some() && p["id"].as_str() == palette)
+        })
         .and_then(|p| p["scheme"].as_str())
         .or(appearance["appearance"].as_str());
     let theme = match scheme {

@@ -12,7 +12,6 @@ mod agent_instructions;
 mod agent_settings;
 mod app_channels;
 mod attention;
-mod usage_limits;
 mod cli;
 mod conversation_reads;
 mod detect;
@@ -45,6 +44,7 @@ mod timezone;
 mod tray;
 mod turn_state;
 mod usage;
+mod usage_limits;
 mod workflow_answers;
 mod workflow_folders;
 mod workflow_graph;
@@ -127,18 +127,24 @@ fn main() {
     };
 
     if bench {
-        ipc::bench_line(&format!("{:>6} ms  database open", start.elapsed().as_millis()));
+        ipc::bench_line(&format!(
+            "{:>6} ms  database open",
+            start.elapsed().as_millis()
+        ));
     }
     webview_args(prefs::use_gpu_at_start(&store));
     let appearance = prefs::appearance_at_start(&store);
     let result = tauri::Builder::default()
         // One OpenRust at a time (like OpenBot): a second launch focuses the window.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| tray::show_window(app)))
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            tray::show_window(app)
+        }))
         // Agent pictures (OpenBot's `openbot-avatar:` protocol).
         .register_uri_scheme_protocol("openbot-avatar", {
             let store = store.clone();
             move |_ctx, request| {
-                let (status, mime, body) = agent_duplicate::serve(&store, &request.uri().to_string());
+                let (status, mime, body) =
+                    agent_duplicate::serve(&store, &request.uri().to_string());
                 let mut response = tauri::http::Response::builder()
                     .status(status)
                     .header("X-Content-Type-Options", "nosniff");
@@ -152,7 +158,8 @@ fn main() {
         })
         // File preview pages (OpenBot's `openbot-visual:` protocol).
         .register_uri_scheme_protocol("openbot-visual", |_ctx, request| {
-            let served = workspace_files::serve(request.method().as_str(), &request.uri().to_string());
+            let served =
+                workspace_files::serve(request.method().as_str(), &request.uri().to_string());
             let mut response = tauri::http::Response::builder().status(served.status);
             for (name, value) in served.headers {
                 response = response.header(name, value);
@@ -161,7 +168,10 @@ fn main() {
         })
         .setup(move |app| {
             if bench {
-                ipc::bench_line(&format!("{:>6} ms  window ready (WebView2 started)", start.elapsed().as_millis()));
+                ipc::bench_line(&format!(
+                    "{:>6} ms  window ready (WebView2 started)",
+                    start.elapsed().as_millis()
+                ));
             }
             let handle = app.handle().clone();
             prefs::frame_theme(&handle, &appearance);
@@ -169,15 +179,19 @@ fn main() {
             let backend = ipc::Backend::start(
                 store.clone(),
                 Arc::new(move |channel: &str, value: serde_json::Value| {
-                    let _ = emitter.emit("openbot-ipc", serde_json::json!({ "channel": channel, "value": value }));
+                    let _ = emitter.emit(
+                        "openbot-ipc",
+                        serde_json::json!({ "channel": channel, "value": value }),
+                    );
                 }),
                 bench.then_some(start),
             );
             // Once the interface is up, let WebView2 drop its startup caches.
             if let Some(window) = app.get_webview_window("main") {
-                *backend.on_ready.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(move || {
-                    memory::trim_after_start(window);
-                }));
+                *backend.on_ready.lock().unwrap_or_else(|e| e.into_inner()) =
+                    Some(Box::new(move || {
+                        memory::trim_after_start(window);
+                    }));
             }
             let _ = backend.app.set(app.handle().clone());
             tray::sync(&backend);
@@ -195,7 +209,10 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![ipc::openbot_ipc, ipc::openrust_log])
+        .invoke_handler(tauri::generate_handler![
+            ipc::openbot_ipc,
+            ipc::openrust_log
+        ])
         .run(tauri::generate_context!());
     if let Err(e) = result {
         attach_console();
@@ -234,15 +251,22 @@ fn show_fatal_errors() {
         default(info);
         #[cfg(windows)]
         {
-            let text: Vec<u16> = format!("O OpenRust não conseguiu abrir.
+            let text: Vec<u16> = format!(
+                "O OpenRust não conseguiu abrir.
 
-{info}")
-                .encode_utf16()
-                .chain(Some(0))
-                .collect();
+{info}"
+            )
+            .encode_utf16()
+            .chain(Some(0))
+            .collect();
             let title: Vec<u16> = "OpenRust".encode_utf16().chain(Some(0)).collect();
             unsafe extern "system" {
-                fn MessageBoxW(hwnd: *mut core::ffi::c_void, text: *const u16, caption: *const u16, kind: u32) -> i32;
+                fn MessageBoxW(
+                    hwnd: *mut core::ffi::c_void,
+                    text: *const u16,
+                    caption: *const u16,
+                    kind: u32,
+                ) -> i32;
             }
             // SAFETY: valid NUL-terminated UTF-16 strings; MB_ICONERROR.
             unsafe { MessageBoxW(core::ptr::null_mut(), text.as_ptr(), title.as_ptr(), 0x10) };

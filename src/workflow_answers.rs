@@ -80,7 +80,11 @@ fn answer_type(text: &str) -> Option<(&'static str, Vec<String>)> {
         return Some((kind, Vec::new()));
     }
     let one_of = word.starts_with("one of ");
-    let listed: String = if one_of { utf16_from(js::trim(text), 7) } else { text.to_string() };
+    let listed: String = if one_of {
+        utf16_from(js::trim(text), 7)
+    } else {
+        text.to_string()
+    };
     let separator = if listed.contains('|') {
         '|'
     } else if one_of {
@@ -113,19 +117,32 @@ fn utf16_from(s: &str, units: usize) -> String {
 
 fn is_field_name(name: &str) -> bool {
     let mut chars = name.chars();
-    let first = chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
-    first && !name.starts_with("__") && name.len() <= 40 && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+    let first = chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
+    first
+        && !name.starts_with("__")
+        && name.len() <= 40
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// `parseWorkflowAnswerSpec`.
 pub fn parse_spec(text: &str) -> (Vec<Field>, Vec<SpecProblem>) {
     let mut fields: Vec<Field> = Vec::new();
     let mut problems = Vec::new();
-    for line in text.split(['\n', ';']).map(js::trim).filter(|l| !l.is_empty()) {
+    for line in text
+        .split(['\n', ';'])
+        .map(js::trim)
+        .filter(|l| !l.is_empty())
+    {
         let colon = line.find(':');
         let raw = js::trim(colon.map_or(line, |c| &line[..c]));
         let optional = raw.ends_with('?');
-        let name = if optional { js::trim(&raw[..raw.len() - 1]) } else { raw };
+        let name = if optional {
+            js::trim(&raw[..raw.len() - 1])
+        } else {
+            raw
+        };
         if !is_field_name(name) {
             problems.push(SpecProblem::Name(line.to_string()));
             continue;
@@ -143,7 +160,13 @@ pub fn parse_spec(text: &str) -> (Vec<Field>, Vec<SpecProblem>) {
             problems.push(SpecProblem::Labels(name.to_string()));
             continue;
         }
-        fields.push(Field { name: name.to_string(), kind, labels, optional, path: Vec::new() });
+        fields.push(Field {
+            name: name.to_string(),
+            kind,
+            labels,
+            optional,
+            path: Vec::new(),
+        });
     }
     if fields.len() > MAX_FIELDS {
         problems.push(SpecProblem::Many);
@@ -154,13 +177,18 @@ pub fn parse_spec(text: &str) -> (Vec<Field>, Vec<SpecProblem>) {
 
 /// `canGiveWorkflowAnswer`.
 fn can_give(node: &Value) -> bool {
-    matches!(node["kind"].as_str(), Some("agent" | "llm")) || (node["kind"] == "trigger" && node["fields"]["trigger"] == "webhook")
+    matches!(node["kind"].as_str(), Some("agent" | "llm"))
+        || (node["kind"] == "trigger" && node["fields"]["trigger"] == "webhook")
 }
 
 /// `workflowAnswerFieldsOf`.
 pub fn fields_of(node: &Value) -> Vec<Field> {
     let spec = text_field(node, ANSWER_FIELD);
-    if can_give(node) && !js::trim(spec).is_empty() { parse_spec(spec).0 } else { Vec::new() }
+    if can_give(node) && !js::trim(spec).is_empty() {
+        parse_spec(spec).0
+    } else {
+        Vec::new()
+    }
 }
 
 /// `answerFields`: the fields of a step's saved settings.
@@ -177,12 +205,23 @@ pub fn instruction(fields: &[Field]) -> String {
         .iter()
         .map(|f| {
             let hint = match f.kind {
-                "choice" => format!("one of {}", f.labels.iter().map(|l| Value::from(l.as_str()).to_string()).collect::<Vec<_>>().join(", ")),
+                "choice" => format!(
+                    "one of {}",
+                    f.labels
+                        .iter()
+                        .map(|l| Value::from(l.as_str()).to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
                 "yes/no" => "true or false".into(),
                 "list" => "list of text".into(),
                 other => other.into(),
             };
-            format!("- {}: {hint}{}", f.name, if f.optional { ", optional" } else { "" })
+            format!(
+                "- {}: {hint}{}",
+                f.name,
+                if f.optional { ", optional" } else { "" }
+            )
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -246,7 +285,11 @@ pub fn js_number(text: &str) -> f64 {
     if t.is_empty() {
         return 0.0;
     }
-    let parse_radix = |digits: &str, radix: u32| u64::from_str_radix(digits, radix).map(|n| n as f64).unwrap_or(f64::NAN);
+    let parse_radix = |digits: &str, radix: u32| {
+        u64::from_str_radix(digits, radix)
+            .map(|n| n as f64)
+            .unwrap_or(f64::NAN)
+    };
     if let Some(hex) = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
         return parse_radix(hex, 16);
     }
@@ -279,8 +322,16 @@ fn answer_value(field: &Field, raw: &Value) -> Result<Value, &'static str> {
                 Value::String(s) if is_decimal(js::trim(s)) => js_number(s),
                 _ => f64::NAN,
             };
-            let fits = if field.kind == "integer" { n.is_finite() && n == n.trunc() && n.abs() <= 9_007_199_254_740_991.0 } else { n.is_finite() };
-            if fits { Ok(number_value(n)) } else { Err("type") }
+            let fits = if field.kind == "integer" {
+                n.is_finite() && n == n.trunc() && n.abs() <= 9_007_199_254_740_991.0
+            } else {
+                n.is_finite()
+            };
+            if fits {
+                Ok(number_value(n))
+            } else {
+                Err("type")
+            }
         }
         "yes/no" => match raw {
             Value::Bool(b) => Ok(json!(b)),
@@ -292,7 +343,9 @@ fn answer_value(field: &Field, raw: &Value) -> Result<Value, &'static str> {
             _ => Err("type"),
         },
         "list" => {
-            let Value::Array(items) = raw else { return Err("type") };
+            let Value::Array(items) = raw else {
+                return Err("type");
+            };
             let mut texts = Vec::new();
             for item in items {
                 match item {
@@ -301,12 +354,24 @@ fn answer_value(field: &Field, raw: &Value) -> Result<Value, &'static str> {
                     _ => return Err("type"),
                 }
             }
-            Ok(json!(texts.into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>()))
+            Ok(json!(
+                texts
+                    .into_iter()
+                    .filter(|t| !t.is_empty())
+                    .collect::<Vec<_>>()
+            ))
         }
         _ => {
-            let Value::String(s) = raw else { return Err("type") };
+            let Value::String(s) = raw else {
+                return Err("type");
+            };
             let word = js::trim(s).to_lowercase();
-            field.labels.iter().find(|l| l.to_lowercase() == word).map(|l| json!(l)).ok_or("label")
+            field
+                .labels
+                .iter()
+                .find(|l| l.to_lowercase() == word)
+                .map(|l| json!(l))
+                .ok_or("label")
         }
     }
 }
@@ -317,7 +382,12 @@ fn is_blank(v: &Value) -> bool {
 
 /// `checkWorkflowAnswer`. `extra` is `refuse`, `refuseMiscased` or `ignore`; `empty_list_given`
 /// keeps a required list that came empty.
-pub fn check(fields: &[Field], value: &Value, extra: &str, empty_list_given: bool) -> (Answer, Vec<ValueProblem>) {
+pub fn check(
+    fields: &[Field],
+    value: &Value,
+    extra: &str,
+    empty_list_given: bool,
+) -> (Answer, Vec<ValueProblem>) {
     let empty = Map::new();
     let record = value.as_object().unwrap_or(&empty);
     let mut problems = Vec::new();
@@ -325,8 +395,13 @@ pub fn check(fields: &[Field], value: &Value, extra: &str, empty_list_given: boo
         let names: HashSet<&str> = fields.iter().map(|f| f.name.as_str()).collect();
         let folded: HashSet<String> = fields.iter().map(|f| f.name.to_lowercase()).collect();
         for key in record.keys() {
-            if !names.contains(key.as_str()) && (extra == "refuse" || folded.contains(&key.to_lowercase())) {
-                problems.push(ValueProblem { name: key.clone(), problem: "unknown" });
+            if !names.contains(key.as_str())
+                && (extra == "refuse" || folded.contains(&key.to_lowercase()))
+            {
+                problems.push(ValueProblem {
+                    name: key.clone(),
+                    problem: "unknown",
+                });
             }
         }
     }
@@ -339,15 +414,25 @@ pub fn check(fields: &[Field], value: &Value, extra: &str, empty_list_given: boo
             _ => None,
         };
         match checked {
-            Some(Err(problem)) => problems.push(ValueProblem { name: field.name.clone(), problem }),
+            Some(Err(problem)) => problems.push(ValueProblem {
+                name: field.name.clone(),
+                problem,
+            }),
             Some(Ok(v)) if !is_blank(&v) => {
                 answer.insert(field.name.clone(), v);
             }
             _ if field.optional => {}
-            Some(Ok(v)) if empty_list_given && raw.is_some_and(|r| r.as_array().is_some_and(Vec::is_empty)) && v.is_array() => {
+            Some(Ok(v))
+                if empty_list_given
+                    && raw.is_some_and(|r| r.as_array().is_some_and(Vec::is_empty))
+                    && v.is_array() =>
+            {
                 answer.insert(field.name.clone(), v);
             }
-            _ => problems.push(ValueProblem { name: field.name.clone(), problem: if absent { "missing" } else { "empty" } }),
+            _ => problems.push(ValueProblem {
+                name: field.name.clone(),
+                problem: if absent { "missing" } else { "empty" },
+            }),
         }
     }
     (answer, problems)
@@ -361,7 +446,10 @@ pub fn fix_text(problems: &[ValueProblem]) -> String {
             "missing" => format!("{} is missing", p.name),
             "empty" => format!("{} is empty", p.name),
             "label" => format!("{} is not one of the labels", p.name),
-            "unknown" => format!("{} is not one of the fields (names are case-sensitive)", p.name),
+            "unknown" => format!(
+                "{} is not one of the fields (names are case-sensitive)",
+                p.name
+            ),
             "json" => "the reply has no JSON object".to_string(),
             _ => format!("{} has the wrong type", p.name),
         })
@@ -372,7 +460,12 @@ pub fn fix_text(problems: &[ValueProblem]) -> String {
 /// `lastJsonObject`: the last balanced `{…}` in the text that parses as an object.
 pub fn last_json_object(text: &str) -> Option<Map<String, Value>> {
     let units: Vec<u16> = text.encode_utf16().collect();
-    let find = |from: usize| units[from.min(units.len())..].iter().position(|&u| u == u16::from(b'{')).map(|i| i + from);
+    let find = |from: usize| {
+        units[from.min(units.len())..]
+            .iter()
+            .position(|&u| u == u16::from(b'{'))
+            .map(|i| i + from)
+    };
     let balanced_end = |start: usize| -> Option<usize> {
         let (mut depth, mut in_string, mut escaped) = (0i64, false, false);
         for (index, &u) in units.iter().enumerate().skip(start) {
@@ -404,10 +497,12 @@ pub fn last_json_object(text: &str) -> Option<Map<String, Value>> {
             start = find(s + 1);
             continue;
         };
-        let parsed = serde_json::from_str::<Value>(&String::from_utf16_lossy(&units[s..=end])).ok().and_then(|v| match v {
-            Value::Object(o) => Some(o),
-            _ => None,
-        });
+        let parsed = serde_json::from_str::<Value>(&String::from_utf16_lossy(&units[s..=end]))
+            .ok()
+            .and_then(|v| match v {
+                Value::Object(o) => Some(o),
+                _ => None,
+            });
         let next = if parsed.is_some() { end + 1 } else { s + 1 };
         if parsed.is_some() {
             found = parsed;
@@ -424,7 +519,11 @@ pub fn value_text(value: Option<&Value>) -> String {
     match value {
         None | Some(Value::Null) => String::new(),
         Some(Value::Bool(b)) => (if *b { "yes" } else { "no" }).into(),
-        Some(Value::Array(items)) => items.iter().map(|i| i.as_str().map_or_else(|| i.to_string(), String::from)).collect::<Vec<_>>().join(", "),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|i| i.as_str().map_or_else(|| i.to_string(), String::from))
+            .collect::<Vec<_>>()
+            .join(", "),
         Some(Value::Number(n)) => number_text(n.as_f64().unwrap_or(0.0)),
         Some(Value::String(s)) => s.clone(),
         Some(other) => other.to_string(),
@@ -442,7 +541,11 @@ fn template_text(field: &Field, value: Option<&Value>) -> String {
 
 /// `workflowAnswerLines`.
 pub fn answer_lines(answer: &Answer) -> String {
-    answer.iter().map(|(name, value)| format!("{name}: {}", value_text(Some(value)))).collect::<Vec<_>>().join("\n")
+    answer
+        .iter()
+        .map(|(name, value)| format!("{name}: {}", value_text(Some(value))))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// `fillWorkflowTemplate`: `{{ name }}` becomes its value; an unknown name stays as written.
@@ -508,7 +611,10 @@ fn test_passes(test: &Test, value: Option<&Value>) -> bool {
     let word = wanted.to_lowercase();
     match value {
         Value::Array(items) => {
-            let items: Vec<String> = items.iter().map(|i| i.as_str().unwrap_or("").to_lowercase()).collect();
+            let items: Vec<String> = items
+                .iter()
+                .map(|i| i.as_str().unwrap_or("").to_lowercase())
+                .collect();
             match test.operator {
                 "contains" => items.iter().any(|i| i.contains(&word)),
                 "=" => items.contains(&word),
@@ -518,7 +624,11 @@ fn test_passes(test: &Test, value: Option<&Value>) -> bool {
         }
         Value::Number(n) => {
             let n = n.as_f64().unwrap_or(f64::NAN);
-            if test.operator == "contains" { number_text(n).contains(wanted) } else { compare(test.operator, n, js_number(wanted)) }
+            if test.operator == "contains" {
+                number_text(n).contains(wanted)
+            } else {
+                compare(test.operator, n, js_number(wanted))
+            }
         }
         Value::Bool(b) => {
             let flag = word == "true" || word == "yes";
@@ -543,7 +653,9 @@ fn test_passes(test: &Test, value: Option<&Value>) -> bool {
 
 /// `workflowCheckPasses`.
 pub fn check_passes(check: &[Vec<Test>], answer: &Answer) -> bool {
-    check.iter().any(|group| group.iter().all(|t| test_passes(t, answer.get(&t.name))))
+    check
+        .iter()
+        .any(|group| group.iter().all(|t| test_passes(t, answer.get(&t.name))))
 }
 
 // ---- where answers come from ---------------------------------------------------------
@@ -551,7 +663,13 @@ pub fn check_passes(check: &[Vec<Test>], answer: &Answer) -> bool {
 /// `workflowTriggerFields`.
 pub fn trigger_fields(node: &Value) -> Vec<Field> {
     fn f(name: &str, kind: &'static str, path: &[&'static str], optional: bool) -> Field {
-        Field { name: name.into(), kind, labels: Vec::new(), optional, path: path.to_vec() }
+        Field {
+            name: name.into(),
+            kind,
+            labels: Vec::new(),
+            optional,
+            path: path.to_vec(),
+        }
     }
     if node["kind"] != "trigger" {
         return Vec::new();
@@ -595,24 +713,42 @@ pub fn trigger_fields(node: &Value) -> Vec<Field> {
                 f("review_state", "text", &["data", "review", "state"], o),
                 f("review_body", "text", &["data", "review", "body"], o),
                 f("review_url", "text", &["data", "review", "url"], o),
-                f("check_conclusion", "text", &["data", "checks", "conclusion"], o),
+                f(
+                    "check_conclusion",
+                    "text",
+                    &["data", "checks", "conclusion"],
+                    o,
+                ),
                 f("check_app", "text", &["data", "checks", "app"], o),
                 f("head_branch", "text", &["data", "checks", "headBranch"], o),
             ]
         }
-        Some("discord") => [message(), vec![
-            f("channel", "text", &["data", "channel"], false),
-            f("channel_id", "text", &["data", "channelId"], false),
-            f("server", "text", &["data", "server"], false),
-        ]]
+        Some("discord") => [
+            message(),
+            vec![
+                f("channel", "text", &["data", "channel"], false),
+                f("channel_id", "text", &["data", "channelId"], false),
+                f("server", "text", &["data", "server"], false),
+            ],
+        ]
         .concat(),
-        Some("telegram") => [message(), vec![f("chat", "text", &["data", "chat"], false), f("chat_id", "text", &["data", "chatId"], false)]].concat(),
-        Some("slack") => [message(), vec![
-            f("channel", "text", &["data", "channel"], false),
-            f("channel_id", "text", &["data", "channelId"], false),
-            f("workspace", "text", &["data", "workspace"], false),
-            f("thread_id", "text", &["data", "threadId"], true),
-        ]]
+        Some("telegram") => [
+            message(),
+            vec![
+                f("chat", "text", &["data", "chat"], false),
+                f("chat_id", "text", &["data", "chatId"], false),
+            ],
+        ]
+        .concat(),
+        Some("slack") => [
+            message(),
+            vec![
+                f("channel", "text", &["data", "channel"], false),
+                f("channel_id", "text", &["data", "channelId"], false),
+                f("workspace", "text", &["data", "workspace"], false),
+                f("thread_id", "text", &["data", "threadId"], true),
+            ],
+        ]
         .concat(),
         _ => Vec::new(),
     }
@@ -654,9 +790,17 @@ pub fn schedule_record(output: &str) -> Option<Map<String, Value>> {
         }
         let date = rest.get(..10)?;
         let time = rest.get(11..16)?;
-        let shape = |s: &str, pattern: &str| s.len() == pattern.len() && s.chars().zip(pattern.chars()).all(|(c, p)| if p == 'd' { c.is_ascii_digit() } else { c == p });
-        (shape(date, "dddd-dd-dd") && rest.get(10..11) == Some(" ") && shape(time, "dd:dd") && rest.get(16..).is_some_and(|r| r.starts_with(" in ")))
-            .then(|| (weekday.to_string(), date.to_string(), time.to_string()))
+        let shape = |s: &str, pattern: &str| {
+            s.len() == pattern.len()
+                && s.chars()
+                    .zip(pattern.chars())
+                    .all(|(c, p)| if p == 'd' { c.is_ascii_digit() } else { c == p })
+        };
+        (shape(date, "dddd-dd-dd")
+            && rest.get(10..11) == Some(" ")
+            && shape(time, "dd:dd")
+            && rest.get(16..).is_some_and(|r| r.starts_with(" in ")))
+        .then(|| (weekday.to_string(), date.to_string(), time.to_string()))
     });
     if let Some((weekday, date, time)) = local {
         record.insert("weekday".into(), json!(weekday));
@@ -682,15 +826,25 @@ pub fn sources<'a>(g: &'a Value, node_id: &str) -> Vec<Source<'a>> {
                 continue;
             }
             seen.insert(from.to_string());
-            let Some(node) = graph::nodes(g).iter().find(|n| n["id"] == from) else { continue };
+            let Some(node) = graph::nodes(g).iter().find(|n| n["id"] == from) else {
+                continue;
+            };
             let fields = fields_of(node);
             if !fields.is_empty() {
-                out.push(Source { node, fields, built_in: false });
+                out.push(Source {
+                    node,
+                    fields,
+                    built_in: false,
+                });
                 continue;
             }
             let built_in = trigger_fields(node);
             if !built_in.is_empty() {
-                out.push(Source { node, fields: built_in, built_in: true });
+                out.push(Source {
+                    node,
+                    fields: built_in,
+                    built_in: true,
+                });
             } else if matches!(node["kind"].as_str(), Some("condition" | "approval")) {
                 visit(g, from, seen, out);
             }
@@ -725,7 +879,9 @@ fn test_fits(test: &Test, field: &Field) -> bool {
     let value = js::trim(&test.value).to_lowercase();
     let equality = test.operator == "=" || test.operator == "!=";
     match field.kind {
-        "number" | "integer" => js_number(&value).is_finite() || (test.operator == "contains" && !value.is_empty()),
+        "number" | "integer" => {
+            js_number(&value).is_finite() || (test.operator == "contains" && !value.is_empty())
+        }
         "yes/no" => equality && ["yes", "no", "true", "false"].contains(&value.as_str()),
         "choice" => equality && field.labels.iter().any(|l| l.to_lowercase() == value),
         "list" => {
@@ -757,8 +913,15 @@ fn problem_names(g: &Value, node: &Value) -> Vec<(String, bool)> {
         }
     }
     let kind = node["kind"].as_str().unwrap_or("");
-    let check = if kind == "condition" { js::trim(text_field(node, CHECK_FIELD)).to_string() } else { String::new() };
-    let names: Vec<String> = template_fields(kind).iter().flat_map(|f| graph::template_names(text_field(node, f))).collect();
+    let check = if kind == "condition" {
+        js::trim(text_field(node, CHECK_FIELD)).to_string()
+    } else {
+        String::new()
+    };
+    let names: Vec<String> = template_fields(kind)
+        .iter()
+        .flat_map(|f| graph::template_names(text_field(node, f)))
+        .collect();
     if check.is_empty() && names.is_empty() {
         return problems;
     }
@@ -775,7 +938,10 @@ fn problem_names(g: &Value, node: &Value) -> Vec<(String, bool)> {
     let mut conflicts: HashSet<String> = HashSet::new();
     let mut known = |name: &str, problems: &mut Vec<(String, bool)>| -> Option<Field> {
         let list = options(name)?;
-        let kinds: HashSet<String> = list.iter().map(|o| format!("{}:{}", number_kind(o.kind), o.labels.join("|"))).collect();
+        let kinds: HashSet<String> = list
+            .iter()
+            .map(|o| format!("{}:{}", number_kind(o.kind), o.labels.join("|")))
+            .collect();
         if kinds.len() == 1 {
             return list.first().cloned();
         }
@@ -791,7 +957,11 @@ fn problem_names(g: &Value, node: &Value) -> Vec<(String, bool)> {
             known(name, &mut problems);
         }
     }
-    let parsed = if check.is_empty() { None } else { graph::parse_check(&check) };
+    let parsed = if check.is_empty() {
+        None
+    } else {
+        graph::parse_check(&check)
+    };
     if !check.is_empty() && parsed.is_none() {
         problems.push((CHECK_FIELD.to_string(), true));
     }
@@ -813,8 +983,14 @@ fn problem_names(g: &Value, node: &Value) -> Vec<(String, bool)> {
 fn node_answer_names(node: &Value) -> Vec<String> {
     let kind = node["kind"].as_str().unwrap_or("");
     let mut names: Vec<String> = Vec::new();
-    let checked = if kind == "condition" { graph::parse_check(text_field(node, CHECK_FIELD)).unwrap_or_default() } else { Vec::new() };
-    let templated = template_fields(kind).iter().flat_map(|f| graph::template_names(text_field(node, f)));
+    let checked = if kind == "condition" {
+        graph::parse_check(text_field(node, CHECK_FIELD)).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let templated = template_fields(kind)
+        .iter()
+        .flat_map(|f| graph::template_names(text_field(node, f)));
     for name in templated.chain(checked.into_iter().flatten().map(|t| t.name)) {
         if !names.contains(&name) {
             names.push(name);
@@ -835,11 +1011,18 @@ pub trait Latest {
 fn given_answer(source: &Source, output: &str) -> Answer {
     if source.built_in {
         let fields = trigger_fields(source.node);
-        let record =
-            if source.node["fields"]["trigger"] == "schedule" { schedule_record(output) } else { last_json_object(output) };
-        return record.map(|r| check(&fields, &trigger_record(&fields, &r), "ignore", false).0).unwrap_or_default();
+        let record = if source.node["fields"]["trigger"] == "schedule" {
+            schedule_record(output)
+        } else {
+            last_json_object(output)
+        };
+        return record
+            .map(|r| check(&fields, &trigger_record(&fields, &r), "ignore", false).0)
+            .unwrap_or_default();
     }
-    let Some(record) = last_json_object(output) else { return Answer::new() };
+    let Some(record) = last_json_object(output) else {
+        return Answer::new();
+    };
     let given = if source.node["kind"] == "trigger" && record.contains_key("data") {
         record["data"].clone()
     } else {
@@ -848,7 +1031,11 @@ fn given_answer(source: &Source, output: &str) -> Answer {
     check(&source.fields, &given, "ignore", true).0
 }
 
-fn given_answers<'a>(g: &'a Value, node_id: &str, latest: &impl Latest) -> Vec<(Source<'a>, Answer)> {
+fn given_answers<'a>(
+    g: &'a Value,
+    node_id: &str,
+    latest: &impl Latest,
+) -> Vec<(Source<'a>, Answer)> {
     let mut found: Vec<(Source, i64, String)> = sources(g, node_id)
         .into_iter()
         .filter_map(|s| {
@@ -878,7 +1065,12 @@ pub fn step_answer(g: &Value, node_id: &str, latest: &impl Latest) -> Answer {
 }
 
 /// `templateValues`. `reader` is `model`, `person` or `lines`.
-pub fn template_values(g: &Value, node_id: &str, latest: &impl Latest, reader: &str) -> HashMap<String, String> {
+pub fn template_values(
+    g: &Value,
+    node_id: &str,
+    latest: &impl Latest,
+    reader: &str,
+) -> HashMap<String, String> {
     let mut values = HashMap::new();
     for source in sources(g, node_id) {
         for field in source.fields {
@@ -887,12 +1079,18 @@ pub fn template_values(g: &Value, node_id: &str, latest: &impl Latest, reader: &
     }
     for (source, answer) in given_answers(g, node_id, latest) {
         for field in &source.fields {
-            let Some(value) = answer.get(&field.name) else { continue };
+            let Some(value) = answer.get(&field.name) else {
+                continue;
+            };
             let text = match reader {
                 "model" => template_text(field, Some(value)),
-                "lines" if value.is_array() => {
-                    value.as_array().into_iter().flatten().map(|v| v.as_str().unwrap_or("")).collect::<Vec<_>>().join("\n")
-                }
+                "lines" if value.is_array() => value
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|v| v.as_str().unwrap_or(""))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
                 _ => value_text(Some(value)),
             };
             values.insert(field.name.clone(), text);
@@ -902,7 +1100,11 @@ pub fn template_values(g: &Value, node_id: &str, latest: &impl Latest, reader: &
 }
 
 /// `stepAnswerGap`: `(setup, names)` when a step cannot get the answer fields it uses.
-pub fn step_answer_gap(g: &Value, node: &Value, ended_without_answer: impl Fn(&str) -> bool) -> Option<(bool, String)> {
+pub fn step_answer_gap(
+    g: &Value,
+    node: &Value,
+    ended_without_answer: impl Fn(&str) -> bool,
+) -> Option<(bool, String)> {
     let found = sources(g, node["id"].as_str().unwrap_or(""));
     let typed = found.iter().any(|s| !s.built_in);
     let mut names: Vec<String> = Vec::new();
@@ -919,23 +1121,33 @@ pub fn step_answer_gap(g: &Value, node: &Value, ended_without_answer: impl Fn(&s
     let lost: Vec<String> = node_answer_names(node)
         .into_iter()
         .filter(|name| {
-            let giving: Vec<(&Source, &Field)> =
-                found.iter().filter_map(|s| s.fields.iter().find(|f| &f.name == name).map(|f| (s, f))).collect();
+            let giving: Vec<(&Source, &Field)> = found
+                .iter()
+                .filter_map(|s| s.fields.iter().find(|f| &f.name == name).map(|f| (s, f)))
+                .collect();
             !giving.is_empty()
                 && giving.iter().any(|(_, f)| !f.optional)
-                && giving.iter().all(|(s, _)| ended_without_answer(s.node["id"].as_str().unwrap_or("")))
+                && giving
+                    .iter()
+                    .all(|(s, _)| ended_without_answer(s.node["id"].as_str().unwrap_or("")))
         })
         .collect();
     (!lost.is_empty()).then(|| (false, lost.join(", ")))
 }
 
 /// `readableAnswerInputs`: an input that is a typed answer reads as `name: value` lines.
-pub fn readable_inputs(g: &Value, node_id: &str, latest: &impl Latest, inputs: &[String]) -> Vec<String> {
+pub fn readable_inputs(
+    g: &Value,
+    node_id: &str,
+    latest: &impl Latest,
+    inputs: &[String],
+) -> Vec<String> {
     let given: Vec<(String, Answer)> = sources(g, node_id)
         .iter()
         .filter_map(|s| {
             let output = latest.output(s.node["id"].as_str().unwrap_or(""))?;
-            (!output.is_empty() && s.node["kind"] != "trigger").then(|| (js::trim(output).to_string(), given_answer(s, output)))
+            (!output.is_empty() && s.node["kind"] != "trigger")
+                .then(|| (js::trim(output).to_string(), given_answer(s, output)))
         })
         .collect();
     if given.is_empty() {
@@ -955,7 +1167,10 @@ pub fn readable_inputs(g: &Value, node_id: &str, latest: &impl Latest, inputs: &
 
 /// `modelAnswerAsk`.
 pub fn model_answer_ask(fields: &[Field]) -> String {
-    format!("Answer with only one JSON object, with no other text, with these fields:\n{}", instruction(fields))
+    format!(
+        "Answer with only one JSON object, with no other text, with these fields:\n{}",
+        instruction(fields)
+    )
 }
 
 /// `agentAnswerAsk`.
@@ -978,16 +1193,31 @@ pub fn answer_fix_ask(fields: &[Field], problems: &[ValueProblem]) -> String {
 /// `readGivenAnswer`: the answer as JSON, or its problems.
 pub fn read_given(fields: &[Field], value: &Value) -> Result<String, Vec<ValueProblem>> {
     let (answer, problems) = check(fields, value, "refuse", true);
-    if problems.is_empty() { Ok(Value::Object(answer).to_string()) } else { Err(problems) }
+    if problems.is_empty() {
+        Ok(Value::Object(answer).to_string())
+    } else {
+        Err(problems)
+    }
 }
 
 /// `readAnswer`.
 pub fn read_answer(fields: &[Field], text: &str) -> Result<String, Vec<ValueProblem>> {
     let Some(record) = last_json_object(text) else {
-        return Err(vec![ValueProblem { name: fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>().join(", "), problem: "json" }]);
+        return Err(vec![ValueProblem {
+            name: fields
+                .iter()
+                .map(|f| f.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
+            problem: "json",
+        }]);
     };
     let unwrapped = match record.get("answer") {
-        Some(Value::Object(inner)) if record.len() == 1 && !fields.iter().any(|f| f.name == "answer") => Value::Object(inner.clone()),
+        Some(Value::Object(inner))
+            if record.len() == 1 && !fields.iter().any(|f| f.name == "answer") =>
+        {
+            Value::Object(inner.clone())
+        }
         _ => Value::Object(record),
     };
     read_given(fields, &unwrapped)
@@ -1000,15 +1230,28 @@ pub fn run_input_problems(trigger: &Value, input: &str) -> Vec<ValueProblem> {
         return Vec::new();
     }
     let Some(record) = last_json_object(input) else {
-        return vec![ValueProblem { name: fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>().join(", "), problem: "json" }];
+        return vec![ValueProblem {
+            name: fields
+                .iter()
+                .map(|f| f.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
+            problem: "json",
+        }];
     };
-    let given = if record.contains_key("data") { record["data"].clone() } else { Value::Object(record) };
+    let given = if record.contains_key("data") {
+        record["data"].clone()
+    } else {
+        Value::Object(record)
+    };
     check(&fields, &given, "refuseMiscased", false).1
 }
 
 /// `withRunAnswerSpec`: the current node with the answer spec it had in the run.
 pub fn with_run_answer_spec(node: &Value, run_node: Option<&Value>) -> Value {
-    let Some(run_node) = run_node.filter(|r| r["kind"] == node["kind"]) else { return node.clone() };
+    let Some(run_node) = run_node.filter(|r| r["kind"] == node["kind"]) else {
+        return node.clone();
+    };
     let mut out = node.clone();
     if let Some(fields) = out["fields"].as_object_mut() {
         fields.remove(ANSWER_FIELD);
@@ -1021,7 +1264,11 @@ pub fn with_run_answer_spec(node: &Value, run_node: Option<&Value>) -> Value {
 
 /// `answerProblemNames`.
 pub fn problem_list(problems: &[ValueProblem]) -> String {
-    problems.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ")
+    problems
+        .iter()
+        .map(|p| p.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 #[cfg(test)]
@@ -1030,14 +1277,23 @@ mod tests {
 
     #[test]
     fn spec_and_check() {
-        let (fields, problems) = parse_spec("priority: high|normal|low; count: integer\ndone?: yes/no\n__x");
+        let (fields, problems) =
+            parse_spec("priority: high|normal|low; count: integer\ndone?: yes/no\n__x");
         assert_eq!(fields.len(), 3);
         assert_eq!(fields[0].labels, ["high", "normal", "low"]);
         assert!(fields[2].optional);
         assert_eq!(problems, [SpecProblem::Name("__x".into())]);
-        let (answer, problems) = check(&fields, &json!({ "priority": "HIGH", "count": "3" }), "refuse", true);
+        let (answer, problems) = check(
+            &fields,
+            &json!({ "priority": "HIGH", "count": "3" }),
+            "refuse",
+            true,
+        );
         assert!(problems.is_empty());
-        assert_eq!(Value::Object(answer.clone()).to_string(), r#"{"priority":"high","count":3}"#);
+        assert_eq!(
+            Value::Object(answer.clone()).to_string(),
+            r#"{"priority":"high","count":3}"#
+        );
         let parsed = graph::parse_check("priority = high and count > 2 or not done").unwrap();
         assert!(check_passes(&parsed, &answer));
         let parsed = graph::parse_check("title contains \"refund\"").unwrap();
@@ -1046,12 +1302,21 @@ mod tests {
 
     #[test]
     fn json_and_templates() {
-        assert_eq!(last_json_object("a {\"x\": 1} b {\"y\": \"}\"} {bad").unwrap()["y"], "}");
+        assert_eq!(
+            last_json_object("a {\"x\": 1} b {\"y\": \"}\"} {bad").unwrap()["y"],
+            "}"
+        );
         let values = HashMap::from([("name".to_string(), "Ana".to_string())]);
-        assert_eq!(fill_template("Hi {{ name }} {{other}}", &values), "Hi Ana {{other}}");
+        assert_eq!(
+            fill_template("Hi {{ name }} {{other}}", &values),
+            "Hi Ana {{other}}"
+        );
         let read = read_answer(&parse_spec("answer: text").0, "{\"answer\": {\"x\": 1}}");
         assert!(read.is_err());
-        assert_eq!(read_answer(&parse_spec("x: number").0, "ok {\"answer\": {\"x\": 1.5}}").unwrap(), r#"{"x":1.5}"#);
+        assert_eq!(
+            read_answer(&parse_spec("x: number").0, "ok {\"answer\": {\"x\": 1.5}}").unwrap(),
+            r#"{"x":1.5}"#
+        );
         let schedule = schedule_record("Run time: 2026-01-01T08:00:00.000Z\nLocal time of this run: Thursday, 2026-01-01 05:00 in America/Sao_Paulo (GMT-03:00)").unwrap();
         assert_eq!(schedule["weekday"], "Thursday");
         assert_eq!(schedule["localTime"], "05:00");

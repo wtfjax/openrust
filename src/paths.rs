@@ -7,7 +7,9 @@ pub fn root() -> PathBuf {
     if let Ok(dir) = std::env::var("OPENRUST_HOME") {
         return PathBuf::from(dir);
     }
-    dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")).join("OpenRust")
+    dirs::home_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("OpenRust")
 }
 
 /// `~/OpenRust/Agents/<agent-id>` — one working directory per agent.

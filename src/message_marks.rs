@@ -44,7 +44,10 @@ const MESSAGE_UNAVAILABLE: &str = "The message is no longer available.";
 /// Adds the reply columns to databases made before replies.
 pub fn migrate(conn: &Connection) {
     let _ = conn.execute_batch(SCHEMA);
-    if conn.prepare("SELECT reply_to FROM messages LIMIT 0").is_err() {
+    if conn
+        .prepare("SELECT reply_to FROM messages LIMIT 0")
+        .is_err()
+    {
         let _ = conn.execute_batch("ALTER TABLE messages ADD COLUMN reply_to TEXT; ALTER TABLE queue ADD COLUMN reply_to TEXT;");
     }
 }
@@ -82,13 +85,20 @@ pub fn message(store: &Store, agent: &str, id: &str) -> Option<Message> {
 // ---- replies -----------------------------------------------------------------
 
 pub fn set_queue_reply(store: &Store, queue_id: i64, reply_to: &str) {
-    let _ = store.db().execute("UPDATE queue SET reply_to = ?2 WHERE id = ?1", params![queue_id, reply_to]);
+    let _ = store.db().execute(
+        "UPDATE queue SET reply_to = ?2 WHERE id = ?1",
+        params![queue_id, reply_to],
+    );
 }
 
 pub fn queue_reply(store: &Store, queue_id: i64) -> Option<String> {
     store
         .db()
-        .query_row("SELECT reply_to FROM queue WHERE id = ?1", [queue_id], |r| r.get::<_, Option<String>>(0))
+        .query_row(
+            "SELECT reply_to FROM queue WHERE id = ?1",
+            [queue_id],
+            |r| r.get::<_, Option<String>>(0),
+        )
         .ok()
         .flatten()
 }
@@ -96,7 +106,10 @@ pub fn queue_reply(store: &Store, queue_id: i64) -> Option<String> {
 /// Carries a claimed message's reply target onto its chat line.
 pub fn claimed(store: &Store, queue_id: i64, message_row: i64) -> Option<String> {
     let reply = queue_reply(store, queue_id)?;
-    let _ = store.db().execute("UPDATE messages SET reply_to = ?2 WHERE id = ?1", params![message_row, reply]);
+    let _ = store.db().execute(
+        "UPDATE messages SET reply_to = ?2 WHERE id = ?1",
+        params![message_row, reply],
+    );
     Some(reply)
 }
 
@@ -111,7 +124,11 @@ pub fn reply_prompt(store: &Store, agent: &str, reply_to: &str, text: &str) -> S
         "--- referenced message ---".into(),
         referenced,
         "--- user reply ---".into(),
-        if text.is_empty() { "(The reply contains attachments only.)".into() } else { text.to_string() },
+        if text.is_empty() {
+            "(The reply contains attachments only.)".into()
+        } else {
+            text.to_string()
+        },
     ]
     .join("\n")
 }
@@ -145,11 +162,18 @@ fn actor_json(actor: &str) -> Value {
 fn reactions_for(store: &Store, agent: &str) -> HashMap<String, Vec<(String, String)>> {
     let mut out: HashMap<String, Vec<(String, String)>> = HashMap::new();
     let db = store.db();
-    let Ok(mut st) = db.prepare("SELECT message_id, actor, emoji FROM message_reactions WHERE agent_id = ?1 ORDER BY rowid")
-    else {
+    let Ok(mut st) = db.prepare(
+        "SELECT message_id, actor, emoji FROM message_reactions WHERE agent_id = ?1 ORDER BY rowid",
+    ) else {
         return out;
     };
-    let rows = st.query_map([agent], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)));
+    let rows = st.query_map([agent], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+        ))
+    });
     for (message, actor, emoji) in rows.into_iter().flatten().flatten() {
         out.entry(message).or_default().push((actor, emoji));
     }
@@ -169,9 +193,15 @@ pub fn decorate(store: &Store, agent: &str, messages: &mut [Value]) {
     let reactions = reactions_for(store, agent);
     for m in messages {
         let list = m["id"].as_str().and_then(|id| reactions.get(id));
-        let mine = list.and_then(|l| l.iter().find(|(a, _)| a == "user")).map(|(_, e)| e.clone());
+        let mine = list
+            .and_then(|l| l.iter().find(|(a, _)| a == "user"))
+            .map(|(_, e)| e.clone());
         let json_list: Vec<Value> = list
-            .map(|l| l.iter().map(|(a, e)| json!({ "emoji": e, "actor": actor_json(a) })).collect())
+            .map(|l| {
+                l.iter()
+                    .map(|(a, e)| json!({ "emoji": e, "actor": actor_json(a) }))
+                    .collect()
+            })
             .unwrap_or_default();
         m["reactions"] = json!(json_list);
         m["reaction"] = json!(mine);
@@ -218,16 +248,21 @@ fn set_reaction(ob: &Ob, p: &Value) -> Result<Value, String> {
     };
     let agent = required(&p["agentId"], "agentId", IDENTIFIER_LIMIT)?;
     let message_id = required(&p["messageId"], "messageId", IDENTIFIER_LIMIT)?;
-    ob.store.agent(&agent).ok_or_else(|| format!("Unknown agent: {agent}"))?;
+    ob.store
+        .agent(&agent)
+        .ok_or_else(|| format!("Unknown agent: {agent}"))?;
     let message = message(&ob.store, &agent, &message_id)
         .filter(|m| m.role != "tool")
         .ok_or_else(|| MESSAGE_UNAVAILABLE.to_string())?;
     let previous = reaction_for(&ob.store, &agent, &message_id);
-    let answer = (message.role == "assistant" && emoji.is_some() && emoji != previous).then(|| emoji.clone()).flatten();
+    let answer = (message.role == "assistant" && emoji.is_some() && emoji != previous)
+        .then(|| emoji.clone())
+        .flatten();
     save_reaction(&ob.store, &agent, &message_id, emoji.as_deref());
     ob.event(json!({ "type": "conversation", "snapshot": ob.snapshot(&agent) }));
     if let Some(answer) = answer {
-        let sent = ob.send(&json!({ "agentId": agent, "text": answer, "replyToMessageId": message_id }));
+        let sent =
+            ob.send(&json!({ "agentId": agent, "text": answer, "replyToMessageId": message_id }));
         if let Err(e) = sent {
             save_reaction(&ob.store, &agent, &message_id, previous.as_deref());
             ob.event(json!({ "type": "conversation", "snapshot": ob.snapshot(&agent) }));
@@ -241,7 +276,10 @@ fn set_reaction(ob: &Ob, p: &Value) -> Result<Value, String> {
 
 /// canPin: not a system line, not a reply still streaming.
 fn can_pin(m: &Message) -> bool {
-    matches!(m.role.as_str(), "user" | "agent" | "assistant" | "error" | crate::routines::ROUTINE_ROLE)
+    matches!(
+        m.role.as_str(),
+        "user" | "agent" | "assistant" | "error" | crate::routines::ROUTINE_ROLE
+    )
 }
 
 fn message_json_id(m: &Message) -> String {
@@ -250,9 +288,16 @@ fn message_json_id(m: &Message) -> String {
 
 /// pinnedMessage.
 fn pinned_json(m: &Message, pinned_at: &str, pinned_by: &str) -> Value {
-    let author = if matches!(m.role.as_str(), "user" | crate::routines::ROUTINE_ROLE) { "user" } else { "agent" };
+    let author = if matches!(m.role.as_str(), "user" | crate::routines::ROUTINE_ROLE) {
+        "user"
+    } else {
+        "agent"
+    };
     let sender_agent = (m.role == "agent").then(|| m.author.clone());
-    let text: String = crate::js::trim(&m.content).chars().take(PIN_TEXT_LIMIT).collect();
+    let text: String = crate::js::trim(&m.content)
+        .chars()
+        .take(PIN_TEXT_LIMIT)
+        .collect();
     json!({
         "messageId": message_json_id(m),
         "taskId": Value::Null,
@@ -279,16 +324,21 @@ pub fn list_pins(store: &Store, agent: &str) -> Value {
         ) else {
             return json!({ "agentId": agent, "pins": [] });
         };
-        st.query_map(params![agent, PINS_LIST_LIMIT], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-            .map(|rows| rows.flatten().collect())
-            .unwrap_or_default()
+        st.query_map(params![agent, PINS_LIST_LIMIT], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default()
     };
     let pins: Vec<Value> = rows
         .iter()
         .filter_map(|(id, at, by)| {
             let mut m = message(store, agent, id).filter(can_pin)?;
             if m.role == "agent" {
-                m.author = store.agent_by_name(&m.author).map(|a| a.id).unwrap_or_default();
+                m.author = store
+                    .agent_by_name(&m.author)
+                    .map(|a| a.id)
+                    .unwrap_or_default();
                 if m.author.is_empty() {
                     m.role = "user".into();
                 }
@@ -302,10 +352,17 @@ pub fn list_pins(store: &Store, agent: &str) -> Value {
 fn pin_count(store: &Store, agent: &str) -> i64 {
     let ids: Vec<String> = {
         let db = store.db();
-        let Ok(mut st) = db.prepare("SELECT message_id FROM message_pins WHERE agent_id = ?1") else { return 0 };
-        st.query_map([agent], |r| r.get(0)).map(|rows| rows.flatten().collect()).unwrap_or_default()
+        let Ok(mut st) = db.prepare("SELECT message_id FROM message_pins WHERE agent_id = ?1")
+        else {
+            return 0;
+        };
+        st.query_map([agent], |r| r.get(0))
+            .map(|rows| rows.flatten().collect())
+            .unwrap_or_default()
     };
-    ids.iter().filter(|id| message(store, agent, id).is_some()).count() as i64
+    ids.iter()
+        .filter(|id| message(store, agent, id).is_some())
+        .count() as i64
 }
 
 /// MessagePins.set for a person.
@@ -337,10 +394,10 @@ fn set_pinned(ob: &Ob, p: &Value) -> Result<Value, String> {
         .is_some();
     if !pinned {
         if current {
-            let _ = ob
-                .store
-                .db()
-                .execute("DELETE FROM message_pins WHERE agent_id = ?1 AND message_id = ?2", params![agent, message_id]);
+            let _ = ob.store.db().execute(
+                "DELETE FROM message_pins WHERE agent_id = ?1 AND message_id = ?2",
+                params![agent, message_id],
+            );
             pins_changed(ob, &agent);
         }
         return Ok(list_pins(&ob.store, &agent));
@@ -378,7 +435,10 @@ pub fn forget(conn: &Connection, agent: &str) {
 }
 
 fn required(v: &Value, field: &str, max: usize) -> Result<String, String> {
-    let s = v.as_str().filter(|s| !crate::js::trim(s).is_empty()).ok_or_else(|| format!("{field} is required."))?;
+    let s = v
+        .as_str()
+        .filter(|s| !crate::js::trim(s).is_empty())
+        .ok_or_else(|| format!("{field} is required."))?;
     if crate::js::len(s) > max {
         return Err(format!("{field} is too long."));
     }
@@ -411,8 +471,17 @@ mod tests {
     #[test]
     fn reply_targets() {
         assert_eq!(reply_target(&json!({})).unwrap(), None);
-        assert_eq!(reply_target(&json!({ "replyToMessageId": " m3 " })).unwrap(), Some("m3".into()));
-        assert_eq!(reply_target(&json!({ "replyToMessageId": "  " })).unwrap(), None);
-        assert_eq!(reply_target(&json!({ "replyToMessageId": 3 })).unwrap_err(), "Invalid reply target.");
+        assert_eq!(
+            reply_target(&json!({ "replyToMessageId": " m3 " })).unwrap(),
+            Some("m3".into())
+        );
+        assert_eq!(
+            reply_target(&json!({ "replyToMessageId": "  " })).unwrap(),
+            None
+        );
+        assert_eq!(
+            reply_target(&json!({ "replyToMessageId": 3 })).unwrap_err(),
+            "Invalid reply target."
+        );
     }
 }

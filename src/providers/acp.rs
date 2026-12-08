@@ -99,7 +99,11 @@ impl Conn {
                 let pick = options
                     .iter()
                     .find(|o| o["kind"].as_str() == Some("allow_always"))
-                    .or_else(|| options.iter().find(|o| o["kind"].as_str().is_some_and(|k| k.starts_with("allow"))))
+                    .or_else(|| {
+                        options
+                            .iter()
+                            .find(|o| o["kind"].as_str().is_some_and(|k| k.starts_with("allow")))
+                    })
                     .or_else(|| options.first());
                 Ok(match pick {
                     Some(o) => json!({"outcome":{"outcome":"selected","optionId":o["optionId"]}}),
@@ -108,8 +112,11 @@ impl Conn {
             }
             "fs/read_text_file" => {
                 let path = self.abs(p["path"].as_str().unwrap_or(""));
-                let content = std::fs::read_to_string(&path).map_err(|e| (-32000, e.to_string()))?;
-                Ok(json!({"content": slice_lines(&content, p["line"].as_u64(), p["limit"].as_u64())}))
+                let content =
+                    std::fs::read_to_string(&path).map_err(|e| (-32000, e.to_string()))?;
+                Ok(
+                    json!({"content": slice_lines(&content, p["line"].as_u64(), p["limit"].as_u64())}),
+                )
             }
             "fs/write_text_file" => {
                 let path = self.abs(p["path"].as_str().unwrap_or(""));
@@ -129,7 +136,10 @@ impl Conn {
         if p.is_absolute() {
             path.to_string()
         } else {
-            std::path::Path::new(&self.cwd).join(p).to_string_lossy().into_owned()
+            std::path::Path::new(&self.cwd)
+                .join(p)
+                .to_string_lossy()
+                .into_owned()
         }
     }
 }
@@ -147,7 +157,10 @@ pub fn slice_lines(content: &str, line: Option<u64>, limit: Option<u64>) -> Stri
         .collect()
 }
 
-fn command_line(input: &TurnInput, d: &ProviderDef) -> Result<(std::path::PathBuf, Vec<String>), String> {
+fn command_line(
+    input: &TurnInput,
+    d: &ProviderDef,
+) -> Result<(std::path::PathBuf, Vec<String>), String> {
     if d.id == "acp" {
         let words = proc::split_words(&input.agent.command);
         let (exe, args) = words
@@ -156,11 +169,19 @@ fn command_line(input: &TurnInput, d: &ProviderDef) -> Result<(std::path::PathBu
         let path = proc::resolve(exe).ok_or_else(|| format!("Comando não encontrado: {exe}"))?;
         Ok((path, args.to_vec()))
     } else {
-        Ok((super::resolve_exe(d)?, d.args.iter().map(|s| s.to_string()).collect()))
+        Ok((
+            super::resolve_exe(d)?,
+            d.args.iter().map(|s| s.to_string()).collect(),
+        ))
     }
 }
 
-pub fn run(input: &TurnInput, d: &ProviderDef, sink: &mut dyn FnMut(Ev), cancel: &Cancel) -> TurnResult {
+pub fn run(
+    input: &TurnInput,
+    d: &ProviderDef,
+    sink: &mut dyn FnMut(Ev),
+    cancel: &Cancel,
+) -> TurnResult {
     // These providers keep to the workspace only inside a confined process (confineSpawnTarget),
     // which OpenBot builds with macOS's sandbox-exec; elsewhere it refuses the turn.
     if super::workspace_only(input.agent) {
@@ -187,7 +208,12 @@ pub fn run(input: &TurnInput, d: &ProviderDef, sink: &mut dyn FnMut(Ev), cancel:
             }
         }
     });
-    let mut conn = Conn { stdin: child.stdin.take().unwrap(), rx, next_id: 0, cwd: agent.workspace.clone() };
+    let mut conn = Conn {
+        stdin: child.stdin.take().unwrap(),
+        rx,
+        next_id: 0,
+        cwd: agent.workspace.clone(),
+    };
 
     let outcome = session(&mut conn, input, sink, cancel);
     drop(conn);
@@ -204,7 +230,12 @@ pub fn run(input: &TurnInput, d: &ProviderDef, sink: &mut dyn FnMut(Ev), cancel:
     }
 }
 
-fn session(conn: &mut Conn, input: &TurnInput, sink: &mut dyn FnMut(Ev), cancel: &Cancel) -> TurnResult {
+fn session(
+    conn: &mut Conn,
+    input: &TurnInput,
+    sink: &mut dyn FnMut(Ev),
+    cancel: &Cancel,
+) -> TurnResult {
     let agent = input.agent;
     let id = conn.request(
         "initialize",
@@ -215,34 +246,52 @@ fn session(conn: &mut Conn, input: &TurnInput, sink: &mut dyn FnMut(Ev), cancel:
         }),
     )?;
     let init = conn.wait(id, Some(Duration::from_secs(120)), cancel, &mut |_| {})?;
-    let can_load = init["agentCapabilities"]["loadSession"].as_bool().unwrap_or(false);
+    let can_load = init["agentCapabilities"]["loadSession"]
+        .as_bool()
+        .unwrap_or(false);
 
     let mcp = match &input.mcp_exe {
-        Some(exe) => json!([{"name": "openrust", "command": exe, "args": input.mcp_args(), "env": []}]),
+        Some(exe) => {
+            json!([{"name": "openrust", "command": exe, "args": input.mcp_args(), "env": []}])
+        }
         None => json!([]),
     };
     let mut session_id: Option<String> = None;
     if let (true, Some(sid)) = (can_load, agent.session_id.as_deref()) {
-        let id = conn.request("session/load", json!({"sessionId": sid, "cwd": agent.workspace, "mcpServers": mcp}))?;
+        let id = conn.request(
+            "session/load",
+            json!({"sessionId": sid, "cwd": agent.workspace, "mcpServers": mcp}),
+        )?;
         match conn.wait(id, Some(Duration::from_secs(120)), cancel, &mut |_| {}) {
             Ok(_) => session_id = Some(sid.to_string()),
             Err(e) if e.is_empty() || cancel.is_cancelled() => return Err(e),
-            Err(_) => sink(Ev::Note("Sessão anterior não pôde ser carregada; iniciando uma nova.".into())),
+            Err(_) => sink(Ev::Note(
+                "Sessão anterior não pôde ser carregada; iniciando uma nova.".into(),
+            )),
         }
     }
     let fresh = session_id.is_none();
     let sid = match session_id {
         Some(s) => s,
         None => {
-            let id = conn.request("session/new", json!({"cwd": agent.workspace, "mcpServers": mcp}))?;
+            let id = conn.request(
+                "session/new",
+                json!({"cwd": agent.workspace, "mcpServers": mcp}),
+            )?;
             let res = conn.wait(id, Some(Duration::from_secs(120)), cancel, &mut |_| {})?;
-            let sid = res["sessionId"].as_str().ok_or("Agente ACP não criou a sessão.")?.to_string();
+            let sid = res["sessionId"]
+                .as_str()
+                .ok_or("Agente ACP não criou a sessão.")?
+                .to_string();
             sink(Ev::Session(sid.clone()));
             sid
         }
     };
     if !agent.model.trim().is_empty() {
-        if let Ok(id) = conn.request("session/set_model", json!({"sessionId": sid, "modelId": agent.model.trim()})) {
+        if let Ok(id) = conn.request(
+            "session/set_model",
+            json!({"sessionId": sid, "modelId": agent.model.trim()}),
+        ) {
             if let Err(e) = conn.wait(id, Some(Duration::from_secs(30)), cancel, &mut |_| {}) {
                 if e.is_empty() {
                     return Err(e);
@@ -254,7 +303,12 @@ fn session(conn: &mut Conn, input: &TurnInput, sink: &mut dyn FnMut(Ev), cancel:
 
     // An ACP session has no system prompt: a new session gets the system text with its first turn.
     let prompt_text = if fresh {
-        format!("{}\n{}\n\n{}", super::system_preamble(agent), agent.instructions.trim(), input.prompt)
+        format!(
+            "{}\n{}\n\n{}",
+            super::system_preamble(agent),
+            agent.instructions.trim(),
+            input.prompt
+        )
     } else {
         input.prompt.clone()
     };
@@ -263,8 +317,11 @@ fn session(conn: &mut Conn, input: &TurnInput, sink: &mut dyn FnMut(Ev), cancel:
         json!({"sessionId": sid, "prompt": [{"type": "text", "text": prompt_text}]}),
     )?;
     let mut text = String::new();
-    let res = conn.wait(id, None, cancel, &mut |u| {
-        match u["sessionUpdate"].as_str().unwrap_or("") {
+    let res = conn.wait(
+        id,
+        None,
+        cancel,
+        &mut |u| match u["sessionUpdate"].as_str().unwrap_or("") {
             "agent_message_chunk" => {
                 if let Some(t) = u["content"]["text"].as_str() {
                     text.push_str(t);
@@ -291,8 +348,8 @@ fn session(conn: &mut Conn, input: &TurnInput, sink: &mut dyn FnMut(Ev), cancel:
                 sink(Ev::Tool(format!("plano com {n} etapas")));
             }
             _ => {}
-        }
-    });
+        },
+    );
     if cancel.is_cancelled() {
         conn.notify("session/cancel", json!({"sessionId": sid}));
         return Err("Cancelado.".into());

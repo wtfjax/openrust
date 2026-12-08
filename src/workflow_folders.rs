@@ -29,7 +29,10 @@ fn stored(ob: &Ob) -> Value {
 }
 
 fn workflow_ids(ob: &Ob) -> Result<HashSet<String>, String> {
-    Ok(crate::workflows::list(&ob.store)?.iter().filter_map(|s| s["id"].as_str().map(String::from)).collect())
+    Ok(crate::workflows::list(&ob.store)?
+        .iter()
+        .filter_map(|s| s["id"].as_str().map(String::from))
+        .collect())
 }
 
 /// `refusalText`.
@@ -68,9 +71,9 @@ fn change(ob: &Ob, action: Value) -> Result<Value, String> {
 pub fn handle(ob: &Ob, channel: &str, p: &Value) -> Option<Result<Value, String>> {
     Some(match channel {
         "workflows:folders" => read(ob),
-        "workflows:folder-action" => {
-            rules::parse_workflow_folder_action(p.clone()).map_err(|e| e.trim_start_matches("Error: ").to_string()).and_then(|a| change(ob, a))
-        }
+        "workflows:folder-action" => rules::parse_workflow_folder_action(p.clone())
+            .map_err(|e| e.trim_start_matches("Error: ").to_string())
+            .and_then(|a| change(ob, a)),
         _ => return None,
     })
 }

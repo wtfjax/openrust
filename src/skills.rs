@@ -26,7 +26,12 @@ fn provider_folders(provider: &str) -> &'static [&'static str] {
         "antigravity" | "gemini" => &[".gemini/skills", ".agents/skills"],
         "cursor" => &[".cursor/skills", ".claude/skills", ".agents/skills"],
         "cline" => &[".cline/skills", ".clinerules/skills", ".agents/skills"],
-        "kimi" => &[".kimi/skills", ".claude/skills", ".codex/skills", ".agents/skills"],
+        "kimi" => &[
+            ".kimi/skills",
+            ".claude/skills",
+            ".codex/skills",
+            ".agents/skills",
+        ],
         "devin" => &[".devin/skills", ".claude/skills", ".agents/skills"],
         "copilot" => &[".github/skills", ".agents/skills", ".claude/skills"],
         "mistral" => &[".vibe/skills", ".agents/skills"],
@@ -35,12 +40,25 @@ fn provider_folders(provider: &str) -> &'static [&'static str] {
 }
 
 const ALL_WORKSPACE_FOLDERS: [&str; 12] = [
-    ".agents/skills", ".claude/skills", ".opencode/skills", ".gemini/skills", ".cursor/skills", ".cline/skills",
-    ".clinerules/skills", ".kimi/skills", ".codex/skills", ".devin/skills", ".github/skills", ".vibe/skills",
+    ".agents/skills",
+    ".claude/skills",
+    ".opencode/skills",
+    ".gemini/skills",
+    ".cursor/skills",
+    ".cline/skills",
+    ".clinerules/skills",
+    ".kimi/skills",
+    ".codex/skills",
+    ".devin/skills",
+    ".github/skills",
+    ".vibe/skills",
 ];
 
 fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 fn lock_path(ws: &Path) -> PathBuf {
@@ -58,10 +76,17 @@ fn target_dirs(ws: &Path, slug: &str) -> [PathBuf; 2] {
 fn read_lock(ws: &Path) -> Result<Value, String> {
     match std::fs::read_to_string(lock_path(ws)) {
         Ok(text) => {
-            let v: Value = serde_json::from_str(&text).map_err(|_| "O arquivo de habilidades do agente é inválido.".to_string())?;
-            if v["skills"].is_object() { Ok(v) } else { Err("O arquivo de habilidades do agente é inválido.".into()) }
+            let v: Value = serde_json::from_str(&text)
+                .map_err(|_| "O arquivo de habilidades do agente é inválido.".to_string())?;
+            if v["skills"].is_object() {
+                Ok(v)
+            } else {
+                Err("O arquivo de habilidades do agente é inválido.".into())
+            }
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(json!({ "version": 1, "skills": {} })),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            Ok(json!({ "version": 1, "skills": {} }))
+        }
         Err(e) => Err(e.to_string()),
     }
 }
@@ -70,7 +95,14 @@ fn write_lock(ws: &Path, lock: &Value) -> Result<(), String> {
     let path = lock_path(ws);
     std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, format!("{}\n", serde_json::to_string_pretty(lock).unwrap_or_default())).map_err(|e| e.to_string())?;
+    std::fs::write(
+        &tmp,
+        format!(
+            "{}\n",
+            serde_json::to_string_pretty(lock).unwrap_or_default()
+        ),
+    )
+    .map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
 }
 
@@ -84,7 +116,10 @@ fn entry_folders(entry: &Value) -> Vec<String> {
 
 /// Files of one skill bundle split into its folders (a pack installs its
 /// `skills/<slug>-<child>/` entries as folders of their own).
-fn split_folders(slug: &str, files: &BTreeMap<String, Vec<u8>>) -> (Vec<String>, BTreeMap<String, BTreeMap<String, Vec<u8>>>) {
+fn split_folders(
+    slug: &str,
+    files: &BTreeMap<String, Vec<u8>>,
+) -> (Vec<String>, BTreeMap<String, BTreeMap<String, Vec<u8>>>) {
     let children: Vec<String> = files
         .keys()
         .filter_map(|p| {
@@ -96,15 +131,32 @@ fn split_folders(slug: &str, files: &BTreeMap<String, Vec<u8>>) -> (Vec<String>,
     folders.insert(slug.to_string(), BTreeMap::new());
     for (path, bytes) in files {
         let parts: Vec<&str> = path.split('/').collect();
-        let nested = parts.len() > 2 && parts[0] == "skills" && children.iter().any(|c| c == parts[1]);
-        let (folder, name) = if nested { (parts[1].to_string(), parts[2..].join("/")) } else { (slug.to_string(), path.clone()) };
-        folders.entry(folder).or_default().insert(name, bytes.clone());
+        let nested =
+            parts.len() > 2 && parts[0] == "skills" && children.iter().any(|c| c == parts[1]);
+        let (folder, name) = if nested {
+            (parts[1].to_string(), parts[2..].join("/"))
+        } else {
+            (slug.to_string(), path.clone())
+        };
+        folders
+            .entry(folder)
+            .or_default()
+            .insert(name, bytes.clone());
     }
     (children, folders)
 }
 
-fn folder_state(ws: &Path, folder: &str, files: &Map<String, Value>, enabled: bool) -> &'static str {
-    let roots: Vec<PathBuf> = if enabled { target_dirs(ws, folder).to_vec() } else { vec![disabled_dir(ws, folder)] };
+fn folder_state(
+    ws: &Path,
+    folder: &str,
+    files: &Map<String, Value>,
+    enabled: bool,
+) -> &'static str {
+    let roots: Vec<PathBuf> = if enabled {
+        target_dirs(ws, folder).to_vec()
+    } else {
+        vec![disabled_dir(ws, folder)]
+    };
     let (mut complete, mut missing) = (0, false);
     for root in &roots {
         if !root.exists() {
@@ -123,7 +175,11 @@ fn folder_state(ws: &Path, folder: &str, files: &Map<String, Value>, enabled: bo
             }
         }
     }
-    if complete == roots.len() && !missing { "installed" } else { "needs-repair" }
+    if complete == roots.len() && !missing {
+        "installed"
+    } else {
+        "needs-repair"
+    }
 }
 
 fn has_unexpected_files(root: &Path, files: &Map<String, Value>) -> bool {
@@ -141,7 +197,9 @@ fn has_unexpected_files(root: &Path, files: &Map<String, Value>) -> bool {
     }
     let mut found = Vec::new();
     walk(root, root, &mut found);
-    found.iter().any(|f| !files.contains_key(f) && !f.contains("__pycache__") && !f.ends_with(".pyc"))
+    found
+        .iter()
+        .any(|f| !files.contains_key(f) && !f.contains("__pycache__") && !f.ends_with(".pyc"))
 }
 
 fn entry_state(ws: &Path, entry: &Value) -> &'static str {
@@ -153,9 +211,24 @@ fn entry_state(ws: &Path, entry: &Value) -> &'static str {
     for folder in &folder_list {
         // A pack's lock lists every file by its path in the bundle.
         let own: Map<String, Value> = if folder == slug {
-            files.iter().filter(|(k, _)| !folder_list.iter().skip(1).any(|c| k.starts_with(&format!("skills/{c}/")))).map(|(k, v)| (k.clone(), v.clone())).collect()
+            files
+                .iter()
+                .filter(|(k, _)| {
+                    !folder_list
+                        .iter()
+                        .skip(1)
+                        .any(|c| k.starts_with(&format!("skills/{c}/")))
+                })
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect()
         } else {
-            files.iter().filter_map(|(k, v)| k.strip_prefix(&format!("skills/{folder}/")).map(|r| (r.to_string(), v.clone()))).collect()
+            files
+                .iter()
+                .filter_map(|(k, v)| {
+                    k.strip_prefix(&format!("skills/{folder}/"))
+                        .map(|r| (r.to_string(), v.clone()))
+                })
+                .collect()
         };
         match folder_state(ws, folder, &own, enabled) {
             "modified" => return "modified",
@@ -168,7 +241,11 @@ fn entry_state(ws: &Path, entry: &Value) -> &'static str {
 
 fn to_installed(entry: &Value, available: i64, state: &str) -> Value {
     let version = entry["version"].as_i64().unwrap_or(1);
-    let state = if state == "installed" && available > version { "update-available" } else { state };
+    let state = if state == "installed" && available > version {
+        "update-available"
+    } else {
+        state
+    };
     let id = entry["skillId"].as_str().unwrap_or("");
     let mut out = json!({
         "skillId": id,
@@ -180,7 +257,11 @@ fn to_installed(entry: &Value, available: i64, state: &str) -> Value {
         "enabled": entry["enabled"].as_bool() != Some(false),
         "origin": if id.starts_with("local-skill-") { "local" } else { "marketplace" },
     });
-    if let Some(d) = entry["description"].as_str().map(str::trim).filter(|d| !d.is_empty() && d.len() <= DESCRIPTION_MAX) {
+    if let Some(d) = entry["description"]
+        .as_str()
+        .map(str::trim)
+        .filter(|d| !d.is_empty() && d.len() <= DESCRIPTION_MAX)
+    {
         out["description"] = json!(d);
     }
     out
@@ -198,11 +279,23 @@ pub fn list_installed(agent: &Agent) -> Result<Value, String> {
     let lock = read_lock(ws)?;
     let mut out: Vec<Value> = lock["skills"]
         .as_object()
-        .map(|m| m.values().map(|e| to_installed(e, available_version(e), entry_state(ws, e))).collect())
+        .map(|m| {
+            m.values()
+                .map(|e| to_installed(e, available_version(e), entry_state(ws, e)))
+                .collect()
+        })
         .unwrap_or_default();
-    let locked: Vec<String> = lock["skills"].as_object().map(|m| m.values().flat_map(entry_folders).collect()).unwrap_or_default();
+    let locked: Vec<String> = lock["skills"]
+        .as_object()
+        .map(|m| m.values().flat_map(entry_folders).collect())
+        .unwrap_or_default();
     out.extend(folder_skills(agent, &locked));
-    out.sort_by(|a, b| a["name"].as_str().unwrap_or("").cmp(b["name"].as_str().unwrap_or("")));
+    out.sort_by(|a, b| {
+        a["name"]
+            .as_str()
+            .unwrap_or("")
+            .cmp(b["name"].as_str().unwrap_or(""))
+    });
     Ok(Value::Array(out))
 }
 
@@ -212,7 +305,9 @@ fn folder_skills(agent: &Agent, exclude: &[String]) -> Vec<Value> {
     let reads = provider_folders(&agent.provider);
     let mut found: BTreeMap<String, Vec<&str>> = BTreeMap::new();
     for folder in ALL_WORKSPACE_FOLDERS {
-        let Ok(entries) = std::fs::read_dir(ws.join(folder)) else { continue };
+        let Ok(entries) = std::fs::read_dir(ws.join(folder)) else {
+            continue;
+        };
         let mut names: Vec<String> = entries
             .flatten()
             .filter(|e| e.path().is_dir())
@@ -265,7 +360,12 @@ fn frontmatter_description(text: &str) -> Option<String> {
     let rest = text.strip_prefix("---")?;
     let end = rest.find("\n---")?;
     rest[..end].lines().find_map(|line| {
-        let v = line.trim().strip_prefix("description:")?.trim().trim_matches(['"', '\'']).trim();
+        let v = line
+            .trim()
+            .strip_prefix("description:")?
+            .trim()
+            .trim_matches(['"', '\''])
+            .trim();
         (!v.is_empty() && v.len() <= DESCRIPTION_MAX).then(|| v.to_string())
     })
 }
@@ -289,13 +389,22 @@ fn resolve(skill_id: &str) -> Result<(Value, BTreeMap<String, Vec<u8>>), String>
     if skill_id.starts_with("local-skill-") {
         let detail = library::get(skill_id, None)?;
         let rev = detail["version"].as_u64().unwrap_or(1);
-        let bytes = std::fs::read(library::root().join(skill_id).join(rev.to_string()).join("bundle.zip")).map_err(|e| e.to_string())?;
+        let bytes = std::fs::read(
+            library::root()
+                .join(skill_id)
+                .join(rev.to_string())
+                .join("bundle.zip"),
+        )
+        .map_err(|e| e.to_string())?;
         files.extend(library::bundle_files(&bytes)?);
         return Ok((detail, files));
     }
-    let detail = crate::marketplace::skill(skill_id).ok_or("Esta habilidade não foi encontrada.")?;
+    let detail =
+        crate::marketplace::skill(skill_id).ok_or("Esta habilidade não foi encontrada.")?;
     for (path, b64) in detail["bundle"].as_object().into_iter().flatten() {
-        let bytes = base64::engine::general_purpose::STANDARD.decode(b64.as_str().unwrap_or("")).map_err(|e| e.to_string())?;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(b64.as_str().unwrap_or(""))
+            .map_err(|e| e.to_string())?;
         files.insert(path.clone(), bytes);
     }
     Ok((detail.clone(), files))
@@ -310,32 +419,52 @@ pub fn install(agent: &Agent, skill_id: &str, replace_modified: bool) -> Result<
     let (children, folders) = split_folders(&slug, &files);
     let mut lock = read_lock(ws)?;
     let existing = lock["skills"].get(skill_id).cloned();
-    let taken = lock["skills"].as_object().into_iter().flatten().any(|(id, e)| {
-        id != skill_id && entry_folders(e).iter().any(|f| folders.contains_key(f))
-    });
+    let taken = lock["skills"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .any(|(id, e)| id != skill_id && entry_folders(e).iter().any(|f| folders.contains_key(f)));
     if taken {
         return Err("Outra habilidade instalada já usa a pasta desta habilidade.".into());
     }
     if existing.is_none() && lock["skills"].as_object().map_or(0, |m| m.len()) >= MAX_AGENT_SKILLS {
-        return Err(format!("Um agente pode ter até {MAX_AGENT_SKILLS} habilidades."));
+        return Err(format!(
+            "Um agente pode ter até {MAX_AGENT_SKILLS} habilidades."
+        ));
     }
     if let Some(e) = &existing {
         if entry_state(ws, e) == "modified" && !replace_modified {
-            return Err("Esta habilidade foi alterada no agente. Confirme para substituir as alterações.".into());
+            return Err(
+                "Esta habilidade foi alterada no agente. Confirme para substituir as alterações."
+                    .into(),
+            );
         }
     }
-    let owned: Vec<String> = lock["skills"].as_object().into_iter().flatten().flat_map(|(_, e)| entry_folders(e)).collect();
+    let owned: Vec<String> = lock["skills"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .flat_map(|(_, e)| entry_folders(e))
+        .collect();
     for folder in folders.keys() {
         if owned.contains(folder) {
             continue;
         }
         if disabled_dir(ws, folder).exists() || target_dirs(ws, folder).iter().any(|t| t.exists()) {
-            return Err(format!("O agente já tem uma habilidade própria chamada {folder}."));
+            return Err(format!(
+                "O agente já tem uma habilidade própria chamada {folder}."
+            ));
         }
     }
-    let stay_disabled = existing.as_ref().is_some_and(|e| e["enabled"].as_bool() == Some(false));
+    let stay_disabled = existing
+        .as_ref()
+        .is_some_and(|e| e["enabled"].as_bool() == Some(false));
     for (folder, folder_files) in &folders {
-        let targets: Vec<PathBuf> = if stay_disabled { vec![disabled_dir(ws, folder)] } else { target_dirs(ws, folder).to_vec() };
+        let targets: Vec<PathBuf> = if stay_disabled {
+            vec![disabled_dir(ws, folder)]
+        } else {
+            target_dirs(ws, folder).to_vec()
+        };
         for target in targets {
             write_folder(&target, folder_files)?;
         }
@@ -366,7 +495,11 @@ pub fn install(agent: &Agent, skill_id: &str, replace_modified: bool) -> Result<
     }
     lock["skills"][skill_id] = entry.clone();
     write_lock(ws, &lock)?;
-    Ok(to_installed(&entry, detail["version"].as_i64().unwrap_or(1), "installed"))
+    Ok(to_installed(
+        &entry,
+        detail["version"].as_i64().unwrap_or(1),
+        "installed",
+    ))
 }
 
 fn remove_folder(ws: &Path, folder: &str, enabled: bool) {
@@ -381,9 +514,13 @@ fn remove_folder(ws: &Path, folder: &str, enabled: bool) {
 pub fn uninstall(agent: &Agent, skill_id: &str, remove_modified: bool) -> Result<Value, String> {
     let ws = Path::new(&agent.workspace);
     let mut lock = read_lock(ws)?;
-    let Some(entry) = lock["skills"].get(skill_id).cloned() else { return Ok(Value::Null) };
+    let Some(entry) = lock["skills"].get(skill_id).cloned() else {
+        return Ok(Value::Null);
+    };
     if entry_state(ws, &entry) == "modified" && !remove_modified {
-        return Err("Esta habilidade foi alterada no agente. Confirme para remover as alterações.".into());
+        return Err(
+            "Esta habilidade foi alterada no agente. Confirme para remover as alterações.".into(),
+        );
     }
     for folder in entry_folders(&entry) {
         remove_folder(ws, &folder, entry["enabled"].as_bool() != Some(false));
@@ -396,16 +533,27 @@ pub fn uninstall(agent: &Agent, skill_id: &str, remove_modified: bool) -> Result
 pub fn set_enabled(agent: &Agent, skill_id: &str, enabled: bool) -> Result<Value, String> {
     let ws = Path::new(&agent.workspace);
     let mut lock = read_lock(ws)?;
-    let entry = lock["skills"].get(skill_id).cloned().ok_or("Esta habilidade não foi encontrada.")?;
+    let entry = lock["skills"]
+        .get(skill_id)
+        .cloned()
+        .ok_or("Esta habilidade não foi encontrada.")?;
     let currently = entry["enabled"].as_bool() != Some(false);
     let state = entry_state(ws, &entry);
     if currently == enabled {
-        return Ok(to_installed(&entry, entry["version"].as_i64().unwrap_or(1), state));
+        return Ok(to_installed(
+            &entry,
+            entry["version"].as_i64().unwrap_or(1),
+            state,
+        ));
     }
     if !enabled {
         match state {
-            "modified" => return Err("Não dá para desativar uma habilidade alterada no agente.".into()),
-            "needs-repair" => return Err("Esta habilidade precisa ser reparada antes de ser desativada.".into()),
+            "modified" => {
+                return Err("Não dá para desativar uma habilidade alterada no agente.".into());
+            }
+            "needs-repair" => {
+                return Err("Esta habilidade precisa ser reparada antes de ser desativada.".into());
+            }
             _ => {}
         }
     }
@@ -436,38 +584,81 @@ pub fn set_enabled(agent: &Agent, skill_id: &str, enabled: bool) -> Result<Value
     }
     lock["skills"][skill_id] = entry.clone();
     write_lock(ws, &lock)?;
-    Ok(to_installed(&entry, entry["version"].as_i64().unwrap_or(1), entry_state(ws, &entry)))
+    Ok(to_installed(
+        &entry,
+        entry["version"].as_i64().unwrap_or(1),
+        entry_state(ws, &entry),
+    ))
 }
 
 fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
     std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
-    for e in std::fs::read_dir(from).map_err(|e| e.to_string())?.flatten() {
+    for e in std::fs::read_dir(from)
+        .map_err(|e| e.to_string())?
+        .flatten()
+    {
         let (src, dst) = (e.path(), to.join(e.file_name()));
-        if src.is_dir() { copy_dir(&src, &dst)?; } else { std::fs::copy(&src, &dst).map_err(|e| e.to_string())?; }
+        if src.is_dir() {
+            copy_dir(&src, &dst)?;
+        } else {
+            std::fs::copy(&src, &dst).map_err(|e| e.to_string())?;
+        }
     }
     Ok(())
 }
 
 pub fn handle(b: &crate::ipc::Backend, channel: &str, p: &Value) -> Option<Result<Value, String>> {
-    let agent_of = |id: Option<&str>| b.store.agent(id.unwrap_or("")).ok_or_else(|| "Agente não encontrado.".to_string());
+    let agent_of = |id: Option<&str>| {
+        b.store
+            .agent(id.unwrap_or(""))
+            .ok_or_else(|| "Agente não encontrado.".to_string())
+    };
     Some(match channel {
-        "skills:list-installed" => agent_of(p.as_str().or(p["agentId"].as_str())).and_then(|a| list_installed(&a)),
-        "skills:install" => agent_of(p["agentId"].as_str())
-            .and_then(|a| install(&a, p["skillId"].as_str().unwrap_or(""), p["replaceModified"].as_bool() == Some(true))),
-        "skills:uninstall" => agent_of(p["agentId"].as_str())
-            .and_then(|a| uninstall(&a, p["skillId"].as_str().unwrap_or(""), p["removeModified"].as_bool() == Some(true))),
-        "skills:set-enabled" => agent_of(p["agentId"].as_str())
-            .and_then(|a| set_enabled(&a, p["skillId"].as_str().unwrap_or(""), p["enabled"].as_bool() == Some(true))),
+        "skills:list-installed" => {
+            agent_of(p.as_str().or(p["agentId"].as_str())).and_then(|a| list_installed(&a))
+        }
+        "skills:install" => agent_of(p["agentId"].as_str()).and_then(|a| {
+            install(
+                &a,
+                p["skillId"].as_str().unwrap_or(""),
+                p["replaceModified"].as_bool() == Some(true),
+            )
+        }),
+        "skills:uninstall" => agent_of(p["agentId"].as_str()).and_then(|a| {
+            uninstall(
+                &a,
+                p["skillId"].as_str().unwrap_or(""),
+                p["removeModified"].as_bool() == Some(true),
+            )
+        }),
+        "skills:set-enabled" => agent_of(p["agentId"].as_str()).and_then(|a| {
+            set_enabled(
+                &a,
+                p["skillId"].as_str().unwrap_or(""),
+                p["enabled"].as_bool() == Some(true),
+            )
+        }),
         "skills:local-list" => Ok(Value::Array(library::list())),
-        "skills:local-get" => library::get(p["skillId"].as_str().or(p.as_str()).unwrap_or(""), p["revision"].as_u64()),
+        "skills:local-get" => library::get(
+            p["skillId"].as_str().or(p.as_str()).unwrap_or(""),
+            p["revision"].as_u64(),
+        ),
         // Library skills with the agents that have them (OpenBot's listLibrary).
         "agent:admin:list-library-skills" => {
             let mut holders: BTreeMap<String, Vec<String>> = BTreeMap::new();
             for agent in b.store.agents() {
                 if let Ok(lock) = read_lock(Path::new(&agent.workspace)) {
-                    for id in lock["skills"].as_object().into_iter().flatten().map(|(k, _)| k) {
+                    for id in lock["skills"]
+                        .as_object()
+                        .into_iter()
+                        .flatten()
+                        .map(|(k, _)| k)
+                    {
                         if id.starts_with("local-skill-") {
-                            holders.entry(id.clone()).or_default().push(agent.id.clone());
+                            holders
+                                .entry(id.clone())
+                                .or_default()
+                                .push(agent.id.clone());
                         }
                     }
                 }
@@ -483,10 +674,17 @@ pub fn handle(b: &crate::ipc::Backend, channel: &str, p: &Value) -> Option<Resul
             ))
         }
         "agent:admin:delete-library-skills" => (|| {
-            let ids: Vec<String> = p["skillIds"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)).collect();
+            let ids: Vec<String> = p["skillIds"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect();
             for id in &ids {
                 for agent in b.store.agents() {
-                    if read_lock(Path::new(&agent.workspace)).is_ok_and(|l| l["skills"].get(id).is_some()) {
+                    if read_lock(Path::new(&agent.workspace))
+                        .is_ok_and(|l| l["skills"].get(id).is_some())
+                    {
                         uninstall(&agent, id, true)?;
                     }
                 }
@@ -500,13 +698,28 @@ pub fn handle(b: &crate::ipc::Backend, channel: &str, p: &Value) -> Option<Resul
 
 fn uuid4() -> String {
     let mut b = [0u8; 16];
-    for (i, chunk) in sha2::Sha256::digest(format!("{}{}", crate::store::new_id(), crate::store::now_ms())).iter().take(16).enumerate() {
+    for (i, chunk) in sha2::Sha256::digest(format!(
+        "{}{}",
+        crate::store::new_id(),
+        crate::store::now_ms()
+    ))
+    .iter()
+    .take(16)
+    .enumerate()
+    {
         b[i] = *chunk;
     }
     b[6] = (b[6] & 0x0f) | 0x40;
     b[8] = (b[8] & 0x3f) | 0x80;
     let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
-    format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
+    format!(
+        "{}-{}-{}-{}-{}",
+        &h[0..8],
+        &h[8..12],
+        &h[12..16],
+        &h[16..20],
+        &h[20..32]
+    )
 }
 
 #[cfg(test)]
@@ -514,21 +727,43 @@ mod tests {
     use super::*;
 
     fn agent(ws: &Path) -> Agent {
-        Agent { workspace: ws.to_string_lossy().into_owned(), provider: "claude".into(), ..Agent::default() }
+        Agent {
+            workspace: ws.to_string_lossy().into_owned(),
+            provider: "claude".into(),
+            ..Agent::default()
+        }
     }
 
     #[test]
     fn install_disable_enable_uninstall() {
-        let dir = std::env::temp_dir().join(format!("openrust-skill-test-{}", crate::store::new_id()));
+        let dir =
+            std::env::temp_dir().join(format!("openrust-skill-test-{}", crate::store::new_id()));
         let a = agent(&dir);
-        let id = crate::marketplace::catalog().skills.iter().find(|s| s["slug"] == "decision-quality-check").unwrap()["id"].as_str().unwrap().to_string();
+        let id = crate::marketplace::catalog()
+            .skills
+            .iter()
+            .find(|s| s["slug"] == "decision-quality-check")
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
         let installed = install(&a, &id, false).unwrap();
         assert_eq!(installed["state"], "installed");
-        assert!(dir.join(".claude/skills/decision-quality-check/SKILL.md").exists());
-        assert!(dir.join(".agents/skills/decision-quality-check/SKILL.md").exists());
+        assert!(
+            dir.join(".claude/skills/decision-quality-check/SKILL.md")
+                .exists()
+        );
+        assert!(
+            dir.join(".agents/skills/decision-quality-check/SKILL.md")
+                .exists()
+        );
         assert_eq!(list_installed(&a).unwrap()[0]["state"], "installed");
         // A local edit makes it "modified".
-        std::fs::write(dir.join(".claude/skills/decision-quality-check/SKILL.md"), "changed").unwrap();
+        std::fs::write(
+            dir.join(".claude/skills/decision-quality-check/SKILL.md"),
+            "changed",
+        )
+        .unwrap();
         assert_eq!(list_installed(&a).unwrap()[0]["state"], "modified");
         install(&a, &id, true).unwrap();
         let off = set_enabled(&a, &id, false).unwrap();
@@ -555,7 +790,9 @@ pub mod library {
     }
 
     fn is_local_id(id: &str) -> bool {
-        id.strip_prefix("local-skill-").is_some_and(|rest| rest.len() == 36 && rest.chars().all(|c| c.is_ascii_hexdigit() || c == '-'))
+        id.strip_prefix("local-skill-").is_some_and(|rest| {
+            rest.len() == 36 && rest.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
+        })
     }
 
     fn revisions(id: &str) -> Vec<u64> {
@@ -564,12 +801,18 @@ pub mod library {
             .flatten()
             .flatten()
             .filter(|e| e.path().is_dir())
-            .filter_map(|e| e.file_name().to_str().and_then(|n| n.parse::<u64>().ok()).filter(|n| *n >= 1))
+            .filter_map(|e| {
+                e.file_name()
+                    .to_str()
+                    .and_then(|n| n.parse::<u64>().ok())
+                    .filter(|n| *n >= 1)
+            })
             .collect()
     }
 
     pub fn bundle_files(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
-        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
+        let mut archive =
+            zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
         let mut out = Vec::new();
         for i in 0..archive.len() {
             let mut f = archive.by_index(i).map_err(|e| e.to_string())?;
@@ -589,28 +832,65 @@ pub mod library {
             return Err("Esta habilidade local não foi encontrada.".into());
         }
         let revs = revisions(id);
-        let latest = revs.iter().max().copied().ok_or("Esta habilidade local não tem revisões.")?;
+        let latest = revs
+            .iter()
+            .max()
+            .copied()
+            .ok_or("Esta habilidade local não tem revisões.")?;
         let revision = match requested {
             None => latest,
             Some(r) if revs.contains(&r) => r,
-            Some(r) => return Err(format!("A revisão {r} não existe. A mais recente é {latest}.")),
+            Some(r) => {
+                return Err(format!(
+                    "A revisão {r} não existe. A mais recente é {latest}."
+                ));
+            }
         };
         let dir = root().join(id).join(revision.to_string());
         let bytes = std::fs::read(dir.join("bundle.zip")).map_err(|e| e.to_string())?;
         let files = bundle_files(&bytes)?;
-        let text = files.iter().find(|(n, _)| n == "SKILL.md").map(|(_, b)| String::from_utf8_lossy(b).into_owned()).ok_or("O pacote não tem SKILL.md.")?;
+        let text = files
+            .iter()
+            .find(|(n, _)| n == "SKILL.md")
+            .map(|(_, b)| String::from_utf8_lossy(b).into_owned())
+            .ok_or("O pacote não tem SKILL.md.")?;
         let (meta, body) = split_frontmatter(&text);
-        let field = |k: &str| meta.lines().find_map(|l| l.trim().strip_prefix(&format!("{k}:")).map(|v| v.trim().trim_matches(['"', '\'']).to_string()));
-        let name = field("name").filter(|n| !n.is_empty()).ok_or("O SKILL.md não tem nome.")?;
-        let icon = files.iter().find(|(n, _)| n == "assets/icon.png").map(|(_, b)| b);
-        let icon_url = icon.filter(|b| b.len() <= 512 * 1024 && b.starts_with(&[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])).map(|b| {
-            use base64::Engine;
-            format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(b))
-        });
-        let updated = std::fs::metadata(&dir).and_then(|m| m.modified()).ok().map(|t| {
-            let ms = t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
-            crate::ob::iso(ms)
-        });
+        let field = |k: &str| {
+            meta.lines().find_map(|l| {
+                l.trim()
+                    .strip_prefix(&format!("{k}:"))
+                    .map(|v| v.trim().trim_matches(['"', '\'']).to_string())
+            })
+        };
+        let name = field("name")
+            .filter(|n| !n.is_empty())
+            .ok_or("O SKILL.md não tem nome.")?;
+        let icon = files
+            .iter()
+            .find(|(n, _)| n == "assets/icon.png")
+            .map(|(_, b)| b);
+        let icon_url = icon
+            .filter(|b| {
+                b.len() <= 512 * 1024
+                    && b.starts_with(&[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+            })
+            .map(|b| {
+                use base64::Engine;
+                format!(
+                    "data:image/png;base64,{}",
+                    base64::engine::general_purpose::STANDARD.encode(b)
+                )
+            });
+        let updated = std::fs::metadata(&dir)
+            .and_then(|m| m.modified())
+            .ok()
+            .map(|t| {
+                let ms = t
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(0);
+                crate::ob::iso(ms)
+            });
         let mut names: Vec<String> = files.iter().map(|(n, _)| n.clone()).collect();
         names.sort();
         let mut detail = json!({
@@ -630,7 +910,10 @@ pub mod library {
         if let Some(rest) = text.strip_prefix("---") {
             if let Some(end) = rest.find("\n---") {
                 let after = &rest[end + 4..];
-                return (rest[..end].to_string(), after.trim_start_matches(['\r', '\n']).to_string());
+                return (
+                    rest[..end].to_string(),
+                    after.trim_start_matches(['\r', '\n']).to_string(),
+                );
             }
         }
         (String::new(), text.to_string())

@@ -27,9 +27,9 @@ const NAME_REQUIRED: &str = "A routine name is required.";
 const NAME_TOO_LONG: &str = "The routine name is too long.";
 const INSTRUCTION_REQUIRED: &str = "A routine instruction is required.";
 const INSTRUCTION_TOO_LONG: &str = "The routine instruction is too long.";
-const CHECK_SCRIPT_INVALID: &str = "The check script must be the name of a file in the agent's scripts folder.";
-const FAILED_NO_REASON: &str =
-    "The run stopped with an error, but no reason came with it. Open the run to see what the agent did.";
+const CHECK_SCRIPT_INVALID: &str =
+    "The check script must be the name of a file in the agent's scripts folder.";
+const FAILED_NO_REASON: &str = "The run stopped with an error, but no reason came with it. Open the run to see what the agent did.";
 const SKIPPED_RUN_OPEN: &str = "Skipped: the last run had not finished";
 
 const EVENT_ROLE: &str = "event";
@@ -42,7 +42,9 @@ pub fn is_no_update(text: &str) -> bool {
 
 /// `quietRoutineRun`: scheduled, script and webhook runs may stay quiet; a Test run always reports.
 pub fn quiet_run(store: &Store, run_id: &str) -> bool {
-    run(store, run_id).is_some_and(|r| r.kind == "scheduled" || matches!(r.source.as_deref(), Some("script" | "webhook")))
+    run(store, run_id).is_some_and(|r| {
+        r.kind == "scheduled" || matches!(r.source.as_deref(), Some("script" | "webhook"))
+    })
 }
 
 fn utf16_len(s: &str) -> usize {
@@ -203,7 +205,10 @@ impl Run {
     }
 
     fn active(&self) -> bool {
-        matches!(self.status.as_str(), "queued" | "running" | "needs-attention")
+        matches!(
+            self.status.as_str(),
+            "queued" | "running" | "needs-attention"
+        )
     }
 }
 
@@ -212,9 +217,13 @@ impl Run {
 pub fn list(store: &Store, agent_id: &str) -> Vec<Routine> {
     let db = store.db();
     let mut st = db
-        .prepare(&format!("SELECT {ROUTINE_COLS} FROM routines WHERE agent_id=?1 ORDER BY updated_at DESC, id"))
+        .prepare(&format!(
+            "SELECT {ROUTINE_COLS} FROM routines WHERE agent_id=?1 ORDER BY updated_at DESC, id"
+        ))
         .unwrap();
-    st.query_map([agent_id], row_routine).map(|r| r.filter_map(Result::ok).collect()).unwrap_or_default()
+    st.query_map([agent_id], row_routine)
+        .map(|r| r.filter_map(Result::ok).collect())
+        .unwrap_or_default()
 }
 
 pub fn get(store: &Store, agent_id: &str, routine_id: &str) -> Option<Routine> {
@@ -232,22 +241,46 @@ pub fn get(store: &Store, agent_id: &str, routine_id: &str) -> Option<Routine> {
 
 fn all_active(store: &Store) -> Vec<Routine> {
     let db = store.db();
-    let mut st = db.prepare(&format!("SELECT {ROUTINE_COLS} FROM routines WHERE active=1")).unwrap();
-    st.query_map([], row_routine).map(|r| r.filter_map(Result::ok).collect()).unwrap_or_default()
+    let mut st = db
+        .prepare(&format!(
+            "SELECT {ROUTINE_COLS} FROM routines WHERE active=1"
+        ))
+        .unwrap();
+    st.query_map([], row_routine)
+        .map(|r| r.filter_map(Result::ok).collect())
+        .unwrap_or_default()
 }
 
 fn runs_where(store: &Store, condition: &str, args: &[&dyn rusqlite::ToSql]) -> Vec<Run> {
     let db = store.db();
-    let mut st = db.prepare(&format!("SELECT {RUN_COLS} FROM routine_runs WHERE {condition}")).unwrap();
-    st.query_map(args, row_run).map(|r| r.filter_map(Result::ok).collect()).unwrap_or_default()
+    let mut st = db
+        .prepare(&format!(
+            "SELECT {RUN_COLS} FROM routine_runs WHERE {condition}"
+        ))
+        .unwrap();
+    st.query_map(args, row_run)
+        .map(|r| r.filter_map(Result::ok).collect())
+        .unwrap_or_default()
 }
 
-pub fn list_runs(store: &Store, agent_id: &str, routine_id: &str, limit: i64, with_skipped: bool) -> Vec<Run> {
+pub fn list_runs(
+    store: &Store,
+    agent_id: &str,
+    routine_id: &str,
+    limit: i64,
+    with_skipped: bool,
+) -> Vec<Run> {
     let limit = limit.clamp(1, RUNS_PAGE);
-    let skipped = if with_skipped { "" } else { " AND missed_count IS NULL" };
+    let skipped = if with_skipped {
+        ""
+    } else {
+        " AND missed_count IS NULL"
+    };
     runs_where(
         store,
-        &format!("routine_id=?1 AND agent_id=?2{skipped} ORDER BY created_at DESC, id DESC LIMIT ?3"),
+        &format!(
+            "routine_id=?1 AND agent_id=?2{skipped} ORDER BY created_at DESC, id DESC LIMIT ?3"
+        ),
         &[&routine_id, &agent_id, &limit],
     )
 }
@@ -269,7 +302,13 @@ fn run(store: &Store, run_id: &str) -> Option<Run> {
 }
 
 pub fn run_for_delivery(store: &Store, delivery_id: &str) -> Option<Run> {
-    runs_where(store, "delivery_id=?1 ORDER BY created_at DESC LIMIT 1", &[&delivery_id]).into_iter().next()
+    runs_where(
+        store,
+        "delivery_id=?1 ORDER BY created_at DESC LIMIT 1",
+        &[&delivery_id],
+    )
+    .into_iter()
+    .next()
 }
 
 /// `#latestScheduledRun`.
@@ -291,7 +330,14 @@ fn new_uuid() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
-fn create_run(store: &Store, r: &Routine, trigger_id: Option<&str>, start: &str, scheduled_for: &str, instruction: &str) -> Run {
+fn create_run(
+    store: &Store,
+    r: &Routine,
+    trigger_id: Option<&str>,
+    start: &str,
+    scheduled_for: &str,
+    instruction: &str,
+) -> Run {
     let id = new_uuid();
     let now = iso(now_ms());
     let (kind, source) = match start {
@@ -321,13 +367,22 @@ fn advance_trigger(store: &Store, routine_id: &str, next: &str) {
 }
 
 fn complete_trigger(store: &Store, routine_id: &str) {
-    let _ = store
-        .db()
-        .execute("UPDATE routines SET active=0, updated_at=?1 WHERE id=?2", params![iso(now_ms()), routine_id]);
+    let _ = store.db().execute(
+        "UPDATE routines SET active=0, updated_at=?1 WHERE id=?2",
+        params![iso(now_ms()), routine_id],
+    );
 }
 
 /// `#recordMissed`: one cancelled run row for `count` skipped occurrences.
-fn record_missed(store: &Store, r: &Routine, first: i64, until: i64, count: i64, next: Option<i64>, reason: Option<&str>) {
+fn record_missed(
+    store: &Store,
+    r: &Routine,
+    first: i64,
+    until: i64,
+    count: i64,
+    next: Option<i64>,
+    reason: Option<&str>,
+) {
     let now = iso(now_ms());
     let until = (count > 1).then(|| iso(until));
     let _ = store.db().execute(
@@ -361,9 +416,21 @@ fn missed_occurrences(r: &Routine, first: i64, now: i64) -> Result<Missed, Strin
         next = step(last)?;
     }
     if next > now {
-        return Ok(Missed { count, truncated: false, last, previous, next });
+        return Ok(Missed {
+            count,
+            truncated: false,
+            last,
+            previous,
+            next,
+        });
     }
-    for window in [HOUR_MS, 24 * HOUR_MS, 32 * 24 * HOUR_MS, 400 * 24 * HOUR_MS, i64::MAX] {
+    for window in [
+        HOUR_MS,
+        24 * HOUR_MS,
+        32 * 24 * HOUR_MS,
+        400 * 24 * HOUR_MS,
+        i64::MAX,
+    ] {
         let start = last.max(now.saturating_sub(window));
         let mut newest = (start == last).then_some(last);
         let mut before = if start == last { previous } else { None };
@@ -374,7 +441,13 @@ fn missed_occurrences(r: &Routine, first: i64, now: i64) -> Result<Missed, Strin
             cursor = step(cursor)?;
         }
         if let (Some(newest), Some(before)) = (newest, before) {
-            return Ok(Missed { count, truncated: true, last: newest, previous: Some(before), next: cursor });
+            return Ok(Missed {
+                count,
+                truncated: true,
+                last: newest,
+                previous: Some(before),
+                next: cursor,
+            });
         }
     }
     Err("The missed routine occurrences could not be found.".into())
@@ -382,15 +455,30 @@ fn missed_occurrences(r: &Routine, first: i64, now: i64) -> Result<Missed, Strin
 
 /// `skipOccurrenceRow`: an occurrence skipped while running; extends the last
 /// skipped row when it directly precedes this one.
-fn skip_occurrences(store: &Store, r: &Routine, due: i64, scheduled_for: i64, next: i64, reason: &str) {
-    let Ok(missed) = missed_occurrences(r, due, scheduled_for) else { return };
+fn skip_occurrences(
+    store: &Store,
+    r: &Routine,
+    due: i64,
+    scheduled_for: i64,
+    next: i64,
+    reason: &str,
+) {
+    let Ok(missed) = missed_occurrences(r, due, scheduled_for) else {
+        return;
+    };
     let count = missed.count;
-    let latest = runs_where(store, "routine_id=?1 AND agent_id=?2 ORDER BY created_at DESC, id DESC LIMIT 1", &[&r.id, &r.agent_id])
-        .into_iter()
-        .next();
+    let latest = runs_where(
+        store,
+        "routine_id=?1 AND agent_id=?2 ORDER BY created_at DESC, id DESC LIMIT 1",
+        &[&r.id, &r.agent_id],
+    )
+    .into_iter()
+    .next();
     if let Some(l) = latest {
         let from = l.missed_until.as_deref().unwrap_or(&l.scheduled_for);
-        let adjacent = parse_instant(from).and_then(|f| schedule::next_occurrence(&r.schedule, &r.timezone, f).ok()) == Some(due);
+        let adjacent = parse_instant(from)
+            .and_then(|f| schedule::next_occurrence(&r.schedule, &r.timezone, f).ok())
+            == Some(due);
         if l.trigger_id.as_deref() == Some(&r.trigger_id)
             && l.status == "cancelled"
             && l.error.as_deref() == Some(reason)
@@ -406,13 +494,23 @@ fn skip_occurrences(store: &Store, r: &Routine, due: i64, scheduled_for: i64, ne
             return;
         }
     }
-    record_missed(store, r, due, scheduled_for, count, Some(next), Some(reason));
+    record_missed(
+        store,
+        r,
+        due,
+        scheduled_for,
+        count,
+        Some(next),
+        Some(reason),
+    );
 }
 
 /// `skipMissed`: occurrences that passed while OpenRust was closed.
 fn skip_missed(store: &Store, now: i64) {
     for r in all_active(store) {
-        let Some(due) = parse_instant(&r.next_run_at) else { continue };
+        let Some(due) = parse_instant(&r.next_run_at) else {
+            continue;
+        };
         let once = r.schedule["kind"] == "once";
         if once {
             if due <= now {
@@ -442,7 +540,9 @@ fn skip_missed(store: &Store, now: i64) {
             advance_trigger(store, &r.id, &iso(first));
             continue;
         }
-        let Ok(m) = missed_occurrences(&r, first, now) else { continue };
+        let Ok(m) = missed_occurrences(&r, first, now) else {
+            continue;
+        };
         if r.missed_policy == "run-once" {
             let Some(previous) = m.previous else { continue };
             let count = if m.truncated { m.count } else { m.count - 1 };
@@ -469,7 +569,11 @@ pub fn start(ob: Arc<Ob>) {
         .spawn(move || {
             skip_missed(&ob.store, now_ms());
             // Runs that were queued but never reached the agent's queue.
-            for run in runs_where(&ob.store, "status='queued' AND delivery_id IS NULL ORDER BY created_at", &[]) {
+            for run in runs_where(
+                &ob.store,
+                "status='queued' AND delivery_id IS NULL ORDER BY created_at",
+                &[],
+            ) {
                 enqueue_run(&ob, &run);
             }
             loop {
@@ -477,14 +581,24 @@ pub fn start(ob: Arc<Ob>) {
                 let next = ob
                     .store
                     .db()
-                    .query_row("SELECT MIN(next_run_at) FROM routines WHERE active=1", [], |r| r.get::<_, Option<String>>(0))
+                    .query_row(
+                        "SELECT MIN(next_run_at) FROM routines WHERE active=1",
+                        [],
+                        |r| r.get::<_, Option<String>>(0),
+                    )
                     .ok()
                     .flatten()
                     .and_then(|s| parse_instant(&s));
-                let wait = next.map(|at| (at - now_ms()).clamp(0, 60_000)).unwrap_or(60_000) as u64;
+                let wait = next
+                    .map(|at| (at - now_ms()).clamp(0, 60_000))
+                    .unwrap_or(60_000) as u64;
                 let mut woke = WAKE.0.lock().unwrap_or_else(|e| e.into_inner());
                 if !*woke {
-                    woke = WAKE.1.wait_timeout(woke, Duration::from_millis(wait.max(50))).unwrap_or_else(|e| e.into_inner()).0;
+                    woke = WAKE
+                        .1
+                        .wait_timeout(woke, Duration::from_millis(wait.max(50)))
+                        .unwrap_or_else(|e| e.into_inner())
+                        .0;
                 }
                 *woke = false;
             }
@@ -501,24 +615,46 @@ fn process_due(ob: &Ob, now: i64) {
                 "SELECT {ROUTINE_COLS} FROM routines WHERE active=1 AND next_run_at <= ?1 ORDER BY next_run_at, trigger_id"
             ))
             .unwrap();
-        st.query_map([iso(now)], row_routine).map(|r| r.filter_map(Result::ok).collect()).unwrap_or_default()
+        st.query_map([iso(now)], row_routine)
+            .map(|r| r.filter_map(Result::ok).collect())
+            .unwrap_or_default()
     };
     for r in due {
         if ob.store.agent(&r.agent_id).is_none() {
             continue;
         }
         let run = if r.schedule["kind"] == "once" {
-            let run = create_run(&ob.store, &r, Some(&r.trigger_id), "scheduled", &r.next_run_at, &r.instruction);
+            let run = create_run(
+                &ob.store,
+                &r,
+                Some(&r.trigger_id),
+                "scheduled",
+                &r.next_run_at,
+                &r.instruction,
+            );
             complete_trigger(&ob.store, &r.id);
             Some(run)
         } else {
-            let Some(from) = parse_instant(&r.next_run_at) else { continue };
-            let Ok((scheduled_for, next)) = schedule::collapse_missed(&r.schedule, &r.timezone, from, now) else { continue };
+            let Some(from) = parse_instant(&r.next_run_at) else {
+                continue;
+            };
+            let Ok((scheduled_for, next)) =
+                schedule::collapse_missed(&r.schedule, &r.timezone, from, now)
+            else {
+                continue;
+            };
             if has_live_run(&ob.store, &r) {
                 skip_occurrences(&ob.store, &r, from, scheduled_for, next, SKIPPED_RUN_OPEN);
                 None
             } else {
-                let run = create_run(&ob.store, &r, Some(&r.trigger_id), "scheduled", &iso(scheduled_for), &r.instruction);
+                let run = create_run(
+                    &ob.store,
+                    &r,
+                    Some(&r.trigger_id),
+                    "scheduled",
+                    &iso(scheduled_for),
+                    &r.instruction,
+                );
                 advance_trigger(&ob.store, &r.id, &iso(next));
                 Some(run)
             }
@@ -531,16 +667,20 @@ fn process_due(ob: &Ob, now: i64) {
 }
 
 fn has_live_run(store: &Store, r: &Routine) -> bool {
-    active_runs(store, &r.agent_id, &r.id).iter().any(|run| run.delivery_id.is_some())
+    active_runs(store, &r.agent_id, &r.id)
+        .iter()
+        .any(|run| run.delivery_id.is_some())
 }
 
 /// Puts a run's instruction in its agent's queue.
 fn enqueue_run(ob: &Ob, run: &Run) {
-    let qid = ob.store.enqueue(&run.agent_id, &run.id, ROUTINE_ROLE, &run.instruction);
-    let _ = ob
+    let qid = ob
         .store
-        .db()
-        .execute("UPDATE routine_runs SET delivery_id=?1 WHERE id=?2", params![format!("q{qid}"), run.id]);
+        .enqueue(&run.agent_id, &run.id, ROUTINE_ROLE, &run.instruction);
+    let _ = ob.store.db().execute(
+        "UPDATE routine_runs SET delivery_id=?1 WHERE id=?2",
+        params![format!("q{qid}"), run.id],
+    );
     ob.event(json!({"type": "queue-changed", "snapshot": ob.queue(&run.agent_id)}));
     ob.rt.notify();
 }
@@ -560,7 +700,12 @@ fn transition(ob: &Ob, run: &Run, status: &str, error: Option<&str>) {
         return;
     }
     if set_run_status(&ob.store, &run.id, status, error).is_some() {
-        chat_event(ob, &run.agent_id, &format!("routine-run-event:{status}:{}:{}", run.routine_id, run.id), &run.routine_name);
+        chat_event(
+            ob,
+            &run.agent_id,
+            &format!("routine-run-event:{status}:{}:{}", run.routine_id, run.id),
+            &run.routine_name,
+        );
     }
     changed(ob, &run.agent_id);
 }
@@ -578,7 +723,9 @@ pub fn turn_started(ob: &Ob, item_id: i64) {
 
 /// The agent's turn for a routine run ended (`reconcileDelivery`).
 pub fn turn_ended(ob: &Ob, item_id: i64, status: &str, error: Option<String>) {
-    let Some(run) = run_for_delivery(&ob.store, &format!("q{item_id}")) else { return };
+    let Some(run) = run_for_delivery(&ob.store, &format!("q{item_id}")) else {
+        return;
+    };
     if run.status == "cancelled" {
         return;
     }
@@ -587,7 +734,11 @@ pub fn turn_ended(ob: &Ob, item_id: i64, status: &str, error: Option<String>) {
         "interrupted" => ("interrupted", None),
         _ => {
             let reason = error.filter(|e| !e.trim().is_empty()).or_else(|| {
-                if run.status == "failed" { run.error.clone() } else { Some(FAILED_NO_REASON.to_string()) }
+                if run.status == "failed" {
+                    run.error.clone()
+                } else {
+                    Some(FAILED_NO_REASON.to_string())
+                }
             });
             ("failed", reason)
         }
@@ -607,10 +758,16 @@ pub fn delivery_cancelled(ob: &Ob, item_id: i64) {
 /// What the agent reads for a routine run (delivery-content.ts). The lines
 /// that name OpenBot's routine tools come with those tools.
 pub fn prompt(store: &Store, run_id: &str, text: &str) -> String {
-    let Some(run) = run(store, run_id) else { return text.to_string() };
+    let Some(run) = run(store, run_id) else {
+        return text.to_string();
+    };
     let timezone = store
         .db()
-        .query_row("SELECT timezone FROM routines WHERE id=?1", [&run.routine_id], |r| r.get::<_, String>(0))
+        .query_row(
+            "SELECT timezone FROM routines WHERE id=?1",
+            [&run.routine_id],
+            |r| r.get::<_, String>(0),
+        )
         .ok();
     let test = run.source.as_deref() == Some("test");
     let kind = if test {
@@ -626,7 +783,10 @@ pub fn prompt(store: &Store, run_id: &str, text: &str) -> String {
         format!("Run type: {kind}"),
         format!("Scheduled for: {}", run.scheduled_for),
     ];
-    if let Some(local) = timezone.as_deref().and_then(|tz| local_time(&run.scheduled_for, tz)) {
+    if let Some(local) = timezone
+        .as_deref()
+        .and_then(|tz| local_time(&run.scheduled_for, tz))
+    {
         lines.push(local);
     }
     lines.extend(
@@ -655,9 +815,16 @@ pub fn prompt(store: &Store, run_id: &str, text: &str) -> String {
 pub(crate) fn local_time(scheduled_for: &str, tz_name: &str) -> Option<String> {
     use chrono::TimeZone;
     let tz = schedule::timezone(tz_name).ok()?;
-    let at = chrono::Utc.timestamp_millis_opt(parse_instant(scheduled_for)?).single()?.with_timezone(&tz);
+    let at = chrono::Utc
+        .timestamp_millis_opt(parse_instant(scheduled_for)?)
+        .single()?
+        .with_timezone(&tz);
     let offset = at.format("%:z").to_string();
-    let offset = if offset == "+00:00" { "GMT".to_string() } else { format!("GMT{offset}") };
+    let offset = if offset == "+00:00" {
+        "GMT".to_string()
+    } else {
+        format!("GMT{offset}")
+    };
     Some(format!(
         "Local time of this run: {} in {tz_name} ({offset}). Read dates such as today on this clock.",
         at.format("%A, %Y-%m-%d %H:%M")
@@ -667,7 +834,10 @@ pub(crate) fn local_time(scheduled_for: &str, tz_name: &str) -> Option<String> {
 // ---- channels ----------------------------------------------------------------
 
 fn require_agent(ob: &Ob, id: &str) -> Result<(), String> {
-    ob.store.agent(id).map(|_| ()).ok_or_else(|| format!("Unknown agent: {id}"))
+    ob.store
+        .agent(id)
+        .map(|_| ())
+        .ok_or_else(|| format!("Unknown agent: {id}"))
 }
 
 fn validate_fields(name: &str, instruction: &str) -> Result<(), String> {
@@ -692,8 +862,11 @@ fn check_script_name(v: &Value) -> Result<Option<String>, String> {
         Value::String(s)
             if s.len() <= 128
                 && !s.contains("..")
-                && s.chars().next().is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
-                && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')) =>
+                && s.chars()
+                    .next()
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')) =>
         {
             Ok(Some(s.clone()))
         }
@@ -712,7 +885,11 @@ fn policy(v: &Value, allowed: &[&str]) -> Result<Option<String>, String> {
 /// `#insertTrigger`'s first time: a once routine's own instant, else the next occurrence.
 fn first_run(schedule_json: &Value, tz: &str, now: i64) -> Result<i64, String> {
     let (s, tz) = schedule::validate_stored(schedule_json, tz)?;
-    if s.is_once() { schedule::once_instant(&s, tz) } else { schedule::next_valid(&s, tz, now) }
+    if s.is_once() {
+        schedule::once_instant(&s, tz)
+    } else {
+        schedule::next_valid(&s, tz, now)
+    }
 }
 
 fn create(ob: &Ob, p: &Value) -> Result<Value, String> {
@@ -732,7 +909,10 @@ pub fn create_quiet(ob: &Ob, p: &Value) -> Result<Routine, String> {
 pub fn delete_quiet(ob: &Ob, agent_id: &str, routine_id: &str) -> Result<(), String> {
     get(&ob.store, agent_id, routine_id).ok_or(GONE)?;
     let db = ob.store.db();
-    let _ = db.execute("DELETE FROM routines WHERE id=?1 AND agent_id=?2", [routine_id, agent_id]);
+    let _ = db.execute(
+        "DELETE FROM routines WHERE id=?1 AND agent_id=?2",
+        [routine_id, agent_id],
+    );
     let _ = db.execute("DELETE FROM routine_runs WHERE routine_id=?1", [routine_id]);
     drop(db);
     arm();
@@ -755,10 +935,16 @@ fn insert(ob: &Ob, p: &Value) -> Result<Routine, String> {
     let count: i64 = ob
         .store
         .db()
-        .query_row("SELECT COUNT(*) FROM routines WHERE agent_id=?1", [agent_id], |r| r.get(0))
+        .query_row(
+            "SELECT COUNT(*) FROM routines WHERE agent_id=?1",
+            [agent_id],
+            |r| r.get(0),
+        )
         .unwrap_or(0);
     if count >= ROUTINE_LIMIT {
-        return Err(format!("An agent can have at most {ROUTINE_LIMIT} routines."));
+        return Err(format!(
+            "An agent can have at most {ROUTINE_LIMIT} routines."
+        ));
     }
     let now = now_ms();
     let sched = schedule::normalize(&p["schedule"], now);
@@ -769,8 +955,13 @@ fn insert(ob: &Ob, p: &Value) -> Result<Routine, String> {
     let next = first_run(&sched, timezone, now)?;
     let id = new_uuid();
     let stamp = iso(now);
-    let limit_policy = if once { "wait".to_string() } else { limit_policy.unwrap_or_else(|| "wait".into()) };
-    let missed_policy = missed_policy.unwrap_or_else(|| if once { "run-once" } else { "skip" }.into());
+    let limit_policy = if once {
+        "wait".to_string()
+    } else {
+        limit_policy.unwrap_or_else(|| "wait".into())
+    };
+    let missed_policy =
+        missed_policy.unwrap_or_else(|| if once { "run-once" } else { "skip" }.into());
     ob.store
         .db()
         .execute(
@@ -802,25 +993,41 @@ fn update(ob: &Ob, p: &Value) -> Result<Value, String> {
     require_agent(ob, agent_id)?;
     let current = get(&ob.store, agent_id, routine_id).ok_or(GONE)?;
     let name = p["name"].as_str().unwrap_or(&current.name).to_string();
-    let instruction = p["instruction"].as_str().unwrap_or(&current.instruction).to_string();
+    let instruction = p["instruction"]
+        .as_str()
+        .unwrap_or(&current.instruction)
+        .to_string();
     let now = now_ms();
     let new_schedule = !p["schedule"].is_null();
-    let sched = schedule::normalize(if new_schedule { &p["schedule"] } else { &current.schedule }, now);
+    let sched = schedule::normalize(
+        if new_schedule {
+            &p["schedule"]
+        } else {
+            &current.schedule
+        },
+        now,
+    );
     validate_fields(&name, &instruction)?;
     if sched == current.schedule {
         schedule::validate_stored(&sched, &current.timezone)?;
     } else {
         schedule::validate(&sched, &current.timezone)?;
     }
-    let check_script = if p.get("checkScript").is_some() { Some(check_script_name(&p["checkScript"])?) } else { None };
+    let check_script = if p.get("checkScript").is_some() {
+        Some(check_script_name(&p["checkScript"])?)
+    } else {
+        None
+    };
     let active = p["active"].as_bool().unwrap_or(current.active);
     let once = sched["kind"] == "once";
     let limit_policy = if once {
         "wait".to_string()
     } else {
-        policy(&p["limitPolicy"], &["wait", "skip"])?.unwrap_or_else(|| current.limit_policy.clone())
+        policy(&p["limitPolicy"], &["wait", "skip"])?
+            .unwrap_or_else(|| current.limit_policy.clone())
     };
-    let missed_policy = policy(&p["missedPolicy"], &["skip", "run-once"])?.unwrap_or_else(|| current.missed_policy.clone());
+    let missed_policy = policy(&p["missedPolicy"], &["skip", "run-once"])?
+        .unwrap_or_else(|| current.missed_policy.clone());
     let run_in = policy(&p["runIn"], &["chat", "thread"])?;
     let reactivating = !current.active && active;
     if active && (new_schedule || reactivating) && once {
@@ -841,13 +1048,22 @@ fn update(ob: &Ob, p: &Value) -> Result<Value, String> {
             params![name.trim(), instruction.trim(), active as i64, limit_policy, missed_policy, stamp, routine_id],
         );
         if active {
-            let _ = db.execute("UPDATE routines SET paused_by_run=NULL WHERE id=?1", [routine_id]);
+            let _ = db.execute(
+                "UPDATE routines SET paused_by_run=NULL WHERE id=?1",
+                [routine_id],
+            );
         }
         if let Some(run_in) = run_in {
-            let _ = db.execute("UPDATE routines SET run_in=?1 WHERE id=?2", params![run_in, routine_id]);
+            let _ = db.execute(
+                "UPDATE routines SET run_in=?1 WHERE id=?2",
+                params![run_in, routine_id],
+            );
         }
         if let Some(script) = check_script {
-            let _ = db.execute("UPDATE routines SET check_script=?1 WHERE id=?2", params![script, routine_id]);
+            let _ = db.execute(
+                "UPDATE routines SET check_script=?1 WHERE id=?2",
+                params![script, routine_id],
+            );
         }
         if new_schedule {
             let _ = db.execute(
@@ -868,7 +1084,12 @@ fn update(ob: &Ob, p: &Value) -> Result<Value, String> {
 
 /// The chat line for a created, updated or deleted routine, then the events.
 fn mutated(ob: &Ob, routine: &Routine, action: &str) {
-    chat_event(ob, &routine.agent_id, &format!("routine-event:{action}:{}", routine.id), &routine.name);
+    chat_event(
+        ob,
+        &routine.agent_id,
+        &format!("routine-event:{action}:{}", routine.id),
+        &routine.name,
+    );
     ob.event(json!({"type": "conversation", "snapshot": ob.snapshot(&routine.agent_id)}));
     changed(ob, &routine.agent_id);
     arm();
@@ -880,7 +1101,12 @@ fn delete(ob: &Ob, p: &Value) -> Result<Value, String> {
     require_agent(ob, agent_id)?;
     let routine = get(&ob.store, agent_id, routine_id).ok_or(GONE)?;
     for run in active_runs(&ob.store, agent_id, routine_id) {
-        if let Some(qid) = run.delivery_id.as_deref().and_then(|d| d.strip_prefix('q')).and_then(|d| d.parse::<i64>().ok()) {
+        if let Some(qid) = run
+            .delivery_id
+            .as_deref()
+            .and_then(|d| d.strip_prefix('q'))
+            .and_then(|d| d.parse::<i64>().ok())
+        {
             if ob.rt.live(agent_id).is_some_and(|l| l.item_id == qid) {
                 ob.rt.cancel(agent_id);
             } else {
@@ -891,8 +1117,14 @@ fn delete(ob: &Ob, p: &Value) -> Result<Value, String> {
     }
     {
         let db = ob.store.db();
-        let _ = db.execute("DELETE FROM routines WHERE id=?1 AND agent_id=?2", [routine_id, agent_id]);
-        let _ = db.execute("DELETE FROM routine_runs WHERE routine_id=?1 AND status NOT IN ('queued','running')", [routine_id]);
+        let _ = db.execute(
+            "DELETE FROM routines WHERE id=?1 AND agent_id=?2",
+            [routine_id, agent_id],
+        );
+        let _ = db.execute(
+            "DELETE FROM routine_runs WHERE routine_id=?1 AND status NOT IN ('queued','running')",
+            [routine_id],
+        );
     }
     ob.event(json!({"type": "queue-changed", "snapshot": ob.queue(agent_id)}));
     mutated(ob, &routine, "deleted");
@@ -904,7 +1136,14 @@ fn test(ob: &Ob, p: &Value) -> Result<Value, String> {
     let routine_id = p["routineId"].as_str().ok_or("Invalid routine request.")?;
     require_agent(ob, agent_id)?;
     let routine = get(&ob.store, agent_id, routine_id).ok_or(GONE)?;
-    let run = create_run(&ob.store, &routine, None, "test", &iso(now_ms()), &routine.instruction);
+    let run = create_run(
+        &ob.store,
+        &routine,
+        None,
+        "test",
+        &iso(now_ms()),
+        &routine.instruction,
+    );
     enqueue_run(ob, &run);
     changed(ob, agent_id);
     Ok(run_for_delivery_or(&ob.store, &run).to_json())
@@ -926,7 +1165,14 @@ fn calendar(ob: &Ob, p: &Value) -> Result<Value, String> {
 
 /// `buildRoutineCalendar` over this host's agents (or one agent), past runs
 /// and the occurrences still to come in the range.
-pub fn calendar_for(ob: &Ob, from: i64, to: i64, now: i64, only: Option<&str>, active_only: bool) -> Value {
+pub fn calendar_for(
+    ob: &Ob,
+    from: i64,
+    to: i64,
+    now: i64,
+    only: Option<&str>,
+    active_only: bool,
+) -> Value {
     let mut routines = Vec::new();
     let mut runs = Vec::new();
     for agent in ob.store.agents() {
@@ -941,22 +1187,34 @@ pub fn calendar_for(ob: &Ob, from: i64, to: i64, now: i64, only: Option<&str>, a
                 "id": r.id, "name": r.name, "owner": {"kind": "agent", "agentId": agent.id},
                 "active": r.active, "timezone": r.timezone, "schedule": r.schedule,
             }));
-            let history = if from < now { list_runs(&ob.store, &agent.id, &r.id, RUNS_PAGE, false) } else { vec![] };
+            let history = if from < now {
+                list_runs(&ob.store, &agent.id, &r.id, RUNS_PAGE, false)
+            } else {
+                vec![]
+            };
             let mut made = std::collections::HashSet::new();
             for run in history {
-                let Some(at) = parse_instant(&run.scheduled_for) else { continue };
+                let Some(at) = parse_instant(&run.scheduled_for) else {
+                    continue;
+                };
                 if !(at >= from && at < to) {
                     continue;
                 }
                 made.insert(at);
-                runs.push(json!({"id": run.id, "routineId": r.id, "at": iso(at), "status": run.status}));
+                runs.push(
+                    json!({"id": run.id, "routineId": r.id, "at": iso(at), "status": run.status}),
+                );
             }
-            let Ok((s, tz)) = schedule::validate_stored(&r.schedule, &r.timezone) else { continue };
+            let Ok((s, tz)) = schedule::validate_stored(&r.schedule, &r.timezone) else {
+                continue;
+            };
             let step = schedule::MINIMUM_INTERVAL_MINUTES * 60_000;
             let max = (to - from + step - 1) / step + 1;
             let mut cursor = (from - 1).max(now);
             for _ in 0..max {
-                let Ok(next) = schedule::next_valid(&s, tz, cursor) else { break };
+                let Ok(next) = schedule::next_valid(&s, tz, cursor) else {
+                    break;
+                };
                 if next >= to {
                     break;
                 }
@@ -1004,7 +1262,12 @@ fn event_owner<'a>(ob: &Ob, owner: &'a Value) -> Result<&'a str, String> {
 
 /// `RoutineStore.saveRecord` for a schedule trigger: creates or replaces a
 /// routine from the whole form.
-fn save_record(ob: &Ob, agent_id: &str, routine_id: Option<&str>, p: &Value) -> Result<Routine, String> {
+fn save_record(
+    ob: &Ob,
+    agent_id: &str,
+    routine_id: Option<&str>,
+    p: &Value,
+) -> Result<Routine, String> {
     let name = p["name"].as_str().unwrap_or("");
     let instruction = p["instruction"].as_str().unwrap_or("");
     let timezone = p["timezone"].as_str().unwrap_or("");
@@ -1018,10 +1281,16 @@ fn save_record(ob: &Ob, agent_id: &str, routine_id: Option<&str>, p: &Value) -> 
         let count: i64 = ob
             .store
             .db()
-            .query_row("SELECT COUNT(*) FROM routines WHERE agent_id=?1", [agent_id], |r| r.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM routines WHERE agent_id=?1",
+                [agent_id],
+                |r| r.get(0),
+            )
             .unwrap_or(0);
         if count >= ROUTINE_LIMIT {
-            return Err(format!("An agent can have at most {ROUTINE_LIMIT} routines."));
+            return Err(format!(
+                "An agent can have at most {ROUTINE_LIMIT} routines."
+            ));
         }
     }
     if p["trigger"]["kind"] != "schedule" {
@@ -1047,13 +1316,18 @@ fn save_record(ob: &Ob, agent_id: &str, routine_id: Option<&str>, p: &Value) -> 
     let run_in = policy(&p["runIn"], &["chat", "thread"])?
         .or_else(|| current.as_ref().map(|c| c.run_in.clone()))
         .unwrap_or_else(|| "chat".into());
-    let unchanged = current.as_ref().is_some_and(|c| c.timezone == timezone && c.schedule == sched);
+    let unchanged = current
+        .as_ref()
+        .is_some_and(|c| c.timezone == timezone && c.schedule == sched);
     let running = current.as_ref().is_some_and(|c| c.active) && unchanged;
     if active && !running && once {
         schedule::next_occurrence(&sched, timezone, now)?;
     }
     let stamp = iso(now);
-    let id = current.as_ref().map(|c| c.id.clone()).unwrap_or_else(new_uuid);
+    let id = current
+        .as_ref()
+        .map(|c| c.id.clone())
+        .unwrap_or_else(new_uuid);
     let next = if !unchanged {
         Some(first_run(&sched, timezone, now)?)
     } else if current.as_ref().is_some_and(|c| !c.active) && active {
@@ -1097,41 +1371,59 @@ fn save_record(ob: &Ob, agent_id: &str, routine_id: Option<&str>, p: &Value) -> 
         }
     }
     let routine = get(&ob.store, agent_id, &id).ok_or(GONE)?;
-    mutated(ob, &routine, if current.is_some() { "updated" } else { "created" });
+    mutated(
+        ob,
+        &routine,
+        if current.is_some() {
+            "updated"
+        } else {
+            "created"
+        },
+    );
     Ok(routine)
 }
 
 fn events(ob: &Ob, channel: &str, p: &Value) -> Option<Result<Value, String>> {
     let reference = |p: &Value| -> Result<(String, String), String> {
         let agent = event_owner(ob, &p["owner"])?.to_string();
-        let id = p["id"].as_str().or(p["routineId"].as_str()).ok_or("Invalid routine request.")?.to_string();
+        let id = p["id"]
+            .as_str()
+            .or(p["routineId"].as_str())
+            .ok_or("Invalid routine request.")?
+            .to_string();
         get(&ob.store, &agent, &id).ok_or(GONE)?;
         Ok((agent, id))
     };
     Some(match channel {
         // Webhook routines reach a host through OpenBot's relay service, which OpenRust does not use.
         "events:get-status" => Ok(json!({ "supported": true, "connected": false })),
-        "events:list-routines" => {
-            event_owner(ob, &p["owner"]).map(|id| Value::Array(list(&ob.store, id).iter().map(event_routine).collect()))
-        }
+        "events:list-routines" => event_owner(ob, &p["owner"])
+            .map(|id| Value::Array(list(&ob.store, id).iter().map(event_routine).collect())),
         "events:save-routine" => (|| {
             let agent = event_owner(ob, &p["owner"])?;
             let routine = save_record(ob, agent, p["id"].as_str(), p)?;
             Ok(json!({ "routine": event_routine(&routine), "secret": Value::Null }))
         })(),
-        "events:delete-routine" => {
-            reference(p).and_then(|(agent, id)| delete(ob, &json!({ "agentId": agent, "routineId": id })))
-        }
+        "events:delete-routine" => reference(p)
+            .and_then(|(agent, id)| delete(ob, &json!({ "agentId": agent, "routineId": id }))),
         "events:test-routine" => reference(p)
             .and_then(|(agent, id)| test(ob, &json!({ "agentId": agent, "routineId": id })))
             .map(|_| Value::Null),
         "events:list-routine-runs" => reference(p).and_then(|(agent, id)| {
             let limit = p["limit"].as_i64().unwrap_or(10);
-            Ok(Value::Array(list_runs(&ob.store, &agent, &id, limit, false).iter().map(Run::to_json).collect()))
+            Ok(Value::Array(
+                list_runs(&ob.store, &agent, &id, limit, false)
+                    .iter()
+                    .map(Run::to_json)
+                    .collect(),
+            ))
         }),
         // Webhook deliveries only: a schedule routine has none.
         "events:list-activity" => reference(p).map(|_| json!([])),
-        "events:rotate-secret" | "events:set-secret" | "events:give-secret-to-agent" | "events:send-test-event" => {
+        "events:rotate-secret"
+        | "events:set-secret"
+        | "events:give-secret-to-agent"
+        | "events:send-test-event" => {
             reference(p).and_then(|_| Err("Check the webhook settings and try again.".to_string()))
         }
         _ => return None,
@@ -1142,22 +1434,35 @@ pub fn handle(ob: &Ob, channel: &str, p: &Value) -> Option<Result<Value, String>
     Some(match channel {
         "agent:list-routines" => {
             let id = p.as_str().unwrap_or("");
-            require_agent(ob, id).map(|_| Value::Array(list(&ob.store, id).iter().map(Routine::to_json).collect()))
+            require_agent(ob, id)
+                .map(|_| Value::Array(list(&ob.store, id).iter().map(Routine::to_json).collect()))
         }
         "agent:create-routine" => create(ob, p),
         "agent:update-routine" => update(ob, p),
         "agent:delete-routine" => delete(ob, p),
         "agent:test-routine" => test(ob, p),
         "agent:list-routine-runs" => (|| {
-            let agent_id = p["agentId"].as_str().ok_or("Invalid routine history request.")?;
-            let routine_id = p["routineId"].as_str().ok_or("Invalid routine history request.")?;
+            let agent_id = p["agentId"]
+                .as_str()
+                .ok_or("Invalid routine history request.")?;
+            let routine_id = p["routineId"]
+                .as_str()
+                .ok_or("Invalid routine history request.")?;
             let limit = match &p["limit"] {
                 Value::Null => 50,
-                v => v.as_i64().filter(|n| (1..=RUNS_PAGE).contains(n)).ok_or("Invalid routine history limit.")?,
+                v => v
+                    .as_i64()
+                    .filter(|n| (1..=RUNS_PAGE).contains(n))
+                    .ok_or("Invalid routine history limit.")?,
             };
             require_agent(ob, agent_id)?;
             get(&ob.store, agent_id, routine_id).ok_or(GONE)?;
-            Ok(Value::Array(list_runs(&ob.store, agent_id, routine_id, limit, true).iter().map(Run::to_json).collect()))
+            Ok(Value::Array(
+                list_runs(&ob.store, agent_id, routine_id, limit, true)
+                    .iter()
+                    .map(Run::to_json)
+                    .collect(),
+            ))
         })(),
         "agent:routine-calendar" => calendar(ob, p),
         // Results go to messaging connections (Slack, Discord, Telegram, WhatsApp); with none connected
@@ -1171,7 +1476,14 @@ pub fn handle(ob: &Ob, channel: &str, p: &Value) -> Option<Result<Value, String>
         "routine-results:set-destination" => (|| {
             let agent_id = p["agentId"].as_str().ok_or("Invalid routine request.")?;
             get(&ob.store, agent_id, p["routineId"].as_str().unwrap_or("")).ok_or(GONE)?;
-            if p["destination"].is_null() { Ok(Value::Null) } else { Err("This messaging connection is off or removed. Choose another place.".to_string()) }
+            if p["destination"].is_null() {
+                Ok(Value::Null)
+            } else {
+                Err(
+                    "This messaging connection is off or removed. Choose another place."
+                        .to_string(),
+                )
+            }
         })(),
         "routine-results:deliveries" => Ok(json!([])),
         "routine-results:resend" => Err("This run has no answer to send again.".into()),
@@ -1217,25 +1529,42 @@ mod tests {
 
     #[test]
     fn missed_while_closed_are_one_skipped_row() {
-        let (store, _) = store_with_routine(json!({"kind": "daily", "time": "09:00"}), "2026-03-01T09:00:00.000Z", "skip");
+        let (store, _) = store_with_routine(
+            json!({"kind": "daily", "time": "09:00"}),
+            "2026-03-01T09:00:00.000Z",
+            "skip",
+        );
         skip_missed(&store, parse_instant("2026-03-04T12:00:00.000Z").unwrap());
         let runs = list_runs(&store, "a1", "r1", 10, true);
         assert_eq!(runs.len(), 1);
         assert_eq!(runs[0].status, "cancelled");
         assert_eq!(runs[0].missed_count, Some(4));
-        assert_eq!(runs[0].missed_until.as_deref(), Some("2026-03-04T09:00:00.000Z"));
-        assert_eq!(get(&store, "a1", "r1").unwrap().next_run_at, "2026-03-05T09:00:00.000Z");
+        assert_eq!(
+            runs[0].missed_until.as_deref(),
+            Some("2026-03-04T09:00:00.000Z")
+        );
+        assert_eq!(
+            get(&store, "a1", "r1").unwrap().next_run_at,
+            "2026-03-05T09:00:00.000Z"
+        );
         // Skipped rows are hidden unless asked for.
         assert!(list_runs(&store, "a1", "r1", 10, false).is_empty());
     }
 
     #[test]
     fn run_once_policy_leaves_the_last_occurrence_due() {
-        let (store, _) = store_with_routine(json!({"kind": "daily", "time": "09:00"}), "2026-03-01T09:00:00.000Z", "run-once");
+        let (store, _) = store_with_routine(
+            json!({"kind": "daily", "time": "09:00"}),
+            "2026-03-01T09:00:00.000Z",
+            "run-once",
+        );
         skip_missed(&store, parse_instant("2026-03-04T12:00:00.000Z").unwrap());
         let runs = list_runs(&store, "a1", "r1", 10, true);
         assert_eq!(runs[0].missed_count, Some(3));
-        assert_eq!(get(&store, "a1", "r1").unwrap().next_run_at, "2026-03-04T09:00:00.000Z");
+        assert_eq!(
+            get(&store, "a1", "r1").unwrap().next_run_at,
+            "2026-03-04T09:00:00.000Z"
+        );
     }
 
     #[test]

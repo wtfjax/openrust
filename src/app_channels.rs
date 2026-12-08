@@ -41,14 +41,20 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
         // cloud sign-in (OpenBot's interface needs one to open the workspace).
         "auth:get-state" | "auth:retry" | "auth:logout" => Ok(local_account()),
         "auth:list-owner-transfers" => Ok(json!([])),
-        "auth:list-extension-sign-in-requests" => Ok(json!({ "requests": [], "snoozedUntil": Value::Null })),
+        "auth:list-extension-sign-in-requests" => {
+            Ok(json!({ "requests": [], "snoozedUntil": Value::Null }))
+        }
         "credits:get-state" => Ok(json!({
             "available": false, "currency": "eur", "currencies": [], "balance": 0, "servers": [],
         })),
         "credits:get-activity" => Ok(json!({ "entries": [] })),
         "credits:get-catalog" => Ok(json!({ "models": [] })),
-        "hosted-servers:list" => Ok(json!({ "available": false, "servers": [], "maxServers": Value::Null })),
-        "remote-desktop:list" | "custom-agents:list" | "servers:mcp:list"
+        "hosted-servers:list" => {
+            Ok(json!({ "available": false, "servers": [], "maxServers": Value::Null }))
+        }
+        "remote-desktop:list"
+        | "custom-agents:list"
+        | "servers:mcp:list"
         | "agent:list-installed-skills" => Ok(json!([])),
         "servers:take-pending-invite" => Ok(Value::Null),
         "host:get-status" => Ok(json!({
@@ -59,15 +65,18 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
             "remoteDesktopUnattended": false, "remoteDesktopActiveSessions": 0, "remoteDesktopMaxSessions": 0,
             "message": Value::Null,
         })),
-        "app:provider-usage-resets" => Ok(crate::usage::usage_resets(&b.detected, p.as_str().unwrap_or(""))),
+        "app:provider-usage-resets" => Ok(crate::usage::usage_resets(
+            &b.detected,
+            p.as_str().unwrap_or(""),
+        )),
         "app:reset-provider-usage" => crate::usage::reset_usage(&b.ob, p),
         // OpenRust has no extra provider accounts (OpenBot's ProviderAccounts).
         "provider-admin:account-usage" => Ok(json!({ "limits": [] })),
         // No Slack, Discord, Telegram or WhatsApp connection exists yet: OpenBot's
         // overview with no connections.
-        "messaging:get-slack-overview" | "messaging:get-discord-overview" | "messaging:get-telegram-overview" => {
-            Ok(json!({ "connections": [] }))
-        }
+        "messaging:get-slack-overview"
+        | "messaging:get-discord-overview"
+        | "messaging:get-telegram-overview" => Ok(json!({ "connections": [] })),
         "messaging:get-whatsapp-overview" => Ok(json!({ "connections": [], "accounts": [] })),
         // OpenBot's NEAR wallet goes through OpenBot's own relay with an OpenBot account
         // (near-intents-gateway.ts); OpenRust never contacts it, so the wallet is signed out.
@@ -75,7 +84,9 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
             "state": "signed-out", "account": null, "balances": [], "depositAssets": [], "allAgents": true,
             "agentIds": [], "rules": [], "payments": [], "signing": null, "ownerBackup": null, "error": null,
         })),
-        "agent:get-usage" => crate::usage::get_usage(&b.ob, &b.detected, p.as_str().filter(|s| !s.is_empty())),
+        "agent:get-usage" => {
+            crate::usage::get_usage(&b.ob, &b.detected, p.as_str().filter(|s| !s.is_empty()))
+        }
         "storage:get-disk" | "storage:get-dashboard" => Ok(Value::Null),
         _ => return None,
     })
@@ -86,19 +97,38 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
 fn browsers() -> Value {
     #[cfg(windows)]
     {
-        let default_prog = reg(r"HKCU\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice", Some("ProgId"));
+        let default_prog = reg(
+            r"HKCU\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice",
+            Some("ProgId"),
+        );
         let mut list = Vec::new();
         let mut default = Value::Null;
-        for root in [r"HKCU\SOFTWARE\Clients\StartMenuInternet", r"HKLM\SOFTWARE\Clients\StartMenuInternet"] {
+        for root in [
+            r"HKCU\SOFTWARE\Clients\StartMenuInternet",
+            r"HKLM\SOFTWARE\Clients\StartMenuInternet",
+        ] {
             for key in reg_subkeys(root) {
-                let Some(name) = reg(&key, None) else { continue };
-                let Some(cmd) = reg(&format!(r"{key}\shell\open\command"), None) else { continue };
-                let path = cmd.trim().trim_start_matches('"').split('"').next().unwrap_or("").to_string();
+                let Some(name) = reg(&key, None) else {
+                    continue;
+                };
+                let Some(cmd) = reg(&format!(r"{key}\shell\open\command"), None) else {
+                    continue;
+                };
+                let path = cmd
+                    .trim()
+                    .trim_start_matches('"')
+                    .split('"')
+                    .next()
+                    .unwrap_or("")
+                    .to_string();
                 if path.is_empty() || list.iter().any(|b: &Value| b["path"] == path.as_str()) {
                     continue;
                 }
                 let entry = json!({ "name": name, "path": path });
-                let prog = reg(&format!(r"{key}\Capabilities\URLAssociations"), Some("https"));
+                let prog = reg(
+                    &format!(r"{key}\Capabilities\URLAssociations"),
+                    Some("https"),
+                );
                 if prog.is_some() && prog == default_prog {
                     default = entry.clone();
                 }
@@ -117,7 +147,9 @@ fn reg_output(args: &[&str]) -> String {
     let mut c = std::process::Command::new("reg");
     c.args(args);
     crate::proc::no_window(&mut c);
-    c.output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
+    c.output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default()
 }
 
 /// One registry value (`None` = the key's default value).
@@ -128,7 +160,10 @@ fn reg(key: &str, value: Option<&str>) -> Option<String> {
         None => reg_output(&["query", key, "/ve"]),
     };
     out.lines()
-        .find_map(|l| l.split_once("REG_SZ").or_else(|| l.split_once("REG_EXPAND_SZ")))
+        .find_map(|l| {
+            l.split_once("REG_SZ")
+                .or_else(|| l.split_once("REG_EXPAND_SZ"))
+        })
         .map(|(_, v)| v.trim().to_string())
         .filter(|v| !v.is_empty())
 }
@@ -136,12 +171,18 @@ fn reg(key: &str, value: Option<&str>) -> Option<String> {
 #[cfg(windows)]
 fn reg_subkeys(key: &str) -> Vec<String> {
     // `reg` prints full root names (HKEY_LOCAL_MACHINE\...): compare the path after the root.
-    let rest = key.split_once('\\').map(|(_, r)| r.to_ascii_uppercase()).unwrap_or_default();
+    let rest = key
+        .split_once('\\')
+        .map(|(_, r)| r.to_ascii_uppercase())
+        .unwrap_or_default();
     reg_output(&["query", key])
         .lines()
         .map(str::trim)
         .filter(|l| {
-            let path = l.split_once('\\').map(|(_, r)| r.to_ascii_uppercase()).unwrap_or_default();
+            let path = l
+                .split_once('\\')
+                .map(|(_, r)| r.to_ascii_uppercase())
+                .unwrap_or_default();
             path.starts_with(&rest) && path.len() > rest.len()
         })
         .map(str::to_string)
@@ -149,7 +190,9 @@ fn reg_subkeys(key: &str) -> Vec<String> {
 }
 
 fn local_account() -> Value {
-    let name = std::env::var("USERNAME").or_else(|_| std::env::var("USER")).unwrap_or_else(|_| "Você".into());
+    let name = std::env::var("USERNAME")
+        .or_else(|_| std::env::var("USER"))
+        .unwrap_or_else(|_| "Você".into());
     json!({
         "status": "signed_in",
         "user": { "id": "local", "email": "", "name": name, "avatarUrl": Value::Null, "analyticsEnabled": false },

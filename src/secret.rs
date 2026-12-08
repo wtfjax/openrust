@@ -39,16 +39,38 @@ mod dpapi {
     pub const UI_FORBIDDEN: u32 = 1;
 
     pub fn run(bytes: &[u8], protect: bool) -> Option<Vec<u8>> {
-        let input = Blob { len: bytes.len() as u32, data: bytes.as_ptr() as *mut u8 };
-        let mut output = Blob { len: 0, data: std::ptr::null_mut() };
+        let input = Blob {
+            len: bytes.len() as u32,
+            data: bytes.as_ptr() as *mut u8,
+        };
+        let mut output = Blob {
+            len: 0,
+            data: std::ptr::null_mut(),
+        };
         let (none, no_blob) = (std::ptr::null(), std::ptr::null::<Blob>());
         // SAFETY: the input blob points at `bytes`, alive for the call; on success
         // Windows allocates `output`, which is copied and then freed with LocalFree.
         unsafe {
             let ok = if protect {
-                CryptProtectData(&input, std::ptr::null(), no_blob, none, none, UI_FORBIDDEN, &mut output)
+                CryptProtectData(
+                    &input,
+                    std::ptr::null(),
+                    no_blob,
+                    none,
+                    none,
+                    UI_FORBIDDEN,
+                    &mut output,
+                )
             } else {
-                CryptUnprotectData(&input, std::ptr::null_mut(), no_blob, none, none, UI_FORBIDDEN, &mut output)
+                CryptUnprotectData(
+                    &input,
+                    std::ptr::null_mut(),
+                    no_blob,
+                    none,
+                    none,
+                    UI_FORBIDDEN,
+                    &mut output,
+                )
             };
             if ok == 0 || output.data.is_null() {
                 return None;

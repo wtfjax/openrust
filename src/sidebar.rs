@@ -22,7 +22,10 @@ const SERVER_KEY: &str = "server-notifications";
 static WRITES: Mutex<()> = Mutex::new(());
 
 fn load(ob: &Ob, key: &str) -> Value {
-    ob.store.setting(key).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null)
+    ob.store
+        .setting(key)
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or(Value::Null)
 }
 
 fn save(ob: &Ob, key: &str, v: &Value) {
@@ -30,7 +33,8 @@ fn save(ob: &Ob, key: &str, v: &Value) {
 }
 
 fn is_identifier(v: &Value) -> bool {
-    v.as_str().is_some_and(|s| !s.is_empty() && s.encode_utf16().count() <= 128)
+    v.as_str()
+        .is_some_and(|s| !s.is_empty() && s.encode_utf16().count() <= 128)
 }
 
 // ---- sidebar pins ----------------------------------------------------------------
@@ -38,13 +42,20 @@ fn is_identifier(v: &Value) -> bool {
 fn is_pin(v: &Value) -> bool {
     v.as_object().is_some_and(|o| {
         o.keys().all(|k| k == "kind" || k == "id")
-            && matches!(o.get("kind").and_then(Value::as_str), Some("agent" | "channel"))
+            && matches!(
+                o.get("kind").and_then(Value::as_str),
+                Some("agent" | "channel")
+            )
             && o.get("id").is_some_and(is_identifier)
     })
 }
 
 fn pin_key(p: &Value) -> String {
-    format!("{}:{}", p["kind"].as_str().unwrap_or(""), p["id"].as_str().unwrap_or(""))
+    format!(
+        "{}:{}",
+        p["kind"].as_str().unwrap_or(""),
+        p["id"].as_str().unwrap_or("")
+    )
 }
 
 fn pin_list(v: &Value) -> Option<Vec<Value>> {
@@ -53,12 +64,18 @@ fn pin_list(v: &Value) -> Option<Vec<Value>> {
         return None;
     }
     let keys: HashSet<String> = list.iter().map(pin_key).collect();
-    (keys.len() == list.len()).then(|| list.iter().map(|p| json!({ "kind": p["kind"], "id": p["id"] })).collect())
+    (keys.len() == list.len()).then(|| {
+        list.iter()
+            .map(|p| json!({ "kind": p["kind"], "id": p["id"] }))
+            .collect()
+    })
 }
 
 /// `merged`: the new order first, then hidden agents' pins kept from before.
 fn merged(current: &[Value], items: &[Value], hidden: &HashSet<String>) -> Vec<Value> {
-    let kept = current.iter().filter(|p| p["kind"] == "agent" && p["id"].as_str().is_some_and(|id| hidden.contains(id)));
+    let kept = current
+        .iter()
+        .filter(|p| p["kind"] == "agent" && p["id"].as_str().is_some_and(|id| hidden.contains(id)));
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for p in items.iter().chain(kept) {
@@ -75,10 +92,17 @@ fn stored_pins(ob: &Ob) -> Option<(Vec<Value>, Vec<Value>, String)> {
     let owner = v.get("members")?.get("owner")?;
     let updated = owner["updatedAt"].as_str()?.to_string();
     let filter = |k: &str| -> Vec<Value> {
-        owner[k].as_array().map(|a| a.iter().filter(|p| is_pin(p)).cloned().collect::<Vec<_>>()).unwrap_or_default()
+        owner[k]
+            .as_array()
+            .map(|a| a.iter().filter(|p| is_pin(p)).cloned().collect::<Vec<_>>())
+            .unwrap_or_default()
     };
     let none = HashSet::new();
-    Some((merged(&[], &filter("items"), &none), merged(&[], &filter("folderItems"), &none), updated))
+    Some((
+        merged(&[], &filter("items"), &none),
+        merged(&[], &filter("folderItems"), &none),
+        updated,
+    ))
 }
 
 fn hidden_ids(ob: &Ob) -> HashSet<String> {
@@ -94,12 +118,16 @@ fn pins_snapshot(ob: &Ob) -> Value {
     let hidden = hidden_ids(ob);
     let visible = |pins: &[Value]| -> Vec<Value> {
         pins.iter()
-            .filter(|p| !(p["kind"] == "agent" && p["id"].as_str().is_some_and(|id| hidden.contains(id))))
+            .filter(|p| {
+                !(p["kind"] == "agent" && p["id"].as_str().is_some_and(|id| hidden.contains(id)))
+            })
             .cloned()
             .collect()
     };
     match stored_pins(ob) {
-        Some((items, folder, updated)) => json!({ "items": visible(&items), "folderItems": visible(&folder), "updatedAt": updated }),
+        Some((items, folder, updated)) => {
+            json!({ "items": visible(&items), "folderItems": visible(&folder), "updatedAt": updated })
+        }
         None => json!({ "items": [], "folderItems": [], "updatedAt": null }),
     }
 }
@@ -123,14 +151,20 @@ fn set_pins(ob: &Ob, p: &Value, seed: bool) -> Result<Value, String> {
         } else {
             // OpenBot passes no hidden set here, so earlier hidden pins are not kept.
             let none = HashSet::new();
-            let (cur_items, cur_folder) = current.as_ref().map(|(i, f, _)| (i.clone(), f.clone())).unwrap_or_default();
+            let (cur_items, cur_folder) = current
+                .as_ref()
+                .map(|(i, f, _)| (i.clone(), f.clone()))
+                .unwrap_or_default();
             let next_items = merged(&cur_items, &items, &none);
             let next_folder = match &folder {
                 Some(f) => merged(&cur_folder, f, &none),
                 None => cur_folder.clone(),
             };
-            let same = |a: &[Value], b: &[Value]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| pin_key(x) == pin_key(y));
-            if current.is_some() && same(&cur_items, &next_items) && same(&cur_folder, &next_folder) {
+            let same = |a: &[Value], b: &[Value]| {
+                a.len() == b.len() && a.iter().zip(b).all(|(x, y)| pin_key(x) == pin_key(y))
+            };
+            if current.is_some() && same(&cur_items, &next_items) && same(&cur_folder, &next_folder)
+            {
                 false
             } else {
                 let file = json!({ "version": 1, "members": { "owner": {
@@ -153,20 +187,34 @@ fn set_pins(ob: &Ob, p: &Value, seed: bool) -> Result<Value, String> {
 // ---- hidden agents -----------------------------------------------------------------
 
 fn hidden_at(a: &crate::store::Agent) -> Option<String> {
-    serde_json::from_str::<Value>(&a.meta).ok()?.get("hiddenAt")?.as_str().map(str::to_string)
+    serde_json::from_str::<Value>(&a.meta)
+        .ok()?
+        .get("hiddenAt")?
+        .as_str()
+        .map(str::to_string)
 }
 
 fn hidden_snapshot(ob: &Ob) -> Value {
-    let mut agents: Vec<(String, String)> =
-        ob.store.agents().into_iter().filter_map(|a| hidden_at(&a).map(|h| (h, a.id))).collect();
+    let mut agents: Vec<(String, String)> = ob
+        .store
+        .agents()
+        .into_iter()
+        .filter_map(|a| hidden_at(&a).map(|h| (h, a.id)))
+        .collect();
     agents.sort();
     json!({ "agents": agents.into_iter().map(|(h, id)| json!({ "agentId": id, "hiddenAt": h })).collect::<Vec<_>>() })
 }
 
 fn set_hidden(ob: &Ob, p: &Value) -> Result<Value, String> {
     let input = crate::ported::hidden_agents::parse_set_agent_hidden_input(p.clone())?;
-    let (id, hidden) = (input["agentId"].as_str().unwrap_or(""), input["hidden"] == true);
-    let mut agent = ob.store.agent(id).ok_or_else(|| format!("Unknown agent: {id}"))?;
+    let (id, hidden) = (
+        input["agentId"].as_str().unwrap_or(""),
+        input["hidden"] == true,
+    );
+    let mut agent = ob
+        .store
+        .agent(id)
+        .ok_or_else(|| format!("Unknown agent: {id}"))?;
     if hidden_at(&agent).is_some() == hidden {
         return Ok(hidden_snapshot(ob));
     }
@@ -197,7 +245,11 @@ fn is_level(v: &Value) -> bool {
 fn stored_levels(ob: &Ob) -> (Value, Vec<(String, String)>) {
     let v = load(ob, LEVELS_KEY);
     let owner = &v["members"]["owner"];
-    let server = if is_level(&owner["server"]) { owner["server"].clone() } else { Value::Null };
+    let server = if is_level(&owner["server"]) {
+        owner["server"].clone()
+    } else {
+        Value::Null
+    };
     let agents = owner["agents"]
         .as_object()
         .map(|m| {
@@ -212,7 +264,10 @@ fn stored_levels(ob: &Ob) -> (Value, Vec<(String, String)>) {
 
 fn save_levels(ob: &Ob, server: &Value, agents: &[(String, String)]) {
     let start = agents.len().saturating_sub(LEVEL_LIMIT);
-    let map: Map<String, Value> = agents[start..].iter().map(|(id, l)| (id.clone(), json!(l))).collect();
+    let map: Map<String, Value> = agents[start..]
+        .iter()
+        .map(|(id, l)| (id.clone(), json!(l)))
+        .collect();
     let members = if server.is_null() && map.is_empty() {
         json!({})
     } else {
@@ -239,7 +294,8 @@ fn levels_changed(ob: &Ob) -> Value {
 }
 
 fn set_agent_level(ob: &Ob, p: &Value) -> Result<Value, String> {
-    let p = &crate::ported::notification_levels::parse_set_agent_notification_level_input(p.clone())?;
+    let p =
+        &crate::ported::notification_levels::parse_set_agent_notification_level_input(p.clone())?;
     let id = p["agentId"].as_str().unwrap_or("");
     {
         let _w = WRITES.lock().unwrap_or_else(|e| e.into_inner());
@@ -278,7 +334,11 @@ pub fn servers(ob: &Ob) -> Value {
     let (muted, until) = mute_state(ob);
     let (level, _) = stored_levels(ob);
     let level = if level.is_null() {
-        server_state(ob)["level"].as_str().filter(|l| LEVELS.contains(l)).unwrap_or("all").to_string()
+        server_state(ob)["level"]
+            .as_str()
+            .filter(|l| LEVELS.contains(l))
+            .unwrap_or("all")
+            .to_string()
     } else {
         level.as_str().unwrap_or("all").to_string()
     };
@@ -300,7 +360,10 @@ fn local_server(p: &Value) -> Result<(), String> {
 fn set_muted(ob: &Ob, p: &Value) -> Result<Value, String> {
     local_server(p)?;
     let muted = p["muted"].as_bool().ok_or("Invalid server mute request.")?;
-    let until = p["durationMs"].as_i64().filter(|d| *d > 0).map(|d| now_ms() + d);
+    let until = p["durationMs"]
+        .as_i64()
+        .filter(|d| *d > 0)
+        .map(|d| now_ms() + d);
     {
         let _w = WRITES.lock().unwrap_or_else(|e| e.into_inner());
         let mut s = server_state(ob);
@@ -369,9 +432,16 @@ mod tests {
         let b = json!({ "kind": "channel", "id": "b" });
         let h = json!({ "kind": "agent", "id": "h" });
         let hidden: HashSet<String> = ["h".to_string()].into();
-        let out = merged(&[h.clone(), a.clone()], &[b.clone(), a.clone(), b.clone()], &hidden);
+        let out = merged(
+            &[h.clone(), a.clone()],
+            &[b.clone(), a.clone(), b.clone()],
+            &hidden,
+        );
         assert_eq!(out, vec![b, a, h]);
-        assert!(pin_list(&json!([{ "kind": "agent", "id": "x" }, { "kind": "agent", "id": "x" }])).is_none());
+        assert!(
+            pin_list(&json!([{ "kind": "agent", "id": "x" }, { "kind": "agent", "id": "x" }]))
+                .is_none()
+        );
         assert!(pin_list(&json!([{ "kind": "folder", "id": "x" }])).is_none());
     }
 }

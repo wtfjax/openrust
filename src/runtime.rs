@@ -33,12 +33,26 @@ pub struct Live {
 pub enum RtEvent {
     /// Database changed (agents, queue or messages), possibly by another process.
     Changed,
-    TurnStarted { agent_id: String },
+    TurnStarted {
+        agent_id: String,
+    },
     /// The queued item became the turn's opening message.
-    Claimed { agent_id: String, item_id: i64 },
+    Claimed {
+        agent_id: String,
+        item_id: i64,
+    },
     /// Streaming text, reasoning, tool lines or notes changed.
-    Progress { agent_id: String },
-    TurnEnded { agent_id: String, turn_id: String, item_id: i64, status: &'static str, error: Option<String>, answer: Option<String> },
+    Progress {
+        agent_id: String,
+    },
+    TurnEnded {
+        agent_id: String,
+        turn_id: String,
+        item_id: i64,
+        status: &'static str,
+        error: Option<String>,
+        answer: Option<String>,
+    },
 }
 
 pub type Repaint = Arc<dyn Fn(RtEvent) + Send + Sync>;
@@ -89,17 +103,31 @@ impl Runtime {
     }
 
     pub fn cancel(&self, agent_id: &str) {
-        if let Some(l) = self.live.lock().unwrap_or_else(|e| e.into_inner()).get(agent_id) {
+        if let Some(l) = self
+            .live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(agent_id)
+        {
             l.cancel.cancel();
         }
     }
 
     pub fn live(&self, agent_id: &str) -> Option<Live> {
-        self.live.lock().unwrap_or_else(|e| e.into_inner()).get(agent_id).cloned()
+        self.live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(agent_id)
+            .cloned()
     }
 
     pub fn running(&self) -> Vec<String> {
-        self.live.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect()
+        self.live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .keys()
+            .cloned()
+            .collect()
     }
 
     fn schedule_loop(self: Arc<Self>) {
@@ -113,14 +141,18 @@ impl Runtime {
             }
             let busy: Vec<String> = self.running();
             for agent in self.store.agents() {
-                if agent.paused || busy.contains(&agent.id) || !crate::agent_duplicate::may_drain(&agent.id) {
+                if agent.paused
+                    || busy.contains(&agent.id)
+                    || !crate::agent_duplicate::may_drain(&agent.id)
+                {
                     continue;
                 }
                 // followUsageLimit: move to a backup model or back before draining.
                 if crate::usage_limits::follow(&agent) {
                     continue;
                 }
-                if !crate::usage_limits::may_drain(&agent) && !crate::usage_limits::may_try(&agent) {
+                if !crate::usage_limits::may_drain(&agent) && !crate::usage_limits::may_try(&agent)
+                {
                     crate::usage_limits::announce_held(&agent);
                     continue;
                 }
@@ -142,7 +174,9 @@ impl Runtime {
                             limit: None,
                         },
                     );
-                    (self.repaint)(RtEvent::TurnStarted { agent_id: agent.id.clone() });
+                    (self.repaint)(RtEvent::TurnStarted {
+                        agent_id: agent.id.clone(),
+                    });
                     std::thread::spawn(move || rt.run_item(item));
                 }
             }
@@ -159,17 +193,27 @@ impl Runtime {
     }
 
     fn with_live(&self, agent_id: &str, f: impl FnOnce(&mut Live)) {
-        if let Some(l) = self.live.lock().unwrap_or_else(|e| e.into_inner()).get_mut(agent_id) {
+        if let Some(l) = self
+            .live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_mut(agent_id)
+        {
             f(l);
         }
-        (self.repaint)(RtEvent::Progress { agent_id: agent_id.to_string() });
+        (self.repaint)(RtEvent::Progress {
+            agent_id: agent_id.to_string(),
+        });
     }
 
     fn run_item(self: Arc<Self>, item: QueueItem) {
         let id = item.agent_id.clone();
         let Some(mut agent) = self.store.agent(&id) else {
             self.store.finish_item(item.id);
-            self.live.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+            self.live
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&id);
             return;
         };
         let turn_model = agent.model.clone();
@@ -178,19 +222,31 @@ impl Runtime {
         }
         let history = self.store.messages(&id, HISTORY);
         let (role, prompt) = match item.kind.as_str() {
-            "agent" => ("agent", format!("[Message from {}]\n{}", item.author, item.content)),
+            "agent" => (
+                "agent",
+                format!("[Message from {}]\n{}", item.author, item.content),
+            ),
             crate::routines::ROUTINE_ROLE => (
                 crate::routines::ROUTINE_ROLE,
                 crate::routines::prompt(&self.store, &item.author, &item.content),
             ),
-            crate::workflow_runs::ROLE => {
-                (crate::routines::ROUTINE_ROLE, crate::workflow_runs::prompt(&self.store, &item.author, &item.content))
-            }
+            crate::workflow_runs::ROLE => (
+                crate::routines::ROUTINE_ROLE,
+                crate::workflow_runs::prompt(&self.store, &item.author, &item.content),
+            ),
             _ => ("user", item.content.clone()),
         };
-        let row = self.store.add_message_ext(&id, role, &item.author, &item.content, Some(&format!("q{}", item.id)));
+        let row = self.store.add_message_ext(
+            &id,
+            role,
+            &item.author,
+            &item.content,
+            Some(&format!("q{}", item.id)),
+        );
         let prompt = match crate::message_marks::claimed(&self.store, item.id, row) {
-            Some(reply) if role == "user" => crate::message_marks::reply_prompt(&self.store, &id, &reply, &item.content),
+            Some(reply) if role == "user" => {
+                crate::message_marks::reply_prompt(&self.store, &id, &reply, &item.content)
+            }
             _ => prompt,
         };
         // Work that stopped at a usage limit goes on from where it stopped.
@@ -198,14 +254,19 @@ impl Runtime {
             Some(resume) => crate::usage_limits::continuation_prompt(&resume, &prompt),
             None => prompt,
         };
-        (self.repaint)(RtEvent::Claimed { agent_id: id.clone(), item_id: item.id });
+        (self.repaint)(RtEvent::Claimed {
+            agent_id: id.clone(),
+            item_id: item.id,
+        });
         self.changed();
 
-        let cancel = self
-            .live(&id)
-            .map(|l| l.cancel)
-            .unwrap_or_default();
-        let input = TurnInput { agent: &agent, prompt, history, mcp_exe: self.mcp_exe.clone() };
+        let cancel = self.live(&id).map(|l| l.cancel).unwrap_or_default();
+        let input = TurnInput {
+            agent: &agent,
+            prompt,
+            history,
+            mcp_exe: self.mcp_exe.clone(),
+        };
         let store = self.store.clone();
         let mut sink = |ev: Ev| match ev {
             Ev::Text(t) => self.with_live(&id, |l| l.text.push_str(&t)),
@@ -235,10 +296,20 @@ impl Runtime {
             _ => None,
         };
         if let Some(resets_at) = limit {
-            let acted = live.as_ref().is_some_and(|l| !l.tools.is_empty() || !l.text.trim().is_empty());
+            let acted = live
+                .as_ref()
+                .is_some_and(|l| !l.tools.is_empty() || !l.text.trim().is_empty());
             // An untouched message runs again; started work goes on only on another model.
             if !acted || crate::usage_limits::may_continue_on_backup(&agent) {
-                self.requeue_at_limit(&id, &agent, &item, live.as_ref(), acted, resets_at, &turn_model);
+                self.requeue_at_limit(
+                    &id,
+                    &agent,
+                    &item,
+                    live.as_ref(),
+                    acted,
+                    resets_at,
+                    &turn_model,
+                );
                 return;
             }
         }
@@ -259,7 +330,8 @@ impl Runtime {
                     && crate::routines::is_no_update(&text)
                     && crate::routines::quiet_run(&self.store, &item.author);
                 if !quiet {
-                    self.store.add_message(&id, "assistant", &agent.name, text.trim());
+                    self.store
+                        .add_message(&id, "assistant", &agent.name, text.trim());
                 }
             }
             Ok(_) => {}
@@ -267,7 +339,8 @@ impl Runtime {
                 // Keep any partial answer, then the error.
                 if let Some(l) = &live {
                     if !l.text.trim().is_empty() {
-                        self.store.add_message(&id, "assistant", &agent.name, l.text.trim());
+                        self.store
+                            .add_message(&id, "assistant", &agent.name, l.text.trim());
                     }
                 }
                 self.store.add_message(&id, "error", "", e.trim());
@@ -294,7 +367,14 @@ impl Runtime {
             None if status == "completed" => crate::usage_limits::completed(&id, Some(&turn_model)),
             None => {}
         }
-        (self.repaint)(RtEvent::TurnEnded { agent_id: id.clone(), turn_id, item_id: item.id, status, error, answer });
+        (self.repaint)(RtEvent::TurnEnded {
+            agent_id: id.clone(),
+            turn_id,
+            item_id: item.id,
+            status,
+            error,
+            answer,
+        });
         self.notify();
     }
 
@@ -315,13 +395,16 @@ impl Runtime {
         let resume = match live.filter(|_| acted) {
             Some(l) => {
                 if !l.text.trim().is_empty() {
-                    self.store.add_message(id, "assistant", &agent.name, l.text.trim());
+                    self.store
+                        .add_message(id, "assistant", &agent.name, l.text.trim());
                 }
                 let lines: Vec<String> = l.tools.iter().map(|t| format!("› {t}")).collect();
                 if !lines.is_empty() {
                     self.store.add_message(id, "tool", "", &lines.join("\n"));
                 }
-                Some(serde_json::json!({ "progress": l.text.trim(), "workSteps": lines.join("\n") }))
+                Some(
+                    serde_json::json!({ "progress": l.text.trim(), "workSteps": lines.join("\n") }),
+                )
             }
             None => None,
         };

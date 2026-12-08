@@ -26,13 +26,18 @@ const APPROVALS: &str = "app:get-approval-automation";
 const DEFAULT_KEYS: [&str; 3] = ["allowAutomation", "allowNewChat", "quickAcknowledgement"];
 const BACKUP_LIMIT: usize = 8;
 const MAX_AGENTS: usize = 1000;
-const EFFORTS: [&str; 8] = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+const EFFORTS: [&str; 8] = [
+    "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
+];
 
 /// The settings services' write semaphores.
 static WRITES: Mutex<()> = Mutex::new(());
 
 fn require(ob: &Ob, id: &str) -> Result<Agent, String> {
-    ob.store.agent(id).filter(|a| !crate::agent_duplicate::is_pending(&a.id)).ok_or_else(|| NOT_FOUND.to_string())
+    ob.store
+        .agent(id)
+        .filter(|a| !crate::agent_duplicate::is_pending(&a.id))
+        .ok_or_else(|| NOT_FOUND.to_string())
 }
 
 /// Writes profile fields (`None` removes one) and tells the interface (AgentService.updateAgent).
@@ -64,12 +69,18 @@ fn defaults(ob: &Ob) -> Value {
 }
 
 fn busy_mode(ob: &Ob) -> Value {
-    current_in(&ob.store, BUSY).map(|v| v["mode"].clone()).filter(Value::is_string).unwrap_or(json!("steer"))
+    current_in(&ob.store, BUSY)
+        .map(|v| v["mode"].clone())
+        .filter(Value::is_string)
+        .unwrap_or(json!("steer"))
 }
 
 /// `agent.x ?? defaults.x`.
 fn own_or_default(m: &Map<String, Value>, defaults: &Value, key: &str) -> bool {
-    m.get(key).and_then(Value::as_bool).or_else(|| defaults[key].as_bool()).unwrap_or(false)
+    m.get(key)
+        .and_then(Value::as_bool)
+        .or_else(|| defaults[key].as_bool())
+        .unwrap_or(false)
 }
 
 // ---- approval automation ---------------------------------------------------------------
@@ -80,7 +91,12 @@ fn approvals(ob: &Ob) -> Value {
     let known: HashSet<String> = ob.store.agents().into_iter().map(|a| a.id).collect();
     let overrides: Map<String, Value> = stored["autoApproveOverrides"]
         .as_object()
-        .map(|o| o.iter().filter(|(id, _)| known.contains(*id)).map(|(k, v)| (k.clone(), v.clone())).collect())
+        .map(|o| {
+            o.iter()
+                .filter(|(id, _)| known.contains(*id))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect()
+        })
         .unwrap_or_default();
     json!({
         "defaultAutoApprove": stored["defaultAutoApprove"].as_bool().unwrap_or(true),
@@ -98,7 +114,10 @@ fn auto_approves(preference: &Value, agent: &str) -> bool {
 
 /// approvalAutomation.autoApproves: whether the agent's approvals answer themselves.
 pub fn auto_approves_agent(store: &crate::store::Store, agent: &str) -> bool {
-    auto_approves(&current_in(store, APPROVALS).unwrap_or_else(|| json!({})), agent)
+    auto_approves(
+        &current_in(store, APPROVALS).unwrap_or_else(|| json!({})),
+        agent,
+    )
 }
 
 /// ApprovalAutomation.set.
@@ -180,7 +199,8 @@ fn overview(ob: &Ob) -> Value {
 
 /// isIdentifier.
 fn identifier(v: &Value) -> Option<&str> {
-    v.as_str().filter(|s| !s.is_empty() && crate::js::len(s) <= 128)
+    v.as_str()
+        .filter(|s| !s.is_empty() && crate::js::len(s) <= 128)
 }
 
 fn present<'a>(p: &'a Value, key: &str) -> Option<&'a Value> {
@@ -201,16 +221,22 @@ fn model_choice(v: &Value) -> bool {
         !m.is_empty()
             && m.len() <= 160
             && m.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
-            && m.chars().all(|c| c.is_ascii_alphanumeric() || "._:/[],=-".contains(c))
+            && m.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "._:/[],=-".contains(c))
     });
     let account_ok = match present(v, "providerAccountId") {
         None => true,
         Some(a) => a.as_str().is_some_and(|s| {
-            s == "default" || (s.len() == 17 && s.starts_with('a') && s[1..].chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')))
+            s == "default"
+                || (s.len() == 17
+                    && s.starts_with('a')
+                    && s[1..].chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')))
         }),
     };
     v.is_object()
-        && v["provider"].as_str().is_some_and(|p| crate::providers::PROVIDERS.iter().any(|d| d.id == p))
+        && v["provider"]
+            .as_str()
+            .is_some_and(|p| crate::providers::PROVIDERS.iter().any(|d| d.id == p))
         && model_ok
         && account_ok
 }
@@ -221,12 +247,20 @@ fn decode_backup_models(v: &Value) -> Result<Option<Value>, String> {
     if v.is_null() {
         return Ok(None);
     }
-    let order = v["order"].as_array().filter(|o| o.len() <= BACKUP_LIMIT).ok_or_else(invalid)?;
-    let automatic = v["automatic"].as_bool().filter(|_| v.is_object()).ok_or_else(invalid)?;
+    let order = v["order"]
+        .as_array()
+        .filter(|o| o.len() <= BACKUP_LIMIT)
+        .ok_or_else(invalid)?;
+    let automatic = v["automatic"]
+        .as_bool()
+        .filter(|_| v.is_object())
+        .ok_or_else(invalid)?;
     let mut copied = Vec::new();
     for choice in order {
         let effort = present(choice, "reasoningEffort");
-        if !model_choice(choice) || effort.is_some_and(|e| !e.as_str().is_some_and(|e| EFFORTS.contains(&e))) {
+        if !model_choice(choice)
+            || effort.is_some_and(|e| !e.as_str().is_some_and(|e| EFFORTS.contains(&e)))
+        {
             return Err(invalid());
         }
         let mut c = json!({ "provider": choice["provider"], "model": choice["model"] });
@@ -251,7 +285,10 @@ fn flag_input<'a>(p: &'a Value, key: &str, invalid: &str) -> Result<(&'a str, bo
 }
 
 fn agent_id_arg(p: &Value) -> Result<String, String> {
-    let s = p.as_str().filter(|s| !crate::js::trim(s).is_empty()).ok_or("agentId is required.")?;
+    let s = p
+        .as_str()
+        .filter(|s| !crate::js::trim(s).is_empty())
+        .ok_or("agentId is required.")?;
     if crate::js::len(s) > 128 {
         return Err("agentId is too long.".into());
     }
@@ -264,10 +301,15 @@ fn agent_id_arg(p: &Value) -> Result<String, String> {
 /// after it, so an agent never holds more than it is being given.
 fn update_settings(ob: &Ob, p: &Value) -> Result<Value, String> {
     let invalid = || "Invalid agent settings update.".to_string();
-    let id = identifier(&p["agentId"]).filter(|_| p.is_object()).ok_or_else(invalid)?;
+    let id = identifier(&p["agentId"])
+        .filter(|_| p.is_object())
+        .ok_or_else(invalid)?;
     let access = present(p, "access");
     let auto = present(p, "autoApprove");
-    if access.is_some_and(|a| !is_access(a)) || auto.is_some_and(|a| !a.is_boolean()) || (access.is_none() && auto.is_none()) {
+    if access.is_some_and(|a| !is_access(a))
+        || auto.is_some_and(|a| !a.is_boolean())
+        || (access.is_none() && auto.is_none())
+    {
         return Err(invalid());
     }
     let _w = WRITES.lock().unwrap_or_else(|e| e.into_inner());
@@ -295,7 +337,9 @@ fn update_settings(ob: &Ob, p: &Value) -> Result<Value, String> {
 
 fn update_host_settings(ob: &Ob, p: &Value) -> Result<Value, String> {
     let invalid = || "Invalid agent settings update.".to_string();
-    let id = identifier(&p["agentId"]).filter(|_| p.is_object()).ok_or_else(invalid)?;
+    let id = identifier(&p["agentId"])
+        .filter(|_| p.is_object())
+        .ok_or_else(invalid)?;
     let computer = present(p, "computerUse");
     let automation = present(p, "allowAutomation");
     let busy = present(p, "busyMessageMode");
@@ -324,7 +368,9 @@ fn update_host_settings(ob: &Ob, p: &Value) -> Result<Value, String> {
 
 fn update_fast_mode(ob: &Ob, p: &Value) -> Result<Value, String> {
     let invalid = || "Invalid fast mode setting.".to_string();
-    let id = identifier(&p["agentId"]).filter(|_| p.is_object()).ok_or_else(invalid)?;
+    let id = identifier(&p["agentId"])
+        .filter(|_| p.is_object())
+        .ok_or_else(invalid)?;
     let on = p["fastMode"].as_bool().ok_or_else(invalid)?;
     let ultra = present(p, "ultrafast");
     if ultra.is_some_and(|u| !u.is_boolean()) {
@@ -333,7 +379,11 @@ fn update_fast_mode(ob: &Ob, p: &Value) -> Result<Value, String> {
     let _w = WRITES.lock().unwrap_or_else(|e| e.into_inner());
     let agent = require(ob, id)?;
     let ultrafast = (on && ultra == Some(&Value::Bool(true))).then(|| json!(true));
-    let agent = patch(ob, &agent, &[("fastMode", Some(json!(on))), ("ultrafast", ultrafast)])?;
+    let agent = patch(
+        ob,
+        &agent,
+        &[("fastMode", Some(json!(on))), ("ultrafast", ultrafast)],
+    )?;
     Ok(fast_mode(&agent))
 }
 
@@ -352,14 +402,21 @@ fn update_defaults(ob: &Ob, p: &Value) -> Result<Value, String> {
     if let Some(v) = present(p, "planStartAfterMs") {
         // isPlanStartAfterMs: whole seconds from 5 s up.
         let ok = v.is_null()
-            || v.as_f64().is_some_and(|n| n.fract() == 0.0 && (5_000.0..=2_147_483_647.0).contains(&n) && (n as i64) % 1000 == 0);
+            || v.as_f64().is_some_and(|n| {
+                n.fract() == 0.0
+                    && (5_000.0..=2_147_483_647.0).contains(&n)
+                    && (n as i64) % 1000 == 0
+            });
         if !ok {
             return Err(invalid());
         }
         changes.insert("planStartAfterMs".into(), v.clone());
     }
     if let Some(v) = present(p, "automationRunsPerHour") {
-        if !v.as_f64().is_some_and(|n| n.fract() == 0.0 && (1.0..=10_000.0).contains(&n)) {
+        if !v
+            .as_f64()
+            .is_some_and(|n| n.fract() == 0.0 && (1.0..=10_000.0).contains(&n))
+        {
             return Err(invalid());
         }
         changes.insert("automationRunsPerHour".into(), v.clone());
@@ -394,10 +451,23 @@ fn update_defaults(ob: &Ob, p: &Value) -> Result<Value, String> {
 /// AgentDefaultsSettings.setChoice: one setting of many agents back to the default, on or off.
 fn set_default_choice(ob: &Ob, p: &Value) -> Result<Value, String> {
     let invalid = || "Invalid agent default choice.".to_string();
-    let ids = p["agentIds"].as_array().filter(|l| p.is_object() && l.len() <= MAX_AGENTS).ok_or_else(invalid)?;
-    let ids: Vec<&str> = ids.iter().map(identifier).collect::<Option<_>>().ok_or_else(invalid)?;
-    let setting = p["setting"].as_str().filter(|s| DEFAULT_KEYS.contains(s) || *s == "busyMessageMode").ok_or_else(invalid)?;
-    let choice = p["choice"].as_str().filter(|c| matches!(*c, "default" | "on" | "off")).ok_or_else(invalid)?;
+    let ids = p["agentIds"]
+        .as_array()
+        .filter(|l| p.is_object() && l.len() <= MAX_AGENTS)
+        .ok_or_else(invalid)?;
+    let ids: Vec<&str> = ids
+        .iter()
+        .map(identifier)
+        .collect::<Option<_>>()
+        .ok_or_else(invalid)?;
+    let setting = p["setting"]
+        .as_str()
+        .filter(|s| DEFAULT_KEYS.contains(s) || *s == "busyMessageMode")
+        .ok_or_else(invalid)?;
+    let choice = p["choice"]
+        .as_str()
+        .filter(|c| matches!(*c, "default" | "on" | "off"))
+        .ok_or_else(invalid)?;
     let known: HashSet<String> = ob.store.agents().into_iter().map(|a| a.id).collect();
     if ids.iter().any(|id| !known.contains(*id)) {
         return Err(NOT_FOUND.into());
@@ -417,7 +487,11 @@ fn set_default_choice(ob: &Ob, p: &Value) -> Result<Value, String> {
 }
 
 pub fn handle(ob: &Ob, channel: &str, p: &Value) -> Option<Result<Value, String>> {
-    let read = |f: &dyn Fn(&Agent) -> Value| agent_id_arg(p).and_then(|id| require(ob, &id)).map(|a| f(&a));
+    let read = |f: &dyn Fn(&Agent) -> Value| {
+        agent_id_arg(p)
+            .and_then(|id| require(ob, &id))
+            .map(|a| f(&a))
+    };
     Some(match channel {
         "agent:admin:get-settings" => read(&|a| admin_settings(ob, a)),
         "agent:admin:update-settings" => update_settings(ob, p),
@@ -425,28 +499,50 @@ pub fn handle(ob: &Ob, channel: &str, p: &Value) -> Option<Result<Value, String>
         "agent:admin:update-host-settings" => update_host_settings(ob, p),
         "agent:admin:get-backup-models" => read(&backup_models),
         "agent:admin:update-backup-models" => (|| {
-            let id = identifier(&p["agentId"]).filter(|_| p.is_object()).ok_or("Invalid backup models.")?;
+            let id = identifier(&p["agentId"])
+                .filter(|_| p.is_object())
+                .ok_or("Invalid backup models.")?;
             let models = decode_backup_models(&p["backupModels"])?;
             let _w = WRITES.lock().unwrap_or_else(|e| e.into_inner());
             let agent = require(ob, id)?;
-            Ok(backup_models(&patch(ob, &agent, &[("backupModels", models)])?))
+            Ok(backup_models(&patch(
+                ob,
+                &agent,
+                &[("backupModels", models)],
+            )?))
         })(),
         "agent:admin:get-new-chat" => read(&|a| new_chat(ob, a)),
-        "agent:admin:update-new-chat" => flag_input(p, "allowNewChat", "Invalid new chat setting.").and_then(|(id, on)| {
-            let agent = require(ob, id)?;
-            Ok(new_chat(ob, &patch(ob, &agent, &[("allowNewChat", Some(json!(on)))])?))
-        }),
+        "agent:admin:update-new-chat" => flag_input(p, "allowNewChat", "Invalid new chat setting.")
+            .and_then(|(id, on)| {
+                let agent = require(ob, id)?;
+                Ok(new_chat(
+                    ob,
+                    &patch(ob, &agent, &[("allowNewChat", Some(json!(on)))])?,
+                ))
+            }),
         "agent:admin:get-plan-card" => read(&|a| plan_card(ob, a)),
-        "agent:admin:update-plan-card" => flag_input(p, "quickAcknowledgement", "Invalid plan card setting.").and_then(|(id, on)| {
-            let agent = require(ob, id)?;
-            Ok(plan_card(ob, &patch(ob, &agent, &[("quickAcknowledgement", Some(json!(on)))])?))
-        }),
+        "agent:admin:update-plan-card" => {
+            flag_input(p, "quickAcknowledgement", "Invalid plan card setting.").and_then(
+                |(id, on)| {
+                    let agent = require(ob, id)?;
+                    Ok(plan_card(
+                        ob,
+                        &patch(ob, &agent, &[("quickAcknowledgement", Some(json!(on)))])?,
+                    ))
+                },
+            )
+        }
         "agent:admin:get-builtin-memory" => read(&builtin_memory),
-        "agent:admin:update-builtin-memory" => flag_input(p, "memory", "Invalid memory setting.").and_then(|(id, on)| {
-            let agent = require(ob, id)?;
-            // `if (input.memory) delete next.memory; else next.memory = false`.
-            Ok(builtin_memory(&patch(ob, &agent, &[("memory", (!on).then(|| json!(false)))])?))
-        }),
+        "agent:admin:update-builtin-memory" => flag_input(p, "memory", "Invalid memory setting.")
+            .and_then(|(id, on)| {
+                let agent = require(ob, id)?;
+                // `if (input.memory) delete next.memory; else next.memory = false`.
+                Ok(builtin_memory(&patch(
+                    ob,
+                    &agent,
+                    &[("memory", (!on).then(|| json!(false)))],
+                )?))
+            }),
         "agent:admin:get-fast-mode" => read(&fast_mode),
         "agent:admin:update-fast-mode" => update_fast_mode(ob, p),
         "agent:admin:get-agent-defaults" => Ok(overview(ob)),
@@ -465,15 +561,34 @@ mod tests {
         let ok = json!({ "automatic": true, "order": [{ "provider": "claude", "model": "opus", "reasoningEffort": "high", "extra": 1 }] });
         assert_eq!(
             decode_backup_models(&ok).unwrap(),
-            Some(json!({ "automatic": true, "order": [{ "provider": "claude", "model": "opus", "reasoningEffort": "high" }] }))
+            Some(
+                json!({ "automatic": true, "order": [{ "provider": "claude", "model": "opus", "reasoningEffort": "high" }] })
+            )
         );
         assert_eq!(decode_backup_models(&Value::Null).unwrap(), None);
         let bad = json!({ "automatic": true, "order": [{ "provider": "claude", "model": "-x" }] });
-        assert_eq!(decode_backup_models(&bad).unwrap_err(), "Invalid backup models.");
+        assert_eq!(
+            decode_backup_models(&bad).unwrap_err(),
+            "Invalid backup models."
+        );
         let account = json!({ "automatic": false, "order": [{ "provider": "codex", "model": "gpt-5", "providerAccountId": "a0123456789abcdef" }] });
         assert!(decode_backup_models(&account).is_ok());
-        assert!(auto_approves(&json!({ "defaultAutoApprove": true, "autoApproveOverrides": {} }), "x"));
-        assert!(!auto_approves(&json!({ "defaultAutoApprove": true, "autoApproveOverrides": { "x": false } }), "x"));
-        assert_eq!(flag_input(&json!({ "agentId": "a", "memory": 1 }), "memory", "Invalid memory setting.").unwrap_err(), "Invalid memory setting.");
+        assert!(auto_approves(
+            &json!({ "defaultAutoApprove": true, "autoApproveOverrides": {} }),
+            "x"
+        ));
+        assert!(!auto_approves(
+            &json!({ "defaultAutoApprove": true, "autoApproveOverrides": { "x": false } }),
+            "x"
+        ));
+        assert_eq!(
+            flag_input(
+                &json!({ "agentId": "a", "memory": 1 }),
+                "memory",
+                "Invalid memory setting."
+            )
+            .unwrap_err(),
+            "Invalid memory setting."
+        );
     }
 }

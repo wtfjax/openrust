@@ -32,25 +32,148 @@ pub struct ProviderDef {
 }
 
 pub const PROVIDERS: &[ProviderDef] = &[
-    ProviderDef { id: "claude", label: "Claude Code", kind: Kind::Claude, exes: &["claude"], args: &[], default_endpoint: "", install_hint: "npm i -g @anthropic-ai/claude-code" },
-    ProviderDef { id: "codex", label: "Codex", kind: Kind::Codex, exes: &["codex"], args: &[], default_endpoint: "", install_hint: "npm i -g @openai/codex" },
-    ProviderDef { id: "antigravity", label: "Gemini CLI", kind: Kind::Acp, exes: &["gemini"], args: &["--experimental-acp"], default_endpoint: "", install_hint: "npm i -g @google/gemini-cli" },
-    ProviderDef { id: "opencode", label: "OpenCode", kind: Kind::Acp, exes: &["opencode"], args: &["acp"], default_endpoint: "", install_hint: "npm i -g opencode-ai" },
-    ProviderDef { id: "cursor", label: "Cursor CLI", kind: Kind::Acp, exes: &["cursor-agent"], args: &["acp"], default_endpoint: "", install_hint: "https://cursor.com/cli" },
-    ProviderDef { id: "cline", label: "Cline CLI", kind: Kind::Acp, exes: &["cline"], args: &["--acp"], default_endpoint: "", install_hint: "npm i -g cline" },
-    ProviderDef { id: "kimi", label: "Kimi Code CLI", kind: Kind::Acp, exes: &["kimi"], args: &["acp"], default_endpoint: "", install_hint: "uv tool install kimi-cli" },
-    ProviderDef { id: "devin", label: "Devin CLI", kind: Kind::Acp, exes: &["devin"], args: &["acp"], default_endpoint: "", install_hint: "https://cli.devin.ai" },
-    ProviderDef { id: "copilot", label: "GitHub Copilot CLI", kind: Kind::Acp, exes: &["copilot"], args: &["--acp", "--no-auto-update"], default_endpoint: "", install_hint: "npm i -g @github/copilot" },
-    ProviderDef { id: "mistral", label: "Mistral Vibe", kind: Kind::Acp, exes: &["vibe-acp"], args: &[], default_endpoint: "", install_hint: "uv tool install mistral-vibe" },
-    ProviderDef { id: "hermes", label: "Hermes Agent", kind: Kind::Acp, exes: &["hermes"], args: &["acp"], default_endpoint: "", install_hint: "https://hermes-agent.nousresearch.com" },
-    ProviderDef { id: "acp", label: "ACP personalizado", kind: Kind::Acp, exes: &[], args: &[], default_endpoint: "", install_hint: "" },
-    ProviderDef { id: "ollama", label: "Ollama", kind: Kind::OpenAi, exes: &[], args: &[], default_endpoint: "http://127.0.0.1:11434/v1", install_hint: "https://ollama.com" },
-    ProviderDef { id: "lmstudio", label: "LM Studio", kind: Kind::OpenAi, exes: &[], args: &[], default_endpoint: "http://127.0.0.1:1234/v1", install_hint: "https://lmstudio.ai" },
-    ProviderDef { id: "openai", label: "Endpoint compatível com OpenAI", kind: Kind::OpenAi, exes: &[], args: &[], default_endpoint: "https://api.openai.com/v1", install_hint: "" },
+    ProviderDef {
+        id: "claude",
+        label: "Claude Code",
+        kind: Kind::Claude,
+        exes: &["claude"],
+        args: &[],
+        default_endpoint: "",
+        install_hint: "npm i -g @anthropic-ai/claude-code",
+    },
+    ProviderDef {
+        id: "codex",
+        label: "Codex",
+        kind: Kind::Codex,
+        exes: &["codex"],
+        args: &[],
+        default_endpoint: "",
+        install_hint: "npm i -g @openai/codex",
+    },
+    ProviderDef {
+        id: "antigravity",
+        label: "Gemini CLI",
+        kind: Kind::Acp,
+        exes: &["gemini"],
+        args: &["--experimental-acp"],
+        default_endpoint: "",
+        install_hint: "npm i -g @google/gemini-cli",
+    },
+    ProviderDef {
+        id: "opencode",
+        label: "OpenCode",
+        kind: Kind::Acp,
+        exes: &["opencode"],
+        args: &["acp"],
+        default_endpoint: "",
+        install_hint: "npm i -g opencode-ai",
+    },
+    ProviderDef {
+        id: "cursor",
+        label: "Cursor CLI",
+        kind: Kind::Acp,
+        exes: &["cursor-agent"],
+        args: &["acp"],
+        default_endpoint: "",
+        install_hint: "https://cursor.com/cli",
+    },
+    ProviderDef {
+        id: "cline",
+        label: "Cline CLI",
+        kind: Kind::Acp,
+        exes: &["cline"],
+        args: &["--acp"],
+        default_endpoint: "",
+        install_hint: "npm i -g cline",
+    },
+    ProviderDef {
+        id: "kimi",
+        label: "Kimi Code CLI",
+        kind: Kind::Acp,
+        exes: &["kimi"],
+        args: &["acp"],
+        default_endpoint: "",
+        install_hint: "uv tool install kimi-cli",
+    },
+    ProviderDef {
+        id: "devin",
+        label: "Devin CLI",
+        kind: Kind::Acp,
+        exes: &["devin"],
+        args: &["acp"],
+        default_endpoint: "",
+        install_hint: "https://cli.devin.ai",
+    },
+    ProviderDef {
+        id: "copilot",
+        label: "GitHub Copilot CLI",
+        kind: Kind::Acp,
+        exes: &["copilot"],
+        args: &["--acp", "--no-auto-update"],
+        default_endpoint: "",
+        install_hint: "npm i -g @github/copilot",
+    },
+    ProviderDef {
+        id: "mistral",
+        label: "Mistral Vibe",
+        kind: Kind::Acp,
+        exes: &["vibe-acp"],
+        args: &[],
+        default_endpoint: "",
+        install_hint: "uv tool install mistral-vibe",
+    },
+    ProviderDef {
+        id: "hermes",
+        label: "Hermes Agent",
+        kind: Kind::Acp,
+        exes: &["hermes"],
+        args: &["acp"],
+        default_endpoint: "",
+        install_hint: "https://hermes-agent.nousresearch.com",
+    },
+    ProviderDef {
+        id: "acp",
+        label: "ACP personalizado",
+        kind: Kind::Acp,
+        exes: &[],
+        args: &[],
+        default_endpoint: "",
+        install_hint: "",
+    },
+    ProviderDef {
+        id: "ollama",
+        label: "Ollama",
+        kind: Kind::OpenAi,
+        exes: &[],
+        args: &[],
+        default_endpoint: "http://127.0.0.1:11434/v1",
+        install_hint: "https://ollama.com",
+    },
+    ProviderDef {
+        id: "lmstudio",
+        label: "LM Studio",
+        kind: Kind::OpenAi,
+        exes: &[],
+        args: &[],
+        default_endpoint: "http://127.0.0.1:1234/v1",
+        install_hint: "https://lmstudio.ai",
+    },
+    ProviderDef {
+        id: "openai",
+        label: "Endpoint compatível com OpenAI",
+        kind: Kind::OpenAi,
+        exes: &[],
+        args: &[],
+        default_endpoint: "https://api.openai.com/v1",
+        install_hint: "",
+    },
 ];
 
 pub fn def(id: &str) -> &'static ProviderDef {
-    PROVIDERS.iter().find(|p| p.id == id).unwrap_or(&PROVIDERS[0])
+    PROVIDERS
+        .iter()
+        .find(|p| p.id == id)
+        .unwrap_or(&PROVIDERS[0])
 }
 
 pub fn label(id: &str) -> &'static str {
@@ -130,38 +253,62 @@ pub fn system_preamble(agent: &Agent) -> String {
 
 /// workspaceAccessEnforced: the agent's access is "Workspace only".
 pub fn workspace_only(agent: &Agent) -> bool {
-    crate::ob::meta(agent).get("access").and_then(serde_json::Value::as_str) == Some("workspace")
+    crate::ob::meta(agent)
+        .get("access")
+        .and_then(serde_json::Value::as_str)
+        == Some("workspace")
 }
 
 fn meta_folders(agent: &Agent, key: &str) -> Vec<String> {
     crate::ob::meta(agent)
         .get(key)
         .and_then(serde_json::Value::as_array)
-        .map(|l| l.iter().filter_map(|f| f.as_str().map(String::from)).collect())
+        .map(|l| {
+            l.iter()
+                .filter_map(|f| f.as_str().map(String::from))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
 /// workspaceWritableRoots: the workspace, the shared folder and the agent's folders that exist.
 pub fn writable_roots(agent: &Agent) -> Vec<String> {
-    let mut roots = vec![agent.workspace.clone(), crate::paths::shared().to_string_lossy().into_owned()];
-    roots.extend(meta_folders(agent, "additionalFolders").into_iter().filter(|f| std::path::Path::new(f).is_dir()));
+    let mut roots = vec![
+        agent.workspace.clone(),
+        crate::paths::shared().to_string_lossy().into_owned(),
+    ];
+    roots.extend(
+        meta_folders(agent, "additionalFolders")
+            .into_iter()
+            .filter(|f| std::path::Path::new(f).is_dir()),
+    );
     roots
 }
 
 /// workspaceExcludedFolders.
 pub fn excluded_folders(agent: &Agent) -> Vec<String> {
-    if workspace_only(agent) { meta_folders(agent, "excludedFolders") } else { Vec::new() }
+    if workspace_only(agent) {
+        meta_folders(agent, "excludedFolders")
+    } else {
+        Vec::new()
+    }
 }
 
 /// workspaceTemporaryPaths.
 pub fn temporary_paths() -> Vec<String> {
-    let tmp = std::env::temp_dir().to_string_lossy().trim_end_matches(['\\', '/']).to_string();
-    if cfg!(windows) || tmp == "/tmp" { vec![tmp] } else { vec!["/tmp".into(), tmp] }
+    let tmp = std::env::temp_dir()
+        .to_string_lossy()
+        .trim_end_matches(['\\', '/'])
+        .to_string();
+    if cfg!(windows) || tmp == "/tmp" {
+        vec![tmp]
+    } else {
+        vec!["/tmp".into(), tmp]
+    }
 }
 
 /// The "Workspace only" refusal of a provider OpenBot confines with macOS's sandbox-exec.
-pub const WORKSPACE_ONLY_MAC_ONLY: &str =
-    "Workspace only is available for this provider on macOS only. Choose Full access in the agent settings.";
+pub const WORKSPACE_ONLY_MAC_ONLY: &str = "Workspace only is available for this provider on macOS only. Choose Full access in the agent settings.";
 
 /// Clears the instruction files older versions generated: the workspace's AGENTS.md is the
 /// person's own file now, and the system text reaches each provider directly.

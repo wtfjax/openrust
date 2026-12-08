@@ -18,14 +18,21 @@ const INVALID: &str = "Invalid agent folder input.";
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 fn meta(a: &Agent) -> Map<String, Value> {
-    serde_json::from_str::<Value>(&a.meta).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default()
+    serde_json::from_str::<Value>(&a.meta)
+        .ok()
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default()
 }
 
 fn paths_of(a: &Agent, key: &str) -> Vec<String> {
     meta(a)
         .get(key)
         .and_then(Value::as_array)
-        .map(|l| l.iter().filter_map(|p| p.as_str().map(str::to_string)).collect())
+        .map(|l| {
+            l.iter()
+                .filter_map(|p| p.as_str().map(str::to_string))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -57,7 +64,9 @@ fn plain(path: PathBuf) -> String {
 fn real_folder(path: &str) -> String {
     match std::fs::canonicalize(path) {
         Ok(p) => plain(p),
-        Err(_) => std::path::absolute(path).map(plain).unwrap_or_else(|_| path.to_string()),
+        Err(_) => std::path::absolute(path)
+            .map(plain)
+            .unwrap_or_else(|_| path.to_string()),
     }
 }
 
@@ -70,13 +79,19 @@ fn inside(root: &str, path: &str) -> bool {
     if path == root {
         return true;
     }
-    let trimmed = if !root.is_empty() && separator_at(root, root.len() - 1) { &root[..root.len() - 1] } else { root };
+    let trimmed = if !root.is_empty() && separator_at(root, root.len() - 1) {
+        &root[..root.len() - 1]
+    } else {
+        root
+    };
     path.starts_with(trimmed) && separator_at(path, trimmed.len())
 }
 
 fn list(a: &Agent) -> Value {
-    let folders: Vec<Value> =
-        additional(a).iter().map(|p| json!({ "path": p, "found": is_directory(p) })).collect();
+    let folders: Vec<Value> = additional(a)
+        .iter()
+        .map(|p| json!({ "path": p, "found": is_directory(p) }))
+        .collect();
     json!({
         "workspace": real_folder(&a.workspace),
         "shared": real_folder(&crate::paths::shared().to_string_lossy()),
@@ -96,7 +111,9 @@ fn save(b: &Backend, a: &Agent, key: &str, paths: Vec<String>) -> Result<Value, 
 }
 
 fn require_agent(b: &Backend, id: &str) -> Result<Agent, String> {
-    b.store.agent(id).ok_or_else(|| "Unknown agent.".to_string())
+    b.store
+        .agent(id)
+        .ok_or_else(|| "Unknown agent.".to_string())
 }
 
 /// isProtectedFolder: a drive root, OpenRust's own folders, or a folder that holds them.
@@ -107,7 +124,10 @@ fn is_protected(path: &str, roots: &[String]) -> bool {
     drive_root
         || inside(&user_data, path)
         || inside(&openrust, path)
-        || [openrust.clone(), user_data.clone()].iter().chain(roots).any(|root| inside(path, root))
+        || [openrust.clone(), user_data.clone()]
+            .iter()
+            .chain(roots)
+            .any(|root| inside(path, root))
 }
 
 /// checkAdd.
@@ -125,7 +145,10 @@ fn check_add(a: &Agent, picked: &str, others: &[String]) -> Value {
     } else if inside(&shared, &path) {
         Some(("in-shared", shared.clone()))
     } else {
-        others.iter().find(|f| inside(f, &path)).map(|f| ("in-folder", f.clone()))
+        others
+            .iter()
+            .find(|f| inside(f, &path))
+            .map(|f| ("in-folder", f.clone()))
     };
     if let Some((reason, folder)) = coverage {
         return json!({ "outcome": "covered", "path": path, "coverage": { "reason": reason, "folder": folder } });
@@ -148,13 +171,21 @@ fn add(b: &Backend, id: &str, picked: &str, replace: Option<&str>) -> Result<Val
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let a = require_agent(b, id)?;
     let current = additional(&a);
-    let others: Vec<String> = current.iter().filter(|f| Some(f.as_str()) != replace).cloned().collect();
+    let others: Vec<String> = current
+        .iter()
+        .filter(|f| Some(f.as_str()) != replace)
+        .cloned()
+        .collect();
     let checked = check_add(&a, picked, &others);
     if checked["outcome"] != "ready" {
         return Ok(with_list(checked, list(&a)));
     }
     let path = checked["path"].as_str().unwrap_or_default().to_string();
-    let kept: Vec<String> = others.iter().filter(|f| !inside(&path, f)).cloned().collect();
+    let kept: Vec<String> = others
+        .iter()
+        .filter(|f| !inside(&path, f))
+        .cloned()
+        .collect();
     let replacing = replace.is_some_and(|r| current.iter().any(|f| f == r));
     let next: Vec<String> = if replacing {
         current
@@ -184,43 +215,76 @@ fn exclude(b: &Backend, id: &str, picked: &str) -> Result<Value, String> {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let a = require_agent(b, id)?;
     if !is_directory(picked) {
-        return Ok(json!({ "outcome": "refused", "path": picked, "refusal": "missing", "list": list(&a) }));
+        return Ok(
+            json!({ "outcome": "refused", "path": picked, "refusal": "missing", "list": list(&a) }),
+        );
     }
     let path = real_folder(picked);
     let current = list(&a);
     let mut roots = vec![
-        current["workspace"].as_str().unwrap_or_default().to_string(),
+        current["workspace"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string(),
         current["shared"].as_str().unwrap_or_default().to_string(),
     ];
     roots.extend(additional(&a));
     if roots.contains(&path) {
-        return Ok(json!({ "outcome": "refused", "path": path, "refusal": "root", "list": current }));
+        return Ok(
+            json!({ "outcome": "refused", "path": path, "refusal": "root", "list": current }),
+        );
     }
     if !roots.iter().any(|r| inside(r, &path)) {
-        return Ok(json!({ "outcome": "refused", "path": path, "refusal": "outside", "list": current }));
+        return Ok(
+            json!({ "outcome": "refused", "path": path, "refusal": "outside", "list": current }),
+        );
     }
     let excluded = excluded(&a);
     if let Some(folder) = excluded.iter().find(|f| inside(f, &path)) {
-        return Ok(json!({ "outcome": "covered", "path": path, "folder": folder, "list": current }));
+        return Ok(
+            json!({ "outcome": "covered", "path": path, "folder": folder, "list": current }),
+        );
     }
-    let kept: Vec<String> = excluded.iter().filter(|f| !inside(&path, f)).cloned().collect();
+    let kept: Vec<String> = excluded
+        .iter()
+        .filter(|f| !inside(&path, f))
+        .cloned()
+        .collect();
     if kept.len() >= LIMIT {
-        return Ok(json!({ "outcome": "refused", "path": path, "refusal": "limit", "list": current }));
+        return Ok(
+            json!({ "outcome": "refused", "path": path, "refusal": "limit", "list": current }),
+        );
     }
     let replaced: Vec<&String> = excluded.iter().filter(|f| !kept.contains(f)).collect();
     let replaced = json!(replaced);
-    let saved = save(b, &a, "excludedFolders", kept.into_iter().chain([path.clone()]).collect())?;
+    let saved = save(
+        b,
+        &a,
+        "excludedFolders",
+        kept.into_iter().chain([path.clone()]).collect(),
+    )?;
     Ok(json!({ "outcome": "excluded", "path": path, "replaced": replaced, "list": saved }))
 }
 
-fn remove_from(b: &Backend, id: &str, path: &str, key: &str, outcome: &str) -> Result<Value, String> {
+fn remove_from(
+    b: &Backend,
+    id: &str,
+    path: &str,
+    key: &str,
+    outcome: &str,
+) -> Result<Value, String> {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let a = require_agent(b, id)?;
     let current = paths_of(&a, key);
     if !current.iter().any(|f| f == path) {
         return Ok(json!({ "outcome": outcome, "path": path, "list": list(&a) }));
     }
-    let saved = save(b, &a, key, current.into_iter().filter(|f| f != path).collect())?;
+    let saved = save(
+        b,
+        &a,
+        key,
+        current.into_iter().filter(|f| f != path).collect(),
+    )?;
     Ok(json!({ "outcome": outcome, "path": path, "list": saved }))
 }
 
@@ -230,10 +294,16 @@ fn pick_folder(b: &Backend, title: &str, start: Option<&str>) -> Option<String> 
     if let Some(start) = start.filter(|s| is_directory(s)) {
         dialog = dialog.set_directory(start);
     }
-    if let Some(window) = b.app.get().and_then(|app| tauri::Manager::get_webview_window(app, "main")) {
+    if let Some(window) = b
+        .app
+        .get()
+        .and_then(|app| tauri::Manager::get_webview_window(app, "main"))
+    {
         dialog = dialog.set_parent(&window);
     }
-    dialog.pick_folder().map(|p| p.to_string_lossy().to_string())
+    dialog
+        .pick_folder()
+        .map(|p| p.to_string_lossy().to_string())
 }
 
 fn bounded(v: &Value, max: usize) -> Option<&str> {
@@ -246,14 +316,21 @@ fn identifier(v: &Value) -> Option<&str> {
 
 /// parseAgentFolderInput.
 fn folder_input(p: &Value) -> Result<(String, String), String> {
-    let id = identifier(&p["agentId"]).filter(|_| p.is_object()).ok_or(INVALID)?;
-    let path = bounded(&p["path"], PATH_LIMIT).filter(|s| !s.is_empty()).ok_or(INVALID)?;
+    let id = identifier(&p["agentId"])
+        .filter(|_| p.is_object())
+        .ok_or(INVALID)?;
+    let path = bounded(&p["path"], PATH_LIMIT)
+        .filter(|s| !s.is_empty())
+        .ok_or(INVALID)?;
     Ok((id.into(), path.into()))
 }
 
 /// parseAgentId.
 fn agent_id(p: &Value) -> Result<String, String> {
-    let s = p.as_str().filter(|s| !crate::js::trim(s).is_empty()).ok_or("agentId is required.")?;
+    let s = p
+        .as_str()
+        .filter(|s| !crate::js::trim(s).is_empty())
+        .ok_or("agentId is required.")?;
     if crate::js::len(s) > 128 {
         return Err("agentId is too long.".into());
     }
@@ -263,7 +340,9 @@ fn agent_id(p: &Value) -> Result<String, String> {
 fn optional_replace(p: &Value) -> Result<Option<String>, String> {
     match p.get("replace") {
         None => Ok(None),
-        Some(v) => bounded(v, PATH_LIMIT).map(|s| Some(s.to_string())).ok_or_else(|| INVALID.to_string()),
+        Some(v) => bounded(v, PATH_LIMIT)
+            .map(|s| Some(s.to_string()))
+            .ok_or_else(|| INVALID.to_string()),
     }
 }
 
@@ -275,17 +354,29 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
             let (id, path) = folder_input(p)?;
             add(b, &id, &path, optional_replace(p)?.as_deref())
         })(),
-        "agent:folders:remove" => folder_input(p).and_then(|(id, path)| remove_from(b, &id, &path, "additionalFolders", "removed")),
-        "agent:folders:exclusions:add" => folder_input(p).and_then(|(id, path)| exclude(b, &id, &path)),
-        "agent:folders:exclusions:remove" => {
-            folder_input(p).and_then(|(id, path)| remove_from(b, &id, &path, "excludedFolders", "included"))
+        "agent:folders:remove" => folder_input(p)
+            .and_then(|(id, path)| remove_from(b, &id, &path, "additionalFolders", "removed")),
+        "agent:folders:exclusions:add" => {
+            folder_input(p).and_then(|(id, path)| exclude(b, &id, &path))
         }
+        "agent:folders:exclusions:remove" => folder_input(p)
+            .and_then(|(id, path)| remove_from(b, &id, &path, "excludedFolders", "included")),
         "agent:folders:choose" => (|| {
-            let id = identifier(&p["agentId"]).filter(|_| p.is_object()).ok_or(INVALID)?.to_string();
+            let id = identifier(&p["agentId"])
+                .filter(|_| p.is_object())
+                .ok_or(INVALID)?
+                .to_string();
             let replace = optional_replace(p)?;
             let a = require_agent(b, &id)?;
-            let title = if pt() { format!("Escolha uma pasta para {}", a.name) } else { format!("Choose a folder for {}", a.name) };
-            let start = replace.as_deref().and_then(|r| Path::new(r).parent()).map(|p| p.to_string_lossy().to_string());
+            let title = if pt() {
+                format!("Escolha uma pasta para {}", a.name)
+            } else {
+                format!("Choose a folder for {}", a.name)
+            };
+            let start = replace
+                .as_deref()
+                .and_then(|r| Path::new(r).parent())
+                .map(|p| p.to_string_lossy().to_string());
             match pick_folder(b, &title, start.as_deref()) {
                 None => Ok(json!({ "outcome": "cancelled", "list": list(&a) })),
                 Some(picked) => add(b, &id, &picked, replace.as_deref()),
@@ -299,7 +390,10 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
             } else {
                 format!("Choose a folder that {} must not change", a.name)
             };
-            let start = additional(&a).into_iter().next().unwrap_or_else(|| a.workspace.clone());
+            let start = additional(&a)
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| a.workspace.clone());
             match pick_folder(b, &title, Some(&start)) {
                 None => Ok(json!({ "outcome": "cancelled", "list": list(&a) })),
                 Some(picked) => exclude(b, &id, &picked),
@@ -307,7 +401,8 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
         })(),
         "agent:folders:browse" => (|| {
             let valid = identifier(&p["agentId"]).is_some()
-                && (p["path"].is_null() && p.get("path").is_some() || bounded(&p["path"], PATH_LIMIT).is_some_and(|s| !s.is_empty()));
+                && (p["path"].is_null() && p.get("path").is_some()
+                    || bounded(&p["path"], PATH_LIMIT).is_some_and(|s| !s.is_empty()));
             if !valid || !p.is_object() {
                 return Err(INVALID.to_string());
             }

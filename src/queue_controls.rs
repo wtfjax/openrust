@@ -68,9 +68,16 @@ fn item(ob: &Ob, agent: &str, delivery: &str) -> Option<Item> {
 pub fn extra(ob: &Ob, id: i64) -> (bool, Option<String>) {
     ob.store
         .db()
-        .query_row("SELECT edit_id, steer_fallback FROM queue WHERE id = ?1", [id], |r| {
-            Ok((r.get::<_, Option<String>>(0)?.is_some(), r.get::<_, Option<String>>(1)?))
-        })
+        .query_row(
+            "SELECT edit_id, steer_fallback FROM queue WHERE id = ?1",
+            [id],
+            |r| {
+                Ok((
+                    r.get::<_, Option<String>>(0)?.is_some(),
+                    r.get::<_, Option<String>>(1)?,
+                ))
+            },
+        )
         .unwrap_or((false, None))
 }
 
@@ -103,7 +110,13 @@ fn changed(ob: &Ob, agent: &str) {
 }
 
 /// MailboxStore.updateQueuedMessage: new text for a queued message.
-fn update_text(ob: &Ob, agent: &str, delivery: &str, text: &str, edit_id: Option<&str>) -> Result<Item, String> {
+fn update_text(
+    ob: &Ob,
+    agent: &str,
+    delivery: &str,
+    text: &str,
+    edit_id: Option<&str>,
+) -> Result<Item, String> {
     let it = item(ob, agent, delivery).ok_or(NOT_FOUND)?;
     if it.state != "pending" {
         return Err(QUEUED_ONLY.into());
@@ -115,12 +128,18 @@ fn update_text(ob: &Ob, agent: &str, delivery: &str, text: &str, edit_id: Option
     if text.is_empty() {
         return Err(EMPTY.into());
     }
-    let _ = ob.store.db().execute("UPDATE queue SET content = ?2 WHERE id = ?1", params![it.id, text]);
+    let _ = ob.store.db().execute(
+        "UPDATE queue SET content = ?2 WHERE id = ?1",
+        params![it.id, text],
+    );
     Ok(it)
 }
 
 fn require(v: &Value, field: &str, max: usize) -> Result<String, String> {
-    let s = v.as_str().filter(|s| !crate::js::trim(s).is_empty()).ok_or_else(|| format!("{field} is required."))?;
+    let s = v
+        .as_str()
+        .filter(|s| !crate::js::trim(s).is_empty())
+        .ok_or_else(|| format!("{field} is required."))?;
     if crate::js::len(s) > max {
         return Err(format!("{field} is too long."));
     }
@@ -128,16 +147,24 @@ fn require(v: &Value, field: &str, max: usize) -> Result<String, String> {
 }
 
 fn identifier(v: &Value) -> bool {
-    v.as_str().is_some_and(|s| !s.is_empty() && crate::js::len(s) <= 128)
+    v.as_str()
+        .is_some_and(|s| !s.is_empty() && crate::js::len(s) <= 128)
 }
 
 /// parseIdentifierList.
 fn id_list(v: &Value, label: &str, limit: usize) -> Result<Vec<String>, String> {
     let list = v
         .as_array()
-        .filter(|l| l.len() <= limit && l.iter().all(|i| i.as_str().is_some_and(|s| crate::js::len(s) <= 128)))
+        .filter(|l| {
+            l.len() <= limit
+                && l.iter()
+                    .all(|i| i.as_str().is_some_and(|s| crate::js::len(s) <= 128))
+        })
         .ok_or_else(|| format!("Invalid {label}."))?;
-    let ids: Vec<String> = list.iter().filter_map(|i| i.as_str().map(str::to_string)).collect();
+    let ids: Vec<String> = list
+        .iter()
+        .filter_map(|i| i.as_str().map(str::to_string))
+        .collect();
     let mut unique = ids.clone();
     unique.sort();
     unique.dedup();
@@ -148,7 +175,11 @@ fn id_list(v: &Value, label: &str, limit: usize) -> Result<Vec<String>, String> 
 }
 
 fn no_attachments(keep: &[String], drafts: &[String]) -> Result<(), String> {
-    if keep.is_empty() && drafts.is_empty() { Ok(()) } else { Err("This attachment is not in the message.".into()) }
+    if keep.is_empty() && drafts.is_empty() {
+        Ok(())
+    } else {
+        Err("This attachment is not in the message.".into())
+    }
 }
 
 fn edit(ob: &Ob, p: &Value) -> Result<Value, String> {
@@ -164,13 +195,29 @@ fn edit(ob: &Ob, p: &Value) -> Result<Value, String> {
     let edit_id = p["editId"].as_str().unwrap_or_default();
     let action = p["action"].as_str().unwrap_or_default();
     let ids = |key: &str| -> Option<Vec<String>> {
-        p[key].as_array().filter(|l| l.iter().all(identifier)).map(|l| l.iter().filter_map(|i| i.as_str().map(str::to_string)).collect())
+        p[key]
+            .as_array()
+            .filter(|l| l.iter().all(identifier))
+            .map(|l| {
+                l.iter()
+                    .filter_map(|i| i.as_str().map(str::to_string))
+                    .collect()
+            })
     };
     let (text, keep, drafts) = match action {
         "begin" | "cancel" => (String::new(), vec![], vec![]),
-        "retain-attachments" => (String::new(), vec![], ids("attachmentDraftIds").filter(|d| d.len() <= 10).ok_or_else(invalid)?),
+        "retain-attachments" => (
+            String::new(),
+            vec![],
+            ids("attachmentDraftIds")
+                .filter(|d| d.len() <= 10)
+                .ok_or_else(invalid)?,
+        ),
         "save" => {
-            let text = p["text"].as_str().filter(|t| crate::js::len(t) <= TEXT_LIMIT).ok_or_else(invalid)?;
+            let text = p["text"]
+                .as_str()
+                .filter(|t| crate::js::len(t) <= TEXT_LIMIT)
+                .ok_or_else(invalid)?;
             let keep = ids("keepAttachmentIds").ok_or_else(invalid)?;
             let drafts = ids("attachmentDraftIds").ok_or_else(invalid)?;
             if keep.len() + drafts.len() > 10 {
@@ -194,15 +241,21 @@ fn edit(ob: &Ob, p: &Value) -> Result<Value, String> {
                 "This edit was already saved."
             }));
         }
-        if action == "save" && finished["saveHash"].as_str() != Some(save_hash(&text, &keep, &drafts).as_str()) {
-            return Err(rejected("This edit was already saved with different contents. Your changes were not saved."));
+        if action == "save"
+            && finished["saveHash"].as_str() != Some(save_hash(&text, &keep, &drafts).as_str())
+        {
+            return Err(rejected(
+                "This edit was already saved with different contents. Your changes were not saved.",
+            ));
         }
         changed(ob, &agent);
         return Ok(ob.queue(&agent));
     }
     match action {
         "begin" => {
-            let it = it.filter(|i| i.state == "pending").ok_or_else(|| rejected(UNAVAILABLE))?;
+            let it = it
+                .filter(|i| i.state == "pending")
+                .ok_or_else(|| rejected(UNAVAILABLE))?;
             if it.edit_id.as_deref().is_some_and(|e| e != edit_id) {
                 return Err(rejected(OTHER_DEVICE));
             }
@@ -221,11 +274,18 @@ fn edit(ob: &Ob, p: &Value) -> Result<Value, String> {
         "save" => {
             no_attachments(&keep, &drafts)?;
             let it = update_text(ob, &agent, delivery, &text, Some(edit_id))?;
-            record_finished(ob, &it, edit_id, json!({ "action": "save", "saveHash": save_hash(&text, &keep, &drafts) }));
+            record_finished(
+                ob,
+                &it,
+                edit_id,
+                json!({ "action": "save", "saveHash": save_hash(&text, &keep, &drafts) }),
+            );
             ob.event(json!({ "type": "conversation", "snapshot": ob.snapshot(&agent) }));
         }
         _ => {
-            let it = it.filter(|i| i.edit_id.as_deref() == Some(edit_id)).ok_or_else(|| rejected(EDIT_UNAVAILABLE))?;
+            let it = it
+                .filter(|i| i.edit_id.as_deref() == Some(edit_id))
+                .ok_or_else(|| rejected(EDIT_UNAVAILABLE))?;
             record_finished(ob, &it, edit_id, json!({ "action": "cancel" }));
         }
     }
@@ -234,7 +294,10 @@ fn edit(ob: &Ob, p: &Value) -> Result<Value, String> {
 }
 
 fn update(ob: &Ob, p: &Value) -> Result<Value, String> {
-    let text = p["text"].as_str().filter(|_| p.is_object()).ok_or("Invalid queued message update request.")?;
+    let text = p["text"]
+        .as_str()
+        .filter(|_| p.is_object())
+        .ok_or("Invalid queued message update request.")?;
     if crate::js::len(text) > TEXT_LIMIT {
         return Err("Message is too long.".into());
     }
@@ -274,10 +337,21 @@ fn reorder(ob: &Ob, p: &Value) -> Result<Value, String> {
             .filter_map(Result::ok)
             .collect()
     };
-    let held: Vec<i64> = queued.iter().filter(|(_, h)| *h).map(|(id, _)| *id).collect();
-    let requested: Vec<i64> =
-        ids.iter().filter_map(|d| delivery_number(d).or(Some(-1))).filter(|n| !held.contains(n)).collect();
-    let visible: Vec<i64> = queued.iter().filter(|(_, h)| !*h).map(|(id, _)| *id).collect();
+    let held: Vec<i64> = queued
+        .iter()
+        .filter(|(_, h)| *h)
+        .map(|(id, _)| *id)
+        .collect();
+    let requested: Vec<i64> = ids
+        .iter()
+        .filter_map(|d| delivery_number(d).or(Some(-1)))
+        .filter(|n| !held.contains(n))
+        .collect();
+    let visible: Vec<i64> = queued
+        .iter()
+        .filter(|(_, h)| !*h)
+        .map(|(id, _)| *id)
+        .collect();
     let mut sorted_req = requested.clone();
     sorted_req.sort_unstable();
     sorted_req.dedup();
@@ -287,12 +361,17 @@ fn reorder(ob: &Ob, p: &Value) -> Result<Value, String> {
         return Err(STALE.into());
     }
     let mut next = requested.iter();
-    let order: Vec<i64> =
-        queued.iter().map(|(id, h)| if *h { *id } else { *next.next().unwrap_or(id) }).collect();
+    let order: Vec<i64> = queued
+        .iter()
+        .map(|(id, h)| if *h { *id } else { *next.next().unwrap_or(id) })
+        .collect();
     {
         let db = ob.store.db();
         for (i, id) in order.iter().enumerate() {
-            let _ = db.execute("UPDATE queue SET ord = ?2 WHERE id = ?1", params![id, i as i64]);
+            let _ = db.execute(
+                "UPDATE queue SET ord = ?2 WHERE id = ?1",
+                params![id, i as i64],
+            );
         }
     }
     changed(ob, &agent);
@@ -306,21 +385,39 @@ fn steer(ob: &Ob, p: &Value) -> Result<Value, String> {
     let agent = require(&p["agentId"], "agentId", 128)?;
     let delivery = require(&p["deliveryId"], "deliveryId", 128)?;
     let expected = require(&p["expectedTurnId"], "expectedTurnId", 128)?;
-    ob.store.agent(&agent).ok_or_else(|| format!("Unknown agent: {agent}"))?;
+    ob.store
+        .agent(&agent)
+        .ok_or_else(|| format!("Unknown agent: {agent}"))?;
     let live = ob.rt.live(&agent).filter(|l| l.turn_id == expected);
-    let Some(live) = live else { return Err("The active turn changed before this message could be steered.".into()) };
+    let Some(live) = live else {
+        return Err("The active turn changed before this message could be steered.".into());
+    };
     let it = item(ob, &agent, &delivery).filter(|i| i.state == "pending");
-    let Some(it) = it else { return Err("Only queued messages can be steered.".into()) };
+    let Some(it) = it else {
+        return Err("Only queued messages can be steered.".into());
+    };
     if it.edit_id.is_some() {
         return Err(BEING_EDITED.into());
     }
-    let routine = matches!(live.kind.as_str(), crate::routines::ROUTINE_ROLE | crate::workflow_runs::ROLE);
+    let routine = matches!(
+        live.kind.as_str(),
+        crate::routines::ROUTINE_ROLE | crate::workflow_runs::ROLE
+    );
     let (fallback, message) = if routine {
-        ("steer-failed", "A routine run cannot take this message. It stays in the queue and runs after the routine.")
+        (
+            "steer-failed",
+            "A routine run cannot take this message. It stays in the queue and runs after the routine.",
+        )
     } else {
-        ("provider-unsupported", "This provider cannot steer a running turn. Your message stays in the queue.")
+        (
+            "provider-unsupported",
+            "This provider cannot steer a running turn. Your message stays in the queue.",
+        )
     };
-    let _ = ob.store.db().execute("UPDATE queue SET steer_fallback = ?2 WHERE id = ?1", params![it.id, fallback]);
+    let _ = ob.store.db().execute(
+        "UPDATE queue SET steer_fallback = ?2 WHERE id = ?1",
+        params![it.id, fallback],
+    );
     changed(ob, &agent);
     Err(message.into())
 }
@@ -342,14 +439,26 @@ mod tests {
     #[test]
     fn save_hash_matches_openbot() {
         // node: createHash("sha256").update(JSON.stringify(["hi", [], []])).digest("hex")
-        assert_eq!(save_hash("hi", &[], &[]), "c689f71366a5229b739d003abc90dcec5e552569d79bd9807b008a3e9d9dc0d2");
+        assert_eq!(
+            save_hash("hi", &[], &[]),
+            "c689f71366a5229b739d003abc90dcec5e552569d79bd9807b008a3e9d9dc0d2"
+        );
     }
 
     #[test]
     fn identifier_lists() {
-        assert_eq!(id_list(&json!(["q1", "q2"]), "delivery ids", 5).unwrap(), vec!["q1", "q2"]);
-        assert_eq!(id_list(&json!(["q1", "q1"]), "delivery ids", 5).unwrap_err(), "Duplicate delivery ids.");
-        assert_eq!(id_list(&json!([1]), "delivery ids", 5).unwrap_err(), "Invalid delivery ids.");
+        assert_eq!(
+            id_list(&json!(["q1", "q2"]), "delivery ids", 5).unwrap(),
+            vec!["q1", "q2"]
+        );
+        assert_eq!(
+            id_list(&json!(["q1", "q1"]), "delivery ids", 5).unwrap_err(),
+            "Duplicate delivery ids."
+        );
+        assert_eq!(
+            id_list(&json!([1]), "delivery ids", 5).unwrap_err(),
+            "Invalid delivery ids."
+        );
         assert_eq!(delivery_number("q42"), Some(42));
         assert_eq!(delivery_number("42"), None);
     }

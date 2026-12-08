@@ -16,7 +16,12 @@ fn saved(store: &crate::store::Store) -> String {
         .setting(KEY)
         .and_then(|s| serde_json::from_str::<Value>(&s).ok())
         .filter(|v| v["version"] == 1)
-        .and_then(|v| v["responseStyle"].as_str().filter(|s| STYLES.contains(s)).map(str::to_string))
+        .and_then(|v| {
+            v["responseStyle"]
+                .as_str()
+                .filter(|s| STYLES.contains(s))
+                .map(str::to_string)
+        })
         .unwrap_or_else(|| DEFAULT.to_string())
 }
 
@@ -26,7 +31,11 @@ pub fn load(store: &crate::store::Store) {
 }
 
 fn style() -> String {
-    CURRENT.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_else(|| DEFAULT.to_string())
+    CURRENT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+        .unwrap_or_else(|| DEFAULT.to_string())
 }
 
 /// STYLE_OPENING, with the app's name.
@@ -38,14 +47,24 @@ pub fn opening() -> &'static str {
     }
 }
 
-pub fn handle(store: &crate::store::Store, channel: &str, p: &Value) -> Option<Result<Value, String>> {
+pub fn handle(
+    store: &crate::store::Store,
+    channel: &str,
+    p: &Value,
+) -> Option<Result<Value, String>> {
     Some(match channel {
         "host-admin:get-personality" => Ok(json!({ "responseStyle": style() })),
         "host-admin:set-personality" => {
-            let Some(s) = p["responseStyle"].as_str().filter(|s| p.is_object() && STYLES.contains(s)) else {
+            let Some(s) = p["responseStyle"]
+                .as_str()
+                .filter(|s| p.is_object() && STYLES.contains(s))
+            else {
                 return Some(Err("This response style is not known.".into()));
             };
-            store.set_setting(KEY, &json!({ "version": 1, "responseStyle": s }).to_string());
+            store.set_setting(
+                KEY,
+                &json!({ "version": 1, "responseStyle": s }).to_string(),
+            );
             *CURRENT.lock().unwrap_or_else(|e| e.into_inner()) = Some(s.to_string());
             Ok(json!({ "responseStyle": s }))
         }

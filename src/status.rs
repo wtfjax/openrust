@@ -6,7 +6,17 @@ use serde_json::{Value, json};
 
 /// OpenBot provider ids OpenRust can run, in OpenBot's order.
 const RUNNABLE: &[&str] = &[
-    "codex", "claude", "opencode", "antigravity", "cursor", "cline", "hermes", "acp", "kimi", "devin", "copilot",
+    "codex",
+    "claude",
+    "opencode",
+    "antigravity",
+    "cursor",
+    "cline",
+    "hermes",
+    "acp",
+    "kimi",
+    "devin",
+    "copilot",
     "mistral",
 ];
 
@@ -14,21 +24,78 @@ const RUNNABLE: &[&str] = &[
 /// model list). Every installed provider also gets "default", which lets the
 /// CLI pick its own configured model.
 const MODELS: &[(&str, &str, &str, &str, &[&str])] = &[
-    ("codex", "gpt-6-luna", "GPT-6 Luna", "medium", &["low", "medium", "high"]),
-    ("codex", "gpt-5.6-luna", "GPT-5.6 Luna", "medium", &["low", "medium", "high"]),
-    ("codex", "gpt-5.6-terra", "GPT-5.6 Terra", "medium", &["medium", "high"]),
-    ("codex", "gpt-5.6-sol", "GPT-5.6 Sol", "high", &["medium", "high", "xhigh"]),
-    ("claude", "claude-opus-5-5", "Claude Opus 5.5", "high", &["low", "medium", "high"]),
-    ("claude", "claude-sonnet-5-5", "Claude Sonnet 5.5", "high", &["low", "medium", "high"]),
-    ("claude", "claude-haiku-5-5", "Claude Haiku 5.5", "medium", &["medium"]),
-    ("claude", "claude-fable-5-2", "Claude Fable 5.2", "high", &["low", "medium", "high"]),
-    ("antigravity", "gemini-3.1-pro", "Gemini 3.1 Pro", "high", &["low", "high"]),
+    (
+        "codex",
+        "gpt-6-luna",
+        "GPT-6 Luna",
+        "medium",
+        &["low", "medium", "high"],
+    ),
+    (
+        "codex",
+        "gpt-5.6-luna",
+        "GPT-5.6 Luna",
+        "medium",
+        &["low", "medium", "high"],
+    ),
+    (
+        "codex",
+        "gpt-5.6-terra",
+        "GPT-5.6 Terra",
+        "medium",
+        &["medium", "high"],
+    ),
+    (
+        "codex",
+        "gpt-5.6-sol",
+        "GPT-5.6 Sol",
+        "high",
+        &["medium", "high", "xhigh"],
+    ),
+    (
+        "claude",
+        "claude-opus-5-5",
+        "Claude Opus 5.5",
+        "high",
+        &["low", "medium", "high"],
+    ),
+    (
+        "claude",
+        "claude-sonnet-5-5",
+        "Claude Sonnet 5.5",
+        "high",
+        &["low", "medium", "high"],
+    ),
+    (
+        "claude",
+        "claude-haiku-5-5",
+        "Claude Haiku 5.5",
+        "medium",
+        &["medium"],
+    ),
+    (
+        "claude",
+        "claude-fable-5-2",
+        "Claude Fable 5.2",
+        "high",
+        &["low", "medium", "high"],
+    ),
+    (
+        "antigravity",
+        "gemini-3.1-pro",
+        "Gemini 3.1 Pro",
+        "high",
+        &["low", "high"],
+    ),
 ];
 
 /// "2.1.322 (Claude Code)" -> "2.1.322" (the interface adds the name itself).
 fn version_number(d: &Detected) -> Option<String> {
     let v = d.version.as_deref()?;
-    let token = v.split_whitespace().find(|t| t.chars().next().is_some_and(|c| c.is_ascii_digit())).unwrap_or(v);
+    let token = v
+        .split_whitespace()
+        .find(|t| t.chars().next().is_some_and(|c| c.is_ascii_digit()))
+        .unwrap_or(v);
     Some(token.trim_start_matches('v').to_string())
 }
 
@@ -50,7 +117,10 @@ pub fn status(shared: &Shared) -> Value {
             let (state, message) = match (&list, d) {
                 (None, _) => ("checking", Value::Null),
                 (Some(_), Some(d)) if d.available => ("available", Value::Null),
-                _ => ("not-installed", json!(format!("Instale com: {}", def.install_hint))),
+                _ => (
+                    "not-installed",
+                    json!(format!("Instale com: {}", def.install_hint)),
+                ),
             };
             json!({
                 "id": id,
@@ -63,8 +133,14 @@ pub fn status(shared: &Shared) -> Value {
             })
         })
         .collect();
-    let any = list.as_ref().is_some_and(|l| l.iter().any(|d| d.available && RUNNABLE.contains(&d.id) && d.id != "acp"));
-    let cli = list.as_deref().and_then(|l| find(l, "claude").or_else(|| find(l, "codex"))).and_then(version_number);
+    let any = list.as_ref().is_some_and(|l| {
+        l.iter()
+            .any(|d| d.available && RUNNABLE.contains(&d.id) && d.id != "acp")
+    });
+    let cli = list
+        .as_deref()
+        .and_then(|l| find(l, "claude").or_else(|| find(l, "codex")))
+        .and_then(version_number);
     json!({
         "phase": if list.is_none() { "starting" } else if any { "ready" } else { "blocked" },
         "cliVersion": cli,
