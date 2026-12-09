@@ -583,7 +583,7 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `agent-import:read-skill`
 - `agent-import:save-skill`
 - `agent-import:read-hermes` · parcial: prévia local, sem leitura por servidor remoto.
-- `agent-import:apply-hermes`
+- `agent-import:apply-hermes` · parcial: aplicação local com rotinas pausadas e arquivos de habilidades para agentes novos. MCP e modo remoto pendentes.
 - `agent-import:discard-hermes` · parcial: encerra o token da prévia local.
 
 ### instance-transfer

@@ -175,7 +175,7 @@ pub(crate) fn symlink(metadata: &Metadata) -> bool {
     metadata.file_type().is_symlink()
 }
 
-pub(super) fn check_paths(root: &Path, target: &Path) -> Result<(), String> {
+pub(crate) fn check_paths(root: &Path, target: &Path) -> Result<(), String> {
     let relative = target.strip_prefix(root).map_err(|_| UNSAFE)?;
     let mut current = root.to_owned();
     for component in std::iter::once(None).chain(relative.components().map(Some)) {

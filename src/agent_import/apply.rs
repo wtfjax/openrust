@@ -1,8 +1,8 @@
 use super::archive::ExtractionBudget;
 use super::{
     Archive, MAX_AGENTS, MAX_CHANNEL_MEMORIES, MAX_CHANNELS, MAX_MEMORY_TEXT, MAX_ROUTINES, Staged,
-    array, avatar_mime, key, name, preview, read_manifest, relative, routine_fields, snapshot,
-    target, warning,
+    array, avatar_mime, journal, key, name, preview, read_manifest, relative, routine_fields,
+    snapshot, target, warning,
 };
 use crate::ipc::Backend;
 use crate::ob::Ob;
@@ -13,10 +13,6 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::path::Path;
-
-#[path = "journal.rs"]
-mod journal;
-pub(crate) use journal::SCHEMA;
 
 const CLOSED: &str = "This agent export preview has expired or was closed.";
 
@@ -66,10 +62,12 @@ struct Channel {
 
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct Receipt {
-    agents: Vec<String>,
+    pub(super) agents: Vec<String>,
     channels: Vec<Channel>,
+    #[serde(default)]
+    pub(super) skipped: Vec<Value>,
     skipped_channels: Vec<Value>,
-    warnings: Vec<String>,
+    pub(super) warnings: Vec<String>,
 }
 
 impl Receipt {
@@ -100,7 +98,7 @@ impl Receipt {
             .map(|channel| json!({ "id": channel.id, "name": channel.name }))
             .collect();
         json!({
-            "agents": agents, "skipped": [], "channels": channels,
+            "agents": agents, "skipped": self.skipped, "channels": channels,
             "skippedChannels": self.skipped_channels, "warnings": self.warnings,
         })
     }
@@ -113,10 +111,7 @@ pub(super) fn run(
     input: &Input<'_>,
 ) -> Result<(Receipt, bool), String> {
     let selection = input.selection();
-    if let Some((previous, receipt)) = journal::receipt(store, input.token)? {
-        if previous != selection {
-            return Err("This import token was already used for a different selection.".into());
-        }
+    if let Some(receipt) = journal::replay(store, input.token, &selection)? {
         return Ok((receipt, false));
     }
 
@@ -218,19 +213,11 @@ pub(super) fn run(
         journal::complete(&tx, input.token, &receipt)?;
         tx.commit().map_err(error)
     })();
-    let cleanup = journal::recover_locked(store, root);
-    match (result, cleanup) {
-        (Ok(()), Ok(())) => Ok((receipt, true)),
-        (Ok(()), Err(err)) => {
-            eprintln!("[agent-import] {err}");
-            Ok((receipt, true))
-        }
-        (Err(err), Ok(())) => Err(err),
-        (Err(err), Err(cleanup)) => Err(format!("{err} Import recovery is pending: {cleanup}")),
-    }
+    journal::finish(store, root, result)?;
+    Ok((receipt, true))
 }
 
-fn error(err: impl std::fmt::Display) -> String {
+pub(super) fn error(err: impl std::fmt::Display) -> String {
     err.to_string()
 }
 
@@ -255,12 +242,12 @@ fn selected<'a>(sources: &'a Value, keys: &[&str], kind: &str) -> Result<Vec<&'a
     Ok(selected)
 }
 
-fn require_capacity(db: &Connection, selected: usize) -> Result<(), String> {
+pub(super) fn require_capacity(db: &Connection, selected: usize) -> Result<(), String> {
     let limit = crate::host_settings::agent_limit_in(db).map_err(error)?;
     let count: i64 = db
         .query_row("SELECT COUNT(*) FROM agents", [], |row| row.get(0))
         .map_err(error)?;
-    if count + selected as i64 > limit {
+    if selected != 0 && count + selected as i64 > limit {
         return Err(format!("A host can have up to {limit} agents."));
     }
     Ok(())

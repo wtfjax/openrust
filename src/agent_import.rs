@@ -3,7 +3,8 @@
 mod apply;
 mod archive;
 mod hermes;
-pub(crate) use apply::SCHEMA;
+mod journal;
+pub(crate) use journal::SCHEMA;
 
 use self::archive::{Archive, MANIFEST, MAX_ARCHIVE_BYTES};
 use crate::agent_templates::{

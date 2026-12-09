@@ -2,6 +2,7 @@ use super::skills;
 use crate::js;
 use crate::store::{Store, now_ms};
 use regex::Regex;
+use rusqlite::params;
 use serde_json::{Value, json};
 use serde_yaml_ng::Value as Yaml;
 use std::collections::{HashMap, HashSet};
@@ -19,8 +20,8 @@ const MARKERS: [&str; 6] = [
     "auth.json",
     "state.db",
 ];
-const MAX_PROFILES: usize = 64;
-const MAX_ITEMS: usize = 96;
+pub(super) const MAX_PROFILES: usize = 64;
+pub(super) const MAX_ITEMS: usize = 96;
 const MAX_NAMES: usize = 64;
 const MAX_NAME: usize = 128;
 const MAX_PATH: usize = 1_024;
@@ -42,15 +43,7 @@ pub(super) struct Context {
 impl Context {
     pub(super) fn local(store: &Store) -> Result<Self, String> {
         let data = crate::paths::root().join(".openrust");
-        let links = if is_dir(&data)? {
-            text(&data.join(LINK_FILE))?
-                .and_then(|data| serde_json::from_str::<Value>(&data).ok())
-                .filter(|links| links["version"] == 1 && links["links"].is_object())
-                .map(|links| links["links"].clone())
-                .unwrap_or(Value::Null)
-        } else {
-            Value::Null
-        };
+        let links = stored_links(store, &data)?;
         Ok(Self {
             home: dirs::home_dir(),
             mcp_names: crate::mcp_servers::configured_names(store)?,
@@ -64,6 +57,32 @@ impl Context {
             now: now_ms(),
         })
     }
+}
+
+pub(super) fn stored_links(store: &Store, data: &Path) -> Result<Value, String> {
+    let mut links = if is_dir(data)? {
+        text(&data.join(LINK_FILE))?
+            .and_then(|data| serde_json::from_str::<Value>(&data).ok())
+            .filter(|links| links["version"] == 1 && links["links"].is_object())
+            .and_then(|links| links["links"].as_object().cloned())
+            .unwrap_or_default()
+    } else {
+        serde_json::Map::new()
+    };
+    let db = store.db();
+    let mut query = db
+        .prepare("SELECT profile_path, agent_id FROM hermes_import_links")
+        .map_err(crate::agent_import::apply::error)?;
+    let rows = query
+        .query_map(params![], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(crate::agent_import::apply::error)?;
+    for row in rows {
+        let (path, agent) = row.map_err(crate::agent_import::apply::error)?;
+        links.insert(path, json!(agent));
+    }
+    Ok(Value::Object(links))
 }
 
 pub(super) fn local_path(path: &Path) -> bool {
@@ -118,7 +137,33 @@ fn display_path(path: &Path, home: Option<&Path>) -> String {
     js::slice(&value, MAX_PATH)
 }
 
-pub(super) fn preview(path: &Path, context: &Context) -> Result<Option<Value>, String> {
+pub(super) struct Preview {
+    home: String,
+    pub(super) profiles: Vec<Profile>,
+}
+
+impl Preview {
+    pub(super) fn response(&self, token: &str) -> Value {
+        let profiles: Vec<_> = self.profiles.iter().map(|profile| &profile.view).collect();
+        json!({ "token": token, "home": self.home, "profiles": profiles })
+    }
+}
+
+pub(super) struct Profile {
+    pub(super) key: String,
+    pub(super) directory: PathBuf,
+    pub(super) path_key: String,
+    pub(super) name: String,
+    pub(super) linked: Option<String>,
+    pub(super) persona: Option<String>,
+    pub(super) memories: Vec<String>,
+    pub(super) oversized_memories: usize,
+    pub(super) routines: Vec<Value>,
+    pub(super) skills: skills::Inventory,
+    pub(super) view: Value,
+}
+
+pub(super) fn preview(path: &Path, context: &Context) -> Result<Option<Preview>, String> {
     let Some(root) = root_path(path)? else {
         return Ok(None);
     };
@@ -147,12 +192,13 @@ pub(super) fn preview(path: &Path, context: &Context) -> Result<Option<Value>, S
     if profiles.is_empty() {
         return Ok(None);
     }
-    Ok(Some(
-        json!({ "home": display_path(&root, context.home.as_deref()), "profiles": profiles }),
-    ))
+    Ok(Some(Preview {
+        home: display_path(&root, context.home.as_deref()),
+        profiles,
+    }))
 }
 
-fn valid_key(value: &str) -> bool {
+pub(super) fn valid_key(value: &str) -> bool {
     let first = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
     value.len() <= 64
         && value.bytes().next().is_some_and(first)
@@ -183,11 +229,12 @@ fn is_profile(path: &Path) -> Result<bool, String> {
     Ok(false)
 }
 
-fn profile(key: &str, root: &Path, context: &Context) -> Result<Value, String> {
+fn profile(key: &str, root: &Path, context: &Context) -> Result<Profile, String> {
     let config = text(&root.join("config.yaml"))?
         .and_then(|text| serde_yaml_ng::from_str::<Yaml>(&text).ok())
         .unwrap_or(Yaml::Null);
     let mut items = Items::default();
+    let mut instructions = None;
     if let Some(soul) = text(&root.join("SOUL.md"))? {
         static COMMENTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<!--.*?-->").unwrap());
         let stripped = COMMENTS.replace_all(&soul, "");
@@ -210,15 +257,18 @@ fn profile(key: &str, root: &Path, context: &Context) -> Result<Value, String> {
                 [],
                 None,
             );
+            instructions = Some(persona.to_owned());
         }
     }
-    let memory_count = memories(root)?;
+    let (memories, oversized_memories) = memories(root)?;
+    let memory_count = memories.len() + oversized_memories;
     if memory_count > 0 {
         items.add("memories", "memories", "ready", memory_count, [], None);
     }
-    skills::read(&root.join("skills"))?.append(&mut items);
+    let skills = skills::read(&root.join("skills"))?;
+    skills.append(&mut items);
     add_mcp(&config["mcp_servers"], context, &mut items);
-    let gateways = add_jobs(root, context, &mut items)?;
+    let (gateways, routines) = add_jobs(root, context, &mut items)?;
     if let Some(backend) = config["terminal"]["backend"]
         .as_str()
         .map(js::trim)
@@ -261,22 +311,32 @@ fn profile(key: &str, root: &Path, context: &Context) -> Result<Value, String> {
         items.add("history", "history", "skipped", 0, [], Some("history"));
     }
     let directory = plain_path(root);
-    let agent = context
+    let linked = context
         .links
         .get(directory.as_str())
         .or_else(|| context.links.get(root.to_string_lossy().as_ref()))
         .and_then(Value::as_str)
         .filter(|id| !id.is_empty() && js::len(id) <= 128)
-        .and_then(|id| {
-            context
-                .agent_names
-                .get(id)
-                .map(|name| json!({ "id": id, "name": name }))
-        });
-    Ok(json!({
-        "key": key, "name": profile_name(key), "path": display_path(root, context.home.as_deref()),
+        .filter(|id| context.agent_names.contains_key(*id));
+    let agent = linked.map(|id| json!({ "id": id, "name": context.agent_names[id] }));
+    let name = profile_name(key);
+    let view = json!({
+        "key": key, "name": name, "path": display_path(root, context.home.as_deref()),
         "model": model(&config["model"]), "agent": agent, "items": items.0,
-    }))
+    });
+    Ok(Profile {
+        key: key.to_owned(),
+        directory: root.to_owned(),
+        path_key: directory,
+        name,
+        linked: linked.map(str::to_owned),
+        persona: instructions,
+        memories,
+        oversized_memories,
+        routines,
+        skills,
+        view,
+    })
 }
 
 #[derive(Default)]
@@ -320,10 +380,10 @@ fn model(value: &Yaml) -> Option<String> {
     (!label.is_empty()).then(|| js::slice(&label, 200))
 }
 
-fn memories(root: &Path) -> Result<usize, String> {
+fn memories(root: &Path) -> Result<(Vec<String>, usize), String> {
     let folder = root.join("memories");
     if !is_dir(&folder)? {
-        return Ok(0);
+        return Ok((Vec::new(), 0));
     }
     let main = text(&folder.join("MEMORY.md"))?
         .unwrap_or_default()
@@ -331,13 +391,23 @@ fn memories(root: &Path) -> Result<usize, String> {
     let user = text(&folder.join("USER.md"))?
         .unwrap_or_default()
         .replace("\r\n", "\n");
-    Ok([main.as_str(), user.as_str()]
+    let mut seen = HashSet::new();
+    let memories = [main.as_str(), user.as_str()]
         .into_iter()
         .flat_map(|text| text.split("\n§\n"))
         .map(js::trim)
         .filter(|entry| !entry.is_empty())
-        .collect::<HashSet<_>>()
-        .len())
+        .filter(|entry| seen.insert(*entry));
+    let mut fitting = Vec::new();
+    let mut oversized = 0;
+    for memory in memories {
+        if js::len(memory) <= crate::agent_import::MAX_MEMORY_TEXT {
+            fitting.push(memory.to_owned());
+        } else {
+            oversized += 1;
+        }
+    }
+    Ok((fitting, oversized))
 }
 
 fn secret_names(path: &Path) -> Result<Vec<String>, String> {
@@ -418,10 +488,14 @@ fn add_mcp(config: &Yaml, context: &Context, items: &mut Items) {
     }
 }
 
-fn add_jobs(root: &Path, context: &Context, items: &mut Items) -> Result<Vec<String>, String> {
+fn add_jobs(
+    root: &Path,
+    context: &Context,
+    items: &mut Items,
+) -> Result<(Vec<String>, Vec<Value>), String> {
     let folder = root.join("cron");
     if !is_dir(&folder)? {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     }
     let data = text(&folder.join("jobs.json"))?
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
@@ -453,10 +527,14 @@ fn add_jobs(root: &Path, context: &Context, items: &mut Items) -> Result<Vec<Str
         }
         if truthy(&job["script"]) || job["no_agent"] == true {
             skipped.push((name, "routineScript"));
-        } else if prompt.is_empty() || !valid_schedule(&job["schedule"], context) {
-            skipped.push((name, "routineSchedule"));
         } else {
-            ready.push(name);
+            match routine_schedule(&job["schedule"], context).filter(|_| !prompt.is_empty()) {
+                Some(schedule) => ready.push(json!({
+                    "name": name, "instruction": js::slice(prompt, 100_000), "active": false,
+                    "timezone": context.timezone, "schedule": schedule,
+                })),
+                None => skipped.push((name, "routineSchedule")),
+            }
         }
     }
     if !ready.is_empty() {
@@ -465,7 +543,7 @@ fn add_jobs(root: &Path, context: &Context, items: &mut Items) -> Result<Vec<Str
             "routines",
             "ready",
             ready.len(),
-            ready.iter().map(String::as_str),
+            ready.iter().filter_map(|routine| routine["name"].as_str()),
             None,
         );
     }
@@ -479,7 +557,7 @@ fn add_jobs(root: &Path, context: &Context, items: &mut Items) -> Result<Vec<Str
             Some(reason),
         );
     }
-    Ok(gateways)
+    Ok((gateways, ready))
 }
 
 fn truthy(value: &Value) -> bool {
@@ -492,14 +570,14 @@ fn truthy(value: &Value) -> bool {
     }
 }
 
-fn valid_schedule(source: &Value, context: &Context) -> bool {
+fn routine_schedule(source: &Value, context: &Context) -> Option<Value> {
     let schedule = match source["kind"].as_str() {
         Some("cron") => {
             let Some(expr) = source["expr"].as_str().map(js::trim) else {
-                return false;
+                return None;
             };
             if expr.split_whitespace().count() != 5 {
-                return false;
+                return None;
             }
             json!({ "kind": "custom", "expression": expr })
         }
@@ -507,7 +585,7 @@ fn valid_schedule(source: &Value, context: &Context) -> bool {
             let Some(minutes) = source["minutes"].as_f64().filter(|value| {
                 (3.0..=9_007_199_254_740_991.0).contains(value) && value.fract() == 0.0
             }) else {
-                return false;
+                return None;
             };
             let minutes = minutes as u64;
             let (amount, unit) = if minutes % 1440 == 0 {
@@ -526,17 +604,19 @@ fn valid_schedule(source: &Value, context: &Context) -> bool {
                 .filter(|at| *at > context.now)
                 .and_then(chrono::DateTime::from_timestamp_millis)
             else {
-                return false;
+                return None;
             };
             let Ok(timezone) = crate::schedule::timezone(&context.timezone) else {
-                return false;
+                return None;
             };
             let time = at.with_timezone(&timezone);
             json!({ "kind": "once", "date": time.format("%Y-%m-%d").to_string(), "time": time.format("%H:%M").to_string() })
         }
-        _ => return false,
+        _ => return None,
     };
-    crate::schedule::validate(&schedule, &context.timezone).is_ok()
+    crate::schedule::validate(&schedule, &context.timezone)
+        .ok()
+        .map(|_| schedule)
 }
 
 pub(super) fn text(path: &Path) -> Result<Option<String>, String> {
@@ -548,6 +628,17 @@ pub(super) fn text(path: &Path) -> Result<Option<String>, String> {
 }
 
 pub(super) fn bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    let Some(file) = open_regular(path)? else {
+        return Ok(None);
+    };
+    let mut bytes = Vec::new();
+    file.take(MAX_TEXT_BYTES)
+        .read_to_end(&mut bytes)
+        .map_err(|err| err.to_string())?;
+    Ok(Some(bytes))
+}
+
+pub(super) fn open_regular(path: &Path) -> Result<Option<File>, String> {
     if !is_file(path)? {
         return Ok(None);
     }
@@ -564,11 +655,7 @@ pub(super) fn bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {
     if !meta.is_file() || crate::skills::is_package_symlink(&meta) {
         return Ok(None);
     }
-    let mut bytes = Vec::new();
-    file.take(MAX_TEXT_BYTES)
-        .read_to_end(&mut bytes)
-        .map_err(|err| err.to_string())?;
-    Ok(Some(bytes))
+    Ok(Some(file))
 }
 
 pub(super) fn metadata(path: &Path) -> Result<Option<Metadata>, String> {

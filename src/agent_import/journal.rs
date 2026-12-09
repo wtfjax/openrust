@@ -1,4 +1,4 @@
-use super::{Receipt, error};
+use super::apply::{Receipt, error};
 use crate::store::Store;
 use fs4::fs_std::FileExt;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -12,6 +12,10 @@ CREATE TABLE IF NOT EXISTS agent_imports (
     selection TEXT NOT NULL,
     pending TEXT,
     receipt TEXT
+);
+CREATE TABLE IF NOT EXISTS hermes_import_links (
+    profile_path TEXT PRIMARY KEY,
+    agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE
 );
 ";
 
@@ -47,6 +51,30 @@ pub(super) fn receipt(store: &Store, token: &str) -> Result<Option<(String, Rece
     found
         .map(|(selection, text)| Ok((selection, serde_json::from_str(&text).map_err(error)?)))
         .transpose()
+}
+
+pub(super) fn replay(
+    store: &Store,
+    token: &str,
+    selection: &str,
+) -> Result<Option<Receipt>, String> {
+    match receipt(store, token)? {
+        Some((previous, receipt)) if previous == selection => Ok(Some(receipt)),
+        Some(_) => Err("This import token was already used for a different selection.".into()),
+        None => Ok(None),
+    }
+}
+
+pub(super) fn finish(store: &Store, root: &Path, result: Result<(), String>) -> Result<(), String> {
+    match (result, recover_locked(store, root)) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Ok(()), Err(err)) => {
+            eprintln!("[agent-import] {err}");
+            Ok(())
+        }
+        (Err(err), Ok(())) => Err(err),
+        (Err(err), Err(cleanup)) => Err(format!("{err} Import recovery is pending: {cleanup}")),
+    }
 }
 
 // The list of reserved paths is committed before any folders are created. The receipt is
@@ -271,6 +299,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn legacy_zip_receipts_replay_with_an_empty_skipped_list() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(&root.path().join("fixture.db")).unwrap();
+        let token = uuid::Uuid::new_v4().to_string();
+        let old_result = r#"{"agents":[],"channels":[],"skipped_channels":[],"warnings":[]}"#;
+        store
+            .db()
+            .execute(
+                "INSERT INTO agent_imports(token, selection, receipt) VALUES (?1, ?2, ?3)",
+                params![token, r#"[["zip-agent"],[]]"#, old_result],
+            )
+            .unwrap();
+        let receipt = replay(&store, &token, r#"[["zip-agent"],[]]"#)
+            .unwrap()
+            .unwrap();
+        assert!(receipt.skipped.is_empty());
+        assert!(replay(&store, &token, r#"{"hermes":{"default":[]}}"#).is_err());
+    }
+
+    #[test]
     fn restart_recovers_stages_and_published_directories_without_touching_other_data() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("disposable.db");
@@ -324,10 +372,8 @@ mod tests {
             ..Default::default()
         };
         Store::insert_agent_in(&tx, &agent).unwrap();
-        let result = Receipt {
-            agents: vec![id.clone()],
-            ..Default::default()
-        };
+        let mut result = Receipt::default();
+        result.agents.push(id.clone());
         complete(&tx, &token, &result).unwrap();
         tx.commit().unwrap();
         drop(db);

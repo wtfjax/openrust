@@ -377,7 +377,10 @@ impl Store {
     }
 
     pub fn update_agent(&self, a: &Agent) -> rusqlite::Result<()> {
-        let db = self.db();
+        Self::update_agent_in(&self.db(), a)
+    }
+
+    pub(crate) fn update_agent_in(db: &Connection, a: &Agent) -> rusqlite::Result<()> {
         let changed = db.execute(
             "UPDATE agents SET name=?2, provider=?3, model=?4, instructions=?5, workspace=?6, session_id=?7,
              paused=?8, endpoint=?9, api_key=?10, command=?11, meta=?12 WHERE id=?1

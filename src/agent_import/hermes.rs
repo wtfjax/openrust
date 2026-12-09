@@ -1,11 +1,14 @@
-//! Read-only preview of a local Hermes installation.
+//! Preview and import a local Hermes installation.
 
+mod apply;
+#[cfg(test)]
+mod apply_tests;
 mod reader;
 mod skills;
 
 use crate::ipc::Backend;
 use crate::ob::LOCAL_SERVER;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -13,7 +16,12 @@ const NO_PROFILES: &str = "No Hermes profiles were found in this folder.";
 
 #[derive(Default)]
 pub(super) struct Session {
-    token: Mutex<Option<String>>,
+    active: Mutex<Option<Staged>>,
+}
+
+struct Staged {
+    token: String,
+    preview: reader::Preview,
 }
 
 impl Session {
@@ -29,6 +37,11 @@ impl Session {
             default_root,
             |initial| choose_folder(backend, initial),
             |root| reader::preview(root, &reader::Context::local(&backend.store)?),
+            |staged, input| {
+                let (receipt, fresh) =
+                    apply::run(&backend.store, &crate::paths::root(), staged, input)?;
+                Ok(apply::respond(backend, &receipt, fresh))
+            },
         )
     }
 
@@ -38,7 +51,8 @@ impl Session {
         arg: &Value,
         root: impl FnOnce() -> Option<PathBuf>,
         pick: impl FnOnce(Option<&Path>) -> Option<PathBuf>,
-        preview: impl FnOnce(&Path) -> Result<Option<Value>, String>,
+        preview: impl FnOnce(&Path) -> Result<Option<reader::Preview>, String>,
+        apply: impl FnOnce(Option<&Staged>, &apply::Input<'_>) -> Result<Value, String>,
     ) -> Option<Result<Value, String>> {
         Some(match channel {
             // coverage-partial: agent-import:read-hermes — prévia local, sem leitura por servidor remoto.
@@ -63,11 +77,24 @@ impl Session {
             "agent-import:discard-hermes" => local_scope(arg).and_then(|()| {
                 let token =
                     super::required(&arg["payload"], 128).ok_or("Invalid Hermes import token.")?;
-                let mut active = self.token.lock().unwrap_or_else(|err| err.into_inner());
-                if active.as_deref() == Some(token) {
+                let mut active = self.active.lock().unwrap_or_else(|err| err.into_inner());
+                if active.as_ref().is_some_and(|staged| staged.token == token) {
                     *active = None;
                 }
                 Ok(Value::Null)
+            }),
+            // coverage-partial: agent-import:apply-hermes — aplicação local com rotinas pausadas e arquivos de habilidades para agentes novos. MCP e modo remoto pendentes.
+            "agent-import:apply-hermes" => local_scope(arg).and_then(|()| {
+                let input = apply::Input::parse(&arg["payload"])?;
+                let mut active = self.active.lock().unwrap_or_else(|err| err.into_inner());
+                let result = apply(active.as_ref(), &input)?;
+                if active
+                    .as_ref()
+                    .is_some_and(|staged| staged.token == input.token)
+                {
+                    *active = None;
+                }
+                Ok(result)
             }),
             _ => return None,
         })
@@ -76,19 +103,19 @@ impl Session {
     fn stage(
         &self,
         root: Option<&Path>,
-        preview: impl FnOnce(&Path) -> Result<Option<Value>, String>,
+        preview: impl FnOnce(&Path) -> Result<Option<reader::Preview>, String>,
     ) -> Result<Value, String> {
-        let mut active = self.token.lock().unwrap_or_else(|err| err.into_inner());
+        let mut active = self.active.lock().unwrap_or_else(|err| err.into_inner());
         *active = None;
         let Some(root) = root else {
             return Ok(Value::Null);
         };
-        let Some(mut result) = preview(root)? else {
+        let Some(preview) = preview(root)? else {
             return Ok(Value::Null);
         };
         let token = uuid::Uuid::new_v4().to_string();
-        result["token"] = json!(token);
-        *active = Some(token);
+        let result = preview.response(&token);
+        *active = Some(Staged { token, preview });
         Ok(result)
     }
 }
@@ -164,6 +191,7 @@ fn choose_folder(backend: &Backend, initial: Option<&Path>) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use std::fs;
 
     fn put(root: &Path, relative: &str, text: &str) {
@@ -185,6 +213,7 @@ mod tests {
                 || Some(root.to_owned()),
                 |_| panic!("automatic discovery opened the picker"),
                 |root| reader::preview(root, context),
+                |_, _| panic!("read attempted an import"),
             )
             .unwrap()
             .unwrap()
@@ -356,6 +385,7 @@ terminal: { backend: docker }
                     selected.map(Path::to_owned)
                 },
                 |path| reader::preview(path, &context),
+                |_, _| panic!("preview or discard attempted an import"),
             )
         };
         let scoped = scope(LOCAL_SERVER, Value::Null);
@@ -375,7 +405,12 @@ terminal: { backend: docker }
                 .is_null()
         );
         assert_eq!(
-            session.token.lock().unwrap().as_deref(),
+            session
+                .active
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map(|staged| staged.token.as_str()),
             first["token"].as_str()
         );
         let second = invoke(
@@ -430,7 +465,12 @@ terminal: { backend: docker }
             .is_err()
         );
         assert_eq!(
-            session.token.lock().unwrap().as_deref(),
+            session
+                .active
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map(|staged| staged.token.as_str()),
             second["token"].as_str()
         );
         assert!(
@@ -444,7 +484,7 @@ terminal: { backend: docker }
             .unwrap()
             .is_null()
         );
-        assert!(session.token.lock().unwrap().is_none());
+        assert!(session.active.lock().unwrap().is_none());
         invoke("agent-import:read-hermes", scoped.clone(), &base, None)
             .unwrap()
             .unwrap();
@@ -459,9 +499,7 @@ terminal: { backend: docker }
             .unwrap_err(),
             NO_PROFILES
         );
-        assert!(session.token.lock().unwrap().is_none());
-        let apply = ["agent-import", "apply-hermes"].join(":");
-        assert!(invoke(&apply, scoped, &base, None).is_none());
+        assert!(session.active.lock().unwrap().is_none());
     }
 
     #[test]
