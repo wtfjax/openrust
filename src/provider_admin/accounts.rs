@@ -1,9 +1,10 @@
 use crate::{js, store::Store};
-use rusqlite::Connection;
+use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 
 const MAX_ACCOUNTS: usize = 100;
+const LABEL_LIMIT: usize = 60;
 const RELOAD_PARTS: &[&str] = &["accounts", "models", "pools", "poolStrategies", "liveVoice"];
 const ACCOUNT_STATES: &[&str] = &["connected", "connecting", "checking", "signed-out", "error"];
 
@@ -12,6 +13,40 @@ pub(super) fn list(store: &Store, reload: &Value) -> Result<Value, String> {
         return Err("Provider account parts are not valid.".into());
     }
     snapshot(&store.db()).map_err(|_| "Could not read local provider accounts.".into())
+}
+
+pub(super) fn rename(store: &Store, input: &Value) -> Result<(), String> {
+    const INVALID: &str = "Invalid provider account.";
+    let fields = input.as_object().ok_or(INVALID)?;
+    let label = match fields.get("label") {
+        Some(Value::Null) => None,
+        Some(Value::String(label)) => {
+            let label = js::trim(label);
+            if js::len(label) > LABEL_LIMIT {
+                return Err(INVALID.into());
+            }
+            (!label.is_empty()).then_some(label)
+        }
+        _ => return Err(INVALID.into()),
+    };
+    let id = fields
+        .get("accountId")
+        .and_then(Value::as_str)
+        .filter(|id| valid_account_id(id))
+        .ok_or(INVALID)?;
+    let provider = super::provider_id(&input["provider"])?;
+    let updated = store
+        .db()
+        .execute(
+            "UPDATE provider_account_metadata SET label = ?3
+             WHERE provider = ?1 AND account_id = ?2",
+            params![provider, id, label],
+        )
+        .map_err(|_| "Could not rename the local provider account.")?;
+    if updated == 0 {
+        return Err("The provider account was not found.".into());
+    }
+    Ok(())
 }
 
 fn valid_reload(value: &Value) -> bool {
@@ -45,7 +80,7 @@ fn display_text(value: Option<String>, max: usize) -> Option<String> {
     })
 }
 
-fn snapshot(db: &Connection) -> rusqlite::Result<Value> {
+pub(super) fn records(db: &Connection) -> rusqlite::Result<BTreeMap<String, Vec<Value>>> {
     let mut providers = BTreeMap::<String, Vec<Value>>::new();
     let mut records = db.prepare(
         "SELECT provider, account_id, state, label, email, uses_api_key
@@ -66,7 +101,7 @@ fn snapshot(db: &Connection) -> rusqlite::Result<Value> {
         if accounts.len() == MAX_ACCOUNTS {
             continue;
         }
-        let label = display_text(row.get(3)?, 60);
+        let label = display_text(row.get(3)?, LABEL_LIMIT);
         let email = display_text(row.get(4)?, 254);
         let mut account =
             json!({ "id": id, "state": state, "label": label, "email": email, "message": null });
@@ -75,7 +110,11 @@ fn snapshot(db: &Connection) -> rusqlite::Result<Value> {
         }
         accounts.push(account);
     }
+    Ok(providers)
+}
 
+fn snapshot(db: &Connection) -> rusqlite::Result<Value> {
+    let providers = records(db)?;
     let mut assignments = db.prepare(
         "SELECT id, provider, account_id FROM (
             SELECT id, provider, position, created_at,
@@ -108,7 +147,6 @@ fn snapshot(db: &Connection) -> rusqlite::Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rusqlite::params;
 
     fn agent(store: &Store, id: &str, provider: &str, meta: &str) {
         store
@@ -237,5 +275,82 @@ mod tests {
             "poolStrategies",
             "liveVoice"
         ])));
+    }
+
+    #[test]
+    fn renaming_and_clearing_only_change_the_selected_label() {
+        let store = Store::memory();
+        store
+            .db()
+            .execute_batch(
+                "INSERT INTO provider_account_metadata
+                   (provider, account_id, state, label, email, uses_api_key) VALUES
+                   ('codex', 'default', 'connected', 'Original', 'fixture@example.test', 1),
+                   ('claude', 'default', 'signed-out', 'Other provider', NULL, 0);",
+            )
+            .unwrap();
+        store.set_setting("provider-key:codex", "fixture-credential");
+        agent(
+            &store,
+            "assigned",
+            "codex",
+            r#"{"providerAccountId":"default"}"#,
+        );
+        let before = list(&store, &json!("all")).unwrap();
+        for (label, expected) in [
+            (json!("  New label  "), json!("New label")),
+            (json!("  "), Value::Null),
+            (json!("Renamed again"), json!("Renamed again")),
+            (Value::Null, Value::Null),
+        ] {
+            rename(
+                &store,
+                &json!({ "provider": "codex", "accountId": "default", "label": label }),
+            )
+            .unwrap();
+            let mut snapshot = list(&store, &json!("all")).unwrap();
+            let actual = &mut snapshot["providers"][1]["accounts"][0]["label"];
+            assert_eq!(*actual, expected);
+            *actual = json!("Original");
+            assert_eq!(snapshot, before);
+        }
+        assert_eq!(
+            store.setting("provider-key:codex").as_deref(),
+            Some("fixture-credential")
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_renames_and_does_not_create_missing_accounts() {
+        let store = Store::memory();
+        store
+            .db()
+            .execute(
+                "INSERT INTO provider_account_metadata (provider, account_id, state, label)
+                 VALUES ('codex', 'a0123456789abcdef', 'connected', 'Original')",
+                [],
+            )
+            .unwrap();
+        let before = list(&store, &json!("all")).unwrap();
+        for invalid in [
+            Value::Null,
+            json!({ "provider": "codex", "accountId": "a0123456789abcdef" }),
+            json!({ "provider": "codex", "accountId": "a0123456789abcdef", "label": false }),
+            json!({ "provider": "codex", "accountId": "a0123456789abcdef", "label": "💡".repeat(31) }),
+            json!({ "provider": "codex", "accountId": "a0123456789abcdeF", "label": "Name" }),
+            json!({ "provider": "unknown", "accountId": "a0123456789abcdef", "label": "Name" }),
+        ] {
+            assert!(rename(&store, &invalid).is_err());
+        }
+        for missing in [
+            json!({ "provider": "codex", "accountId": "default", "label": "Missing" }),
+            json!({ "provider": "claude", "accountId": "a0123456789abcdef", "label": "Wrong provider" }),
+        ] {
+            assert_eq!(
+                rename(&store, &missing).unwrap_err(),
+                "The provider account was not found."
+            );
+        }
+        assert_eq!(list(&store, &json!("all")).unwrap(), before);
     }
 }

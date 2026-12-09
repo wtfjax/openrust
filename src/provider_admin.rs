@@ -3,6 +3,8 @@
 // coverage-partial: provider-admin:set-api-key — credencial local para Claude, Codex e Antigravity; instalação de CLI e login gerenciado ainda faltam.
 // coverage-partial: provider-admin:clear-api-key — remove a credencial do OpenRust; a conta global da CLI permanece intacta.
 // coverage-partial: provider-admin:accounts — lê os metadados de contas registrados no servidor local, sem login, pools ou administração remota.
+// coverage-partial: provider-admin:rename-account — altera o nome de uma conta registrada no servidor local.
+// coverage-partial: app:rename-provider-account — altera apenas metadados de contas registradas no OpenRust.
 // coverage-partial: provider-admin:host-default-provider — consulta do servidor local; falta a administração de servidores remotos.
 // coverage-partial: provider-admin:set-host-default-provider — preferência do servidor local; falta a administração de servidores remotos.
 // coverage-partial: provider-admin:provider-use — consulta quais provedores estão desligados no servidor local.
@@ -40,6 +42,7 @@ const KEY_REQUIRED: &str = "A provider key is required.";
 const UNREADABLE: &str = "The provider credential file is unreadable.";
 const LOCAL_DEFAULT_ONLY: &str = "The default provider is only available on the local server.";
 const LOCAL_USE_ONLY: &str = "Provider use is only available on the local server.";
+const LOCAL_ACCOUNTS_ONLY: &str = "Provider accounts are only available on the local server.";
 
 fn provider_id(value: &Value) -> Result<&str, String> {
     value
@@ -212,7 +215,27 @@ pub fn status(store: &Store, detected: &crate::detect::Shared) -> Value {
         status["capabilities"]["chat"] = json!("ready");
         status["message"] = Value::Null;
     }
+    if let Ok(mut accounts) = accounts::records(&store.db())
+        && let Some(rows) = status["providers"].as_array_mut()
+    {
+        for row in rows {
+            if row["state"] == "available"
+                && let Some(provider) = row["id"].as_str()
+                && let Some(records) = accounts.remove(provider)
+            {
+                row["accounts"] = Value::Array(records);
+            }
+        }
+    }
     status
+}
+
+fn rename_account(b: &Backend, input: &Value) -> Result<Value, String> {
+    accounts::rename(&b.store, input)?;
+    let status = status(&b.store, &b.detected);
+    b.ob.event(json!({ "type": "status", "status": status }));
+    b.ob.event(json!({ "type": "provider-accounts-changed", "parts": ["accounts"] }));
+    Ok(status)
 }
 
 fn change(b: &Backend, provider: &str, key: Option<&str>) -> Result<Value, String> {
@@ -304,11 +327,17 @@ pub fn handle(
         Ok(())
     };
     let result = match channel {
-        "provider-admin:accounts" => require_local_host(
-            scope,
-            "Provider accounts are only available on the local server.",
-        )
-        .and_then(|()| accounts::list(&b.store, &scope["payload"])),
+        "provider-admin:accounts" => require_local_host(scope, LOCAL_ACCOUNTS_ONLY)
+            .and_then(|()| accounts::list(&b.store, &scope["payload"])),
+        "provider-admin:rename-account" => require_local_host(scope, LOCAL_ACCOUNTS_ONLY)
+            .and_then(|()| rename_account(b, &scope["payload"]))
+            .map(|_| Value::Null),
+        "app:rename-provider-account" => (|| {
+            if scope.get("serverId").is_some() {
+                require_local_host(scope, LOCAL_ACCOUNTS_ONLY)?;
+            }
+            rename_account(b, p)
+        })(),
         "provider-admin:host-default-provider" => require_local_host(scope, LOCAL_DEFAULT_ONLY)
             .map(|()| default_provider_snapshot(crate::prefs::setup_state(&b.store))),
         "provider-admin:set-host-default-provider" => require_local_host(scope, LOCAL_DEFAULT_ONLY)
