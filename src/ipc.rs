@@ -28,6 +28,7 @@ pub struct Backend {
     pub(crate) skill_package_drafts: crate::skills::submission::Drafts,
     pub workspace_ready: AtomicBool,
     agent_import: crate::agent_import::PreviewSession,
+    instance_transfer: crate::instance_transfer::Session,
     pub quit: crate::app_quit::QuitState,
     #[cfg(windows)]
     pub(crate) dynamic_island: crate::dynamic_island::DynamicIsland,
@@ -104,6 +105,7 @@ impl Backend {
             skill_package_drafts: Default::default(),
             workspace_ready: AtomicBool::new(false),
             agent_import: crate::agent_import::PreviewSession::default(),
+            instance_transfer: crate::instance_transfer::Session::default(),
             quit: crate::app_quit::QuitState::default(),
             #[cfg(windows)]
             dynamic_island: Default::default(),
@@ -196,6 +198,7 @@ impl Backend {
                 || channel.starts_with("browser-dock:")
                 || channel == "workflows:rotate-webhook-secret"
                 || channel == "workflows:github-options"
+                || channel.starts_with("instance-transfer:")
                 || channel == "workflows:github-run-last-event"
             {
                 let outcome = if result.is_ok() { "" } else { " -> ERR" };
@@ -236,9 +239,11 @@ impl Backend {
         if let Some(result) = crate::maintenance::handle(self, channel) {
             return result;
         }
-        // coverage-partial: instance-transfer:summary — resumo local; faltam servidores remotos
-        if channel == "instance-transfer:summary" {
-            return crate::instance_transfer::summary(&self.store, server);
+        if let Some(result) = self
+            .instance_transfer
+            .handle(self, channel, &payload, server)
+        {
+            return result;
         }
         if let Some(result) = crate::agent_side_requests::handle(self, channel, &payload, server) {
             return result;

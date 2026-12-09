@@ -5,9 +5,12 @@ mod archive;
 mod export_skill;
 mod hermes;
 mod journal;
+pub(crate) mod transfer;
 pub(crate) use journal::SCHEMA;
 
-use self::archive::{Archive, MANIFEST, MAX_ARCHIVE_BYTES};
+#[cfg(test)]
+use self::archive::MAX_ARCHIVE_BYTES;
+use self::archive::{Archive, Kind, MANIFEST};
 use crate::agent_templates::{
     AGENT_DESCRIPTION_LIMIT, AGENT_NAME_LIMIT, AGENT_TITLE_LIMIT, ROUTINE_INSTRUCTION_LIMIT,
     ROUTINE_NAME_LIMIT, bounded, required,
@@ -361,19 +364,33 @@ fn preview(
 }
 
 fn snapshot(path: &Path) -> Result<(Archive<File>, [u8; 32]), String> {
-    if !std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file()) {
+    snapshot_for(path, Kind::AgentImport)
+}
+
+fn snapshot_for(path: &Path, kind: Kind) -> Result<(Archive<File>, [u8; 32]), String> {
+    let is_file = match kind {
+        Kind::AgentImport => std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file()),
+        Kind::InstanceTransfer => std::fs::symlink_metadata(path)
+            .is_ok_and(|metadata| metadata.is_file() && !crate::skills::symlink(&metadata)),
+    };
+    if !is_file {
         return Err("Choose an agent export ZIP file.".into());
     }
     let file = std::fs::File::open(path).map_err(|_| "The agent export could not be opened.")?;
     let metadata = file
         .metadata()
         .map_err(|_| "The agent export could not be opened.")?;
-    if !metadata.is_file() || metadata.len() > MAX_ARCHIVE_BYTES {
-        return Err("Choose an agent export ZIP file of up to 500 MiB.".into());
+    let limit = kind.bytes();
+    let too_large = match kind {
+        Kind::AgentImport => "Choose an agent export ZIP file of up to 500 MiB.",
+        Kind::InstanceTransfer => "The selected transfer ZIP exceeds the archive size limit.",
+    };
+    if !metadata.is_file() || metadata.len() > limit {
+        return Err(too_large.into());
     }
     // Parse and extract from the same private bytes even if the source file changes mid-read.
     let mut copy = tempfile::tempfile().map_err(|error| error.to_string())?;
-    let mut source = file.take(MAX_ARCHIVE_BYTES + 1);
+    let mut source = file.take(limit + 1);
     let mut hash = Sha256::new();
     let mut length = 0;
     let mut buffer = [0; 64 * 1024];
@@ -385,14 +402,18 @@ fn snapshot(path: &Path) -> Result<(Archive<File>, [u8; 32]), String> {
             break;
         }
         length += read as u64;
-        if length > MAX_ARCHIVE_BYTES {
-            return Err("Choose an agent export ZIP file of up to 500 MiB.".into());
+        if length > limit {
+            return Err(too_large.into());
         }
         let bytes = &buffer[..read];
         hash.update(bytes);
         copy.write_all(bytes).map_err(|error| error.to_string())?;
     }
-    Ok((Archive::new(copy, length)?, hash.finalize().into()))
+    let archive = match kind {
+        Kind::AgentImport => Archive::new(copy, length)?,
+        Kind::InstanceTransfer => Archive::with_kind(copy, length, kind)?,
+    };
+    Ok((archive, hash.finalize().into()))
 }
 
 fn target(store: &Store) -> Target {

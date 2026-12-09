@@ -99,7 +99,7 @@ fn is_uuid_v4(s: &str) -> bool {
 }
 
 /// The stored picture of an agent: `{ "version": uuid, "type": mime }` in its profile.
-fn avatar_of(meta: &Map<String, Value>) -> Option<(String, String)> {
+pub(crate) fn avatar_of(meta: &Map<String, Value>) -> Option<(String, String)> {
     let a = meta.get("avatar")?;
     let version = a.get("version")?.as_str().filter(|v| is_uuid_v4(v))?;
     let mime = a.get("type")?.as_str().filter(|t| extension(t).is_some())?;

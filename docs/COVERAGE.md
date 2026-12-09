@@ -3,7 +3,7 @@
 Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 (`packages/contracts/src/ipc-endpoints.ts`) que o backend em Rust responde. A contagem é estática e exclui os canais marcados como parciais no código.
 
-**453 de 1004 canais (45%).**
+**454 de 1004 canais (45%).**
 
 | Área | Em Rust | Faltam |
 |---|---:|---:|
@@ -28,10 +28,10 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 | `billing` | 0 | 8 |
 | `update` | 4 | 8 |
 | `crm` | 2 | 8 |
-| `instance-transfer` | 0 | 8 |
 | `provider-runtimes` | 0 | 7 |
 | `computer-use` | 0 | 7 |
 | `agent-import` | 2 | 7 |
+| `instance-transfer` | 1 | 7 |
 | `remote-desktop` | 1 | 7 |
 | `acp-registry` | 0 | 6 |
 | `bitwarden-connector` | 1 | 6 |
@@ -568,17 +568,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `crm:source-disconnect`
 - `crm:source-sync`
 
-### instance-transfer
-
-- `instance-transfer:summary` · parcial: resumo local; faltam servidores remotos
-- `instance-transfer:export`
-- `instance-transfer:show-export`
-- `instance-transfer:choose`
-- `instance-transfer:apply`
-- `instance-transfer:discard`
-- `instance-transfer:copy`
-- `instance-transfer:upload-progress`
-
 ### provider-runtimes
 
 - `provider-runtimes:get-status` · parcial: catálogo e estado da instalação isolada do Codex.
@@ -608,6 +597,16 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `agent-import:read-hermes` · parcial: prévia local, sem leitura por servidor remoto.
 - `agent-import:apply-hermes` · parcial: aplicação local com rotinas pausadas e arquivos de habilidades para agentes novos. MCP e modo remoto pendentes.
 - `agent-import:discard-hermes` · parcial: encerra o token da prévia local.
+
+### instance-transfer
+
+- `instance-transfer:summary` · parcial: resumo local; faltam servidores remotos
+- `instance-transfer:export` · parcial: ZIP local de agentes, arquivos, rotinas, memórias e habilidades; faltam histórico, canais, configurações e servidores remotos
+- `instance-transfer:choose` · parcial: prévia de ZIP local; falta upload para servidores remotos
+- `instance-transfer:apply` · parcial: aplica ZIP local de agentes; faltam histórico, canais, instalação de habilidades, configurações e servidores remotos
+- `instance-transfer:discard` · parcial: encerra a prévia local; falta descarte em servidor remoto
+- `instance-transfer:copy`
+- `instance-transfer:upload-progress`
 
 ### remote-desktop
 

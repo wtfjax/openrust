@@ -11,6 +11,35 @@ const ZIP_INVALID: &str = "The agent export is not a valid ZIP.";
 const ZIP_LIMIT: &str = "The compressed or expanded agent export exceeds 500 MiB.";
 pub(super) const MANIFEST: &str = "openbot-import.json";
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Kind {
+    AgentImport,
+    InstanceTransfer,
+}
+
+impl Kind {
+    pub(super) fn bytes(self) -> u64 {
+        match self {
+            Self::AgentImport => MAX_ARCHIVE_BYTES,
+            Self::InstanceTransfer => crate::instance_transfer::ARCHIVE_BYTES,
+        }
+    }
+
+    fn entries(self) -> u64 {
+        match self {
+            Self::AgentImport => MAX_ENTRIES,
+            Self::InstanceTransfer => crate::instance_transfer::ARCHIVE_FILES as u64,
+        }
+    }
+
+    fn manifest(self) -> &'static str {
+        match self {
+            Self::AgentImport => MANIFEST,
+            Self::InstanceTransfer => crate::instance_transfer::MANIFEST,
+        }
+    }
+}
+
 pub(super) struct ExtractionBudget {
     entries: u64,
     bytes: u64,
@@ -18,14 +47,18 @@ pub(super) struct ExtractionBudget {
 
 impl Default for ExtractionBudget {
     fn default() -> Self {
-        Self {
-            entries: MAX_ENTRIES,
-            bytes: MAX_ARCHIVE_BYTES,
-        }
+        Self::for_kind(Kind::AgentImport)
     }
 }
 
 impl ExtractionBudget {
+    pub(super) fn for_kind(kind: Kind) -> Self {
+        Self {
+            entries: kind.entries(),
+            bytes: kind.bytes(),
+        }
+    }
+
     pub(super) fn charge(&mut self, size: u64) -> Result<(), String> {
         self.entries = self
             .entries
@@ -72,7 +105,11 @@ fn read_at(input: &mut (impl Read + Seek), offset: u64, data: &mut [u8]) -> Resu
 }
 
 /// Bound the central directory before allocating the ZIP index, including ZIP64.
-fn directory(input: &mut (impl Read + Seek), size: u64) -> Result<(usize, u64), String> {
+fn directory(
+    input: &mut (impl Read + Seek),
+    size: u64,
+    max_entries: u64,
+) -> Result<(usize, u64), String> {
     let start = size.saturating_sub(22 + 0xffff + 20);
     let mut tail = vec![0; (size - start) as usize];
     read_at(input, start, &mut tail)?;
@@ -139,7 +176,7 @@ fn directory(input: &mut (impl Read + Seek), size: u64) -> Result<(usize, u64), 
     {
         return Err(ZIP_INVALID.into());
     }
-    if count > MAX_ENTRIES || bytes > MAX_DIRECTORY_BYTES {
+    if count > max_entries || bytes > MAX_DIRECTORY_BYTES {
         return Err("The agent export directory is too large.".into());
     }
     Ok((count as usize, offset))
@@ -162,11 +199,21 @@ fn forbidden_file(path: &str) -> bool {
 }
 
 impl<R: Read + Seek> Archive<R> {
-    pub(super) fn new(mut input: R, size: u64) -> Result<Self, String> {
-        if size > MAX_ARCHIVE_BYTES {
-            return Err(ZIP_LIMIT.into());
+    pub(super) fn new(input: R, size: u64) -> Result<Self, String> {
+        Self::with_kind(input, size, Kind::AgentImport)
+    }
+
+    pub(super) fn with_kind(mut input: R, size: u64, kind: Kind) -> Result<Self, String> {
+        let limit = match kind {
+            Kind::AgentImport => ZIP_LIMIT,
+            Kind::InstanceTransfer => {
+                "The compressed or expanded transfer ZIP exceeds the archive size limit."
+            }
+        };
+        if size > kind.bytes() {
+            return Err(limit.into());
         }
-        let (count, directory_start) = directory(&mut input, size)?;
+        let (count, directory_start) = directory(&mut input, size, kind.entries())?;
         let mut zip = ZipArchive::new(input).map_err(|_| ZIP_INVALID)?;
         if zip.len() != count || zip.central_directory_start() != directory_start {
             return Err(ZIP_INVALID.into());
@@ -183,10 +230,10 @@ impl<R: Read + Seek> Archive<R> {
             let joined = member.name().replace('\\', "/");
             let name = joined.strip_suffix('/').unwrap_or(&joined);
             let folder = joined.ends_with('/');
-            let kind = member.unix_mode().unwrap_or(0) & 0o170000;
+            let file_kind = member.unix_mode().unwrap_or(0) & 0o170000;
             if !crate::paths::portable_relative(name)
-                || !matches!(kind, 0 | 0o040000 | 0o100000)
-                || (kind == 0o040000 && !folder)
+                || !matches!(file_kind, 0 | 0o040000 | 0o100000)
+                || (file_kind == 0o040000 && !folder)
                 || !names.insert(name.to_lowercase())
             {
                 return Err("The ZIP contains an unsafe, special or duplicate entry.".into());
@@ -203,8 +250,8 @@ impl<R: Read + Seek> Archive<R> {
             }
             expanded = expanded
                 .checked_add(member.size())
-                .filter(|total| *total <= MAX_ARCHIVE_BYTES)
-                .ok_or(ZIP_LIMIT)?;
+                .filter(|total| *total <= kind.bytes())
+                .ok_or(limit)?;
             let end = member
                 .data_start()
                 .checked_add(member.compressed_size())
@@ -218,7 +265,9 @@ impl<R: Read + Seek> Archive<R> {
                 continue;
             }
             files.insert(name.to_lowercase());
-            if ignored(name) {
+            if ignored(name)
+                || kind == Kind::InstanceTransfer && !crate::instance_transfer::transfer_path(name)
+            {
                 skipped += 1;
                 continue;
             }
@@ -247,8 +296,10 @@ impl<R: Read + Seek> Archive<R> {
             );
         }
 
-        let wrapper = if entries.contains_key(MANIFEST) {
+        let wrapper = if entries.contains_key(kind.manifest()) {
             String::new()
+        } else if kind == Kind::InstanceTransfer {
+            return Err("The ZIP is missing openbot-transfer.json.".into());
         } else {
             let prefix = entries
                 .first_key_value()
@@ -274,10 +325,19 @@ impl<R: Read + Seek> Archive<R> {
     }
 
     pub(super) fn files_below(&self, path: &str) -> (usize, u64) {
+        self.files_below_filtered(path, |_| true)
+    }
+
+    pub(super) fn files_below_filtered(
+        &self,
+        path: &str,
+        keep: impl Fn(&str) -> bool,
+    ) -> (usize, u64) {
         let prefix = format!("{}{path}/", self.wrapper);
         self.entries
             .range(prefix.clone()..)
             .take_while(|(name, _)| name.starts_with(&prefix))
+            .filter(|(name, _)| keep(&name[prefix.len()..]))
             .fold((0, 0), |(count, bytes), (_, entry)| {
                 (count + 1, bytes + entry.size)
             })
@@ -289,14 +349,28 @@ impl<R: Read + Seek> Archive<R> {
         root: &std::path::Path,
         budget: &mut ExtractionBudget,
     ) -> Result<(), String> {
+        self.extract_tree_filtered(path, root, budget, |_| true)
+    }
+
+    pub(super) fn extract_tree_filtered(
+        &mut self,
+        path: &str,
+        root: &std::path::Path,
+        budget: &mut ExtractionBudget,
+        keep: impl Fn(&str) -> bool,
+    ) -> Result<(), String> {
         let prefix = format!("{}{path}/", self.wrapper);
         for (name, entry) in self
             .entries
             .range(prefix.clone()..)
             .take_while(|(name, _)| name.starts_with(&prefix))
         {
+            let relative = &name[prefix.len()..];
+            if !keep(relative) {
+                continue;
+            }
             budget.charge(entry.size)?;
-            let target = root.join(&name[prefix.len()..]);
+            let target = root.join(relative);
             let parent = target.parent().ok_or(ZIP_INVALID)?;
             std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
             let mut output = std::fs::File::create_new(target).map_err(|err| err.to_string())?;

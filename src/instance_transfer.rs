@@ -1,15 +1,22 @@
-//! Read-only preview of the local data eligible for instance transfer.
+//! Local instance-transfer IPC and archive inventory.
 
-use crate::skills::{MANAGED_FOLDERS, collapse_transfer_skill_packs, safe_file, symlink};
+mod export;
+
+use crate::ipc::Backend;
+use crate::skills::{MANAGED_FOLDERS, safe_file, symlink, transfer_skill_packs};
 use crate::store::Store;
 use rusqlite::Connection;
 use serde_json::{Map, Value, json};
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::fs::{self, Metadata, ReadDir};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const MAX_AGENTS: usize = 500;
+pub(crate) const MANIFEST: &str = "openbot-transfer.json";
+pub(crate) const VERSION: u8 = 1;
+pub(crate) const ARCHIVE_BYTES: u64 = 2 * 1024 * 1024 * 1024 - 1;
+pub(crate) const ARCHIVE_FILES: usize = 50_000;
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 // The backup's agent roster order and memory projection, with only public profile fields.
 // In particular, no provider credentials, conversation rows or routine instructions are loaded.
@@ -41,11 +48,89 @@ struct Profile {
 fn require_local(server: Option<&Value>) -> Result<(), String> {
     match server.and_then(crate::agent_profile::identifier) {
         Some(crate::ob::LOCAL_SERVER) => Ok(()),
-        Some(_) => {
-            Err("Instance transfer summaries are only available on the local server.".into())
-        }
+        Some(_) => Err("Instance transfer is only available on the local server.".into()),
         None => Err("A valid serverId is required.".into()),
     }
+}
+
+#[derive(Default)]
+pub(crate) struct Session {
+    export: export::Session,
+    import: crate::agent_import::transfer::Session,
+}
+
+impl Session {
+    pub(crate) fn handle(
+        &self,
+        backend: &Backend,
+        channel: &str,
+        payload: &Value,
+        server: Option<&Value>,
+    ) -> Option<Result<Value, String>> {
+        let local = || require_local(server);
+        Some(match channel {
+            // coverage-partial: instance-transfer:summary — resumo local; faltam servidores remotos
+            "instance-transfer:summary" => summary(&backend.store, server),
+            // coverage-partial: instance-transfer:export — ZIP local de agentes, arquivos, rotinas, memórias e habilidades; faltam histórico, canais, configurações e servidores remotos
+            "instance-transfer:export" => local().and_then(|()| {
+                self.export
+                    .save(&backend.store, &crate::paths::root(), payload, || {
+                        export::pick(backend, true)
+                    })
+            }),
+            "instance-transfer:show-export" => Ok(self
+                .export
+                .show(crate::workspace_files::show_item_in_folder)),
+            // coverage-partial: instance-transfer:choose — prévia de ZIP local; falta upload para servidores remotos
+            "instance-transfer:choose" => local().and_then(|()| {
+                self.import
+                    .choose(&backend.store, || export::pick(backend, false))
+            }),
+            // coverage-partial: instance-transfer:discard — encerra a prévia local; falta descarte em servidor remoto
+            "instance-transfer:discard" => local().and_then(|()| self.import.discard(payload)),
+            // coverage-partial: instance-transfer:apply — aplica ZIP local de agentes; faltam histórico, canais, instalação de habilidades, configurações e servidores remotos
+            "instance-transfer:apply" => local().and_then(|()| self.import.apply(backend, payload)),
+            _ => return None,
+        })
+    }
+}
+
+pub(crate) fn provider(value: &str) -> bool {
+    matches!(
+        value,
+        "codex"
+            | "claude"
+            | "grok"
+            | "opencode"
+            | "antigravity"
+            | "cursor"
+            | "cline"
+            | "pi"
+            | "muse"
+            | "inception"
+            | "deepseek"
+            | "openrouter"
+            | "hermes"
+            | "acp"
+            | "kimi"
+            | "devin"
+            | "copilot"
+            | "mistral"
+    )
+}
+
+pub(crate) fn reasoning_effort(value: &str) -> bool {
+    matches!(
+        value,
+        "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra"
+    )
+}
+
+pub(crate) fn avatar_hue(value: &Value) -> Option<i32> {
+    let hue = value.as_f64()?;
+    [0, 30, 55, 100, 150, 185, 215, 245, 280, 320]
+        .into_iter()
+        .find(|n| f64::from(*n) == hue)
 }
 
 pub(crate) fn summary(store: &Store, server: Option<&Value>) -> Result<Value, String> {
@@ -89,11 +174,7 @@ fn agent_summary(profile: &Profile) -> Value {
         .as_str()
         .filter(|seed| crate::ob::valid_seed(seed))
         .unwrap_or(&profile.id);
-    let hue = profile.fields["avatarHue"].as_f64().and_then(|hue| {
-        [0, 30, 55, 100, 150, 185, 215, 245, 280, 320]
-            .into_iter()
-            .find(|n| f64::from(*n) == hue)
-    });
+    let hue = avatar_hue(&profile.fields["avatarHue"]);
     json!({
         "id": profile.id,
         "name": crate::js::slice(&profile.name, 80),
@@ -128,8 +209,59 @@ fn directory_entries(path: &Path) -> io::Result<Option<ReadDir>> {
     Ok(None)
 }
 
+pub(crate) fn transfer_path(path: &str) -> bool {
+    safe_file(path)
+        && !path.split('/').any(|part| {
+            matches!(
+                part.to_ascii_lowercase().as_str(),
+                ".ssh"
+                    | ".gnupg"
+                    | ".aws"
+                    | ".azure"
+                    | ".openrust"
+                    | ".npmrc"
+                    | ".netrc"
+                    | "_netrc"
+                    | ".git-credentials"
+                    | ".pypirc"
+                    | "credentials.json"
+                    | "secrets.json"
+                    | "auth.json"
+                    | "id_rsa"
+                    | "id_ed25519"
+            )
+        })
+}
+
+pub(crate) fn workspace_path(path: &str) -> bool {
+    let path = path.to_ascii_lowercase();
+    transfer_path(&path)
+        && [".openbot"]
+            .into_iter()
+            .chain(MANAGED_FOLDERS)
+            .all(|excluded| {
+                path != excluded
+                    && !path
+                        .strip_prefix(excluded)
+                        .is_some_and(|rest| rest.starts_with('/'))
+            })
+}
+
 fn workspace_totals(root: &Path) -> io::Result<(u64, u64)> {
     let (mut count, mut bytes) = (0u64, 0u64);
+    walk_files(root, workspace_path, |_, _, metadata| {
+        count = (count + 1).min(MAX_SAFE_INTEGER);
+        bytes = bytes.saturating_add(metadata.len()).min(MAX_SAFE_INTEGER);
+        Ok(())
+    })?;
+    Ok((count, bytes))
+}
+
+fn walk_files(
+    root: &Path,
+    keep: impl Fn(&str) -> bool,
+    mut file: impl FnMut(&str, &Path, &Metadata) -> io::Result<()>,
+) -> io::Result<()> {
     let mut pending = vec![(root.to_owned(), String::new())];
     while let Some((directory, prefix)) = pending.pop() {
         for entry in directory_entries(&directory)?.into_iter().flatten() {
@@ -137,15 +269,8 @@ fn workspace_totals(root: &Path) -> io::Result<(u64, u64)> {
             let Ok(name) = entry.file_name().into_string() else {
                 continue;
             };
-            if !safe_file(&name) {
-                continue;
-            }
             let relative = format!("{prefix}{name}");
-            if relative.eq_ignore_ascii_case(".openbot")
-                || MANAGED_FOLDERS
-                    .iter()
-                    .any(|folder| relative.eq_ignore_ascii_case(folder))
-            {
+            if !keep(&relative) {
                 continue;
             }
             let path = entry.path();
@@ -155,19 +280,27 @@ fn workspace_totals(root: &Path) -> io::Result<(u64, u64)> {
             if metadata.is_dir() {
                 pending.push((path, format!("{relative}/")));
             } else if metadata.is_file() {
-                count = (count + 1).min(MAX_SAFE_INTEGER);
-                bytes = bytes.saturating_add(metadata.len()).min(MAX_SAFE_INTEGER);
+                file(&relative, &path, &metadata)?;
             }
         }
     }
-    Ok((count, bytes))
+    Ok(())
 }
 
 fn skill_count(root: &Path) -> io::Result<usize> {
+    Ok(skill_folders(root)?.len())
+}
+
+struct SkillFolder {
+    path: PathBuf,
+    children: BTreeMap<String, PathBuf>,
+}
+
+fn skill_folders(root: &Path) -> io::Result<BTreeMap<String, SkillFolder>> {
+    let mut folders = BTreeMap::new();
     if !regular_metadata(root)?.is_some_and(|metadata| metadata.is_dir()) {
-        return Ok(0);
+        return Ok(folders);
     }
-    let mut slugs = BTreeSet::new();
     for folder in MANAGED_FOLDERS {
         let (provider, skills) = folder.split_once('/').expect("managed skill folder");
         let provider = root.join(provider);
@@ -182,7 +315,7 @@ fn skill_count(root: &Path) -> io::Result<usize> {
             let Ok(slug) = entry.file_name().into_string() else {
                 continue;
             };
-            if slugs.contains(&slug) || !safe_file(&slug) {
+            if folders.contains_key(&slug) || !transfer_path(&slug) {
                 continue;
             }
             let (mut has_document, mut managed) = (false, false);
@@ -202,12 +335,32 @@ fn skill_count(root: &Path) -> io::Result<usize> {
                 }
             }
             if has_document && !managed {
-                slugs.insert(slug);
+                folders.insert(
+                    slug,
+                    SkillFolder {
+                        path: entry.path(),
+                        children: BTreeMap::new(),
+                    },
+                );
             }
         }
     }
-    collapse_transfer_skill_packs(root, &mut slugs);
-    Ok(slugs.len())
+    if !folders.is_empty() {
+        for (parent, children) in transfer_skill_packs(root) {
+            if !folders.contains_key(&parent) {
+                continue;
+            }
+            let packaged: Vec<_> = children
+                .into_iter()
+                .filter(|child| child != &parent)
+                .filter_map(|child| folders.remove(&child).map(|entry| (child, entry.path)))
+                .collect();
+            if let Some(folder) = folders.get_mut(&parent) {
+                folder.children.extend(packaged);
+            }
+        }
+    }
+    Ok(folders)
 }
 
 #[cfg(test)]

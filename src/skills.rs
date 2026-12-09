@@ -15,10 +15,10 @@ pub(crate) use local::{
 use crate::store::Agent;
 use base64::Engine;
 use local::{BundleFile, Files};
-pub(crate) use local::{safe_file, symlink};
+pub(crate) use local::{check_paths, safe_file, symlink};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -132,30 +132,26 @@ fn entry_folders(entry: &Value) -> Vec<String> {
     out
 }
 
-pub(crate) fn collapse_transfer_skill_packs(ws: &Path, skills: &mut BTreeSet<String>) {
+pub(crate) fn transfer_skill_packs(ws: &Path) -> Vec<(String, Vec<String>)> {
     let path = lock_path(ws);
-    if skills.is_empty()
-        || local::check_paths(ws, &path).is_err()
+    if local::check_paths(ws, &path).is_err()
         || !std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && !local::symlink(&m))
     {
-        return;
+        return Vec::new();
     }
-    let Ok(lock) = read_lock(ws) else { return };
-    for entry in lock["skills"]
+    let Ok(lock) = read_lock(ws) else {
+        return Vec::new();
+    };
+    lock["skills"]
         .as_object()
         .into_iter()
         .flatten()
-        .map(|(_, entry)| entry)
-    {
-        let folders = entry_folders(entry);
-        if let Some((parent, children)) = folders.split_first()
-            && skills.contains(parent)
-        {
-            for child in children.iter().filter(|child| *child != parent) {
-                skills.remove(child);
-            }
-        }
-    }
+        .filter_map(|(_, entry)| {
+            let folders = entry_folders(entry);
+            let (parent, children) = folders.split_first()?;
+            (!children.is_empty()).then(|| (parent.clone(), children.to_vec()))
+        })
+        .collect()
 }
 
 /// Files of one skill bundle split into its folders (a pack installs its
