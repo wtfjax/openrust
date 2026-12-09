@@ -67,6 +67,7 @@ impl Backend {
         crate::messaging::start(store.clone(), move |mention| {
             crate::messaging::receive(&discord, &mention);
         });
+        crate::messaging::start_telegram(ob.clone());
         let webhooks = crate::workflow_webhooks::LocalWebhooks::restore(&ob);
         crate::routine_feed::start(ob.clone());
         // Detect installed agent CLIs in the background; tell the renderer when done.

@@ -543,12 +543,13 @@ impl Runtime {
         {
             cancel.cancel();
         }
+        let telegram = item.kind == crate::messaging::TELEGRAM_KIND;
         let input = TurnInput {
             agent: &agent,
             store: Some(&self.store),
             prompt,
             history,
-            mcp_exe: if item.kind == crate::messaging::DISCORD_KIND {
+            mcp_exe: if telegram || item.kind == crate::messaging::DISCORD_KIND {
                 None
             } else {
                 self.mcp_exe.clone()
@@ -557,7 +558,7 @@ impl Runtime {
             lane: task.as_ref().map(|t| t.id.clone()),
             turn_id: self.live(&id).map(|l| l.turn_id).unwrap_or_default(),
             compact: false,
-            text_only: false,
+            text_only: telegram,
         };
         let store = self.store.clone();
         let mut long_cache_write = false;
@@ -589,7 +590,9 @@ impl Runtime {
         if self.stopping.load(Ordering::Acquire) {
             return;
         }
-        let result = if item.kind == crate::messaging::DISCORD_KIND && cancel.is_cancelled() {
+        let result = if telegram {
+            providers::run_text_only(&input, &mut sink, &cancel)
+        } else if item.kind == crate::messaging::DISCORD_KIND && cancel.is_cancelled() {
             Ok(String::new())
         } else {
             providers::run_turn(&input, &mut sink, &cancel)

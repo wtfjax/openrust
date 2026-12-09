@@ -48,22 +48,25 @@ pub(super) struct Chat {
 }
 
 pub(super) fn request(place: Place) -> Result<Chat, &'static str> {
-    let port = std::env::var(PORT_ENV)
-        .ok()
-        .and_then(|value| value.parse::<NonZeroU16>().ok())
-        .ok_or(UNSUPPORTED)?;
-    request_at(port, place)
+    request_at(configured_port().ok_or(UNSUPPORTED)?, place)
 }
 
-fn request_at(port: NonZeroU16, place: Place) -> Result<Chat, &'static str> {
-    let client: ureq::Agent = ureq::Agent::config_builder()
+pub(super) fn configured_port() -> Option<NonZeroU16> {
+    std::env::var(PORT_ENV).ok()?.parse().ok()
+}
+
+pub(super) fn local_client() -> ureq::Agent {
+    ureq::Agent::config_builder()
         .proxy(None)
         .max_redirects(0)
         .http_status_as_error(false)
         .timeout_global(Some(Duration::from_secs(8)))
         .build()
-        .into();
-    let mut response = client
+        .into()
+}
+
+fn request_at(port: NonZeroU16, place: Place) -> Result<Chat, &'static str> {
+    let mut response = local_client()
         .post(format!("http://127.0.0.1:{port}/telegram/link"))
         .header("content-type", "application/json")
         .send(json!({ "place": place.as_str() }).to_string())
@@ -119,7 +122,7 @@ pub(super) fn connect(
     Ok(())
 }
 
-fn valid_id(digits: &str) -> bool {
+pub(super) fn valid_id(digits: &str) -> bool {
     matches!(digits.as_bytes().first(), Some(b'1'..=b'9'))
         && digits.len() <= 20
         && digits.bytes().all(|byte| byte.is_ascii_digit())

@@ -9,9 +9,8 @@ pub(crate) mod results;
 mod telegram;
 
 pub(crate) use inbound::Mention;
-pub(crate) use replies::{
-    DISCORD_KIND, add_orchestrator, delivery_cancelled, receive, stopped, turn_ended,
-};
+pub(crate) use replies::{DISCORD_KIND, delivery_cancelled, receive, stopped, turn_ended};
+pub(crate) use telegram::KIND as TELEGRAM_KIND;
 
 use crate::store::{Store, now_ms};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -104,6 +103,20 @@ CREATE TABLE IF NOT EXISTS messaging_telegram_chats (
     disconnected INTEGER NOT NULL DEFAULT 0 CHECK (disconnected IN (0, 1)),
     created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS messaging_telegram_orchestrator (
+    singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+    agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS messaging_telegram_messages (
+    chat_id TEXT NOT NULL REFERENCES messaging_telegram_chats(workspace_id),
+    bot_id TEXT NOT NULL,
+    message_id INTEGER NOT NULL,
+    thread_key TEXT NOT NULL,
+    lane_id TEXT NOT NULL,
+    PRIMARY KEY (chat_id, bot_id, message_id)
+);
+CREATE INDEX IF NOT EXISTS messaging_telegram_threads
+    ON messaging_telegram_messages(chat_id, bot_id, thread_key);
 "#;
 
 const DISCORD_API: &str = "https://discord.com/api/v10";
@@ -127,6 +140,54 @@ pub(crate) fn start(
 ) {
     replies::start(store.clone());
     gateway::start(store, receive);
+}
+
+pub(crate) fn start_telegram(ob: std::sync::Arc<crate::ob::Ob>) {
+    telegram::start(ob);
+}
+
+pub(crate) fn add_orchestrator(
+    ob: &crate::ob::Ob,
+    channel: &str,
+    arg: &Value,
+) -> Option<Result<Value, String>> {
+    telegram::add_orchestrator(ob, channel, arg)
+        .or_else(|| replies::add_orchestrator(ob, channel, arg))
+}
+
+fn apply_orchestrator_options(profile: &mut Value, input: &Value) -> Result<(), String> {
+    if !input.is_object() {
+        return Err(INVALID.into());
+    }
+    for key in ["provider", "model", "reasoningEffort"] {
+        if let Some(value) = input.get(key) {
+            let value = value.as_str().ok_or(INVALID)?;
+            let valid = match key {
+                "provider" => crate::providers::PROVIDERS
+                    .iter()
+                    .any(|provider| provider.id == value),
+                "model" => {
+                    value.len() <= 160
+                        && value
+                            .as_bytes()
+                            .first()
+                            .is_some_and(u8::is_ascii_alphanumeric)
+                        && value.bytes().all(|byte| {
+                            byte.is_ascii_alphanumeric() || b"._:/[],=-".contains(&byte)
+                        })
+                }
+                _ => matches!(
+                    value,
+                    "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra"
+                ),
+            };
+            if !valid {
+                return Err(INVALID.into());
+            }
+            profile[key] = json!(value);
+        }
+    }
+    Ok(())
 }
 
 // coverage-partial: messaging:get-discord-overview — conexão direta de bots locais, sem vínculo pelo relay do OpenBot.

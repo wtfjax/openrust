@@ -83,7 +83,7 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `messaging:disconnect-telegram-chat` · parcial: desativa e oculta o chat local, sem desvincular pelo relay.
 - `messaging:reconnect-telegram-chat` · parcial: reativa a configuração local, sem abrir o transporte ou renovar o vínculo.
 - `messaging:set-telegram-enabled` · parcial: persiste a pausa ou a reativação local, sem controlar um transporte.
-- `messaging:add-telegram-orchestrator`
+- `messaging:add-telegram-orchestrator` · parcial: cria um agente de texto para os chats locais, sem avatar, seção ou vínculo pelo relay.
 - `messaging:get-whatsapp-overview` · parcial: estado vazio, sem integração local.
 - `messaging:start-whatsapp-link`
 - `messaging:get-whatsapp-link-state`
@@ -106,7 +106,7 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `messaging:host-disconnect` · parcial: Discord e Telegram locais, sem desvincular pelo relay.
 - `messaging:host-reconnect` · parcial: reinicia a sessão do Discord local e reativa a configuração do Telegram local.
 - `messaging:host-set-enabled` · parcial: Discord local e configuração do Telegram local.
-- `messaging:host-add-orchestrator` · parcial: cria um agente dedicado apenas para Discord no host local.
+- `messaging:host-add-orchestrator` · parcial: cria um agente dedicado para Discord ou Telegram no host local.
 - `messaging:host-get-discord-access` · parcial: somente servidor local.
 - `messaging:host-list-discord-roles` · parcial: somente servidor local, sem relay.
 - `messaging:host-set-discord-access` · parcial: somente servidor local.
