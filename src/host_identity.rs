@@ -2,8 +2,8 @@
 //! metadata in the same SQLite transaction as the name and appearance.
 
 use crate::local_avatar::{AvatarResponse, LocalAvatar};
-use crate::ob::{LOCAL_SERVER, Ob};
-use crate::store::Store;
+use crate::ob::{LOCAL_SERVER, Ob, iso};
+use crate::store::{Store, now_ms};
 use rusqlite::{Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -13,6 +13,8 @@ const KEY: &str = "host-identity";
 const LOGO_PATH: &str = "/server/logo";
 const NAME_MIN: usize = 6;
 const NAME_MAX: usize = 32;
+// Local branding does not configure a team host.
+const TEAM_SERVER_ID: Option<&str> = None;
 
 // Publish changes in commit order when both IPC entry points update this host.
 static WRITES: Mutex<()> = Mutex::new(());
@@ -44,7 +46,7 @@ impl Identity {
     fn status(&self) -> Value {
         json!({
             "phase": "unconfigured", "configured": false, "enabledOnLaunch": false,
-            "serverId": Value::Null, "serverName": self.name, "logoUrl": self.logo_url(),
+            "serverId": TEAM_SERVER_ID, "serverName": self.name, "logoUrl": self.logo_url(),
             "appearance": self.appearance, "apiUrl": Value::Null, "apiOnline": false,
             "remoteDesktopReady": false, "remoteDesktopScreenRecordingDenied": false,
             "remoteDesktopNeedsX11Session": false, "remoteDesktopUnattended": false,
@@ -202,6 +204,10 @@ fn update(ob: &Ob, input: &Value, admin: bool) -> Result<Value, String> {
 pub(crate) fn handle(ob: &Ob, channel: &str, arg: &Value) -> Option<Result<Value, String>> {
     Some(match channel {
         "host:get-status" => Ok(local(&ob.store).status()),
+        // coverage-partial: host:get-presence — estado local sem hospedagem de equipe; membros, conexões e digitação dependem do host de equipe.
+        "host:get-presence" => Ok(json!({
+            "serverId": TEAM_SERVER_ID, "members": [], "updatedAt": iso(now_ms()),
+        })),
         "host:update-identity" => update(ob, arg, false),
         // coverage-partial: host-admin:update-identity — servidor local; atualização de servidores remotos depende da hospedagem.
         "host-admin:update-identity" => match arg.get("serverId").and_then(Value::as_str) {
@@ -243,6 +249,19 @@ mod tests {
             }),
         );
         let request = |channel, data| handle(&ob, channel, &data).unwrap();
+        let assert_unconfigured_presence = || {
+            let before = iso(now_ms());
+            let snapshot = request("host:get-presence", Value::Null).unwrap();
+            let after = iso(now_ms());
+            let updated_at = snapshot["updatedAt"].as_str().unwrap();
+            assert!(before.as_str() <= updated_at && updated_at <= after.as_str());
+            assert_eq!(
+                snapshot,
+                json!({ "serverId": null, "members": [], "updatedAt": updated_at }),
+            );
+        };
+        assert_unconfigured_presence();
+        assert!(events.lock().unwrap().is_empty());
         assert_eq!(crate::sidebar::servers(&ob)[0]["name"], "Local");
         assert_eq!(
             request("host:get-status", Value::Null).unwrap()["serverName"],
@@ -271,6 +290,8 @@ mod tests {
             ]
         );
         events.lock().unwrap().clear();
+        assert_unconfigured_presence();
+        assert!(events.lock().unwrap().is_empty());
 
         for data in [
             json!({ "serverId": "remote", "payload": { "logo": null } }),

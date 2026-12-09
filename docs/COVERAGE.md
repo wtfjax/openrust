@@ -383,7 +383,7 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `host:get-analytics`
 - `host:configure`
 - `host:rotate-identity-key`
-- `host:get-presence`
+- `host:get-presence` · parcial: estado local sem hospedagem de equipe; membros, conexões e digitação dependem do host de equipe.
 - `host:start`
 - `host:stop`
 - `host:recheck-screen-recording`
