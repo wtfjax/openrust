@@ -263,6 +263,23 @@ impl Runtimes {
             .is_some()
     }
 
+    fn codex_reclaimable_bytes(
+        &self,
+        data: &Path,
+        entry: &CatalogEntry,
+        now: SystemTime,
+        eligible: impl FnOnce() -> bool,
+    ) -> Result<u64, String> {
+        let Ok(_access) = self.archive_access.try_lock() else {
+            return Ok(0);
+        };
+        if self.archive_is_downloading() || !eligible() {
+            return Ok(0);
+        }
+        let recognized = archive::Removable::inspect(data, entry, now, false)?.is_some();
+        Ok(if recognized { entry.download_bytes } else { 0 })
+    }
+
     fn remove_at(
         &self,
         data: &Path,
@@ -521,25 +538,11 @@ pub fn measure(backend: &crate::ipc::Backend, input: &Value) -> Result<Value, St
     };
     if (provider, target) == ("codex", archive::TARGET) {
         let entry = pinned_codex(catalog()?)?;
-        archive::pinned_url(entry)?;
-        let eligible = check_codex_removal(
-            backend,
-            entry,
-            backend.store.provider_activity().contains_key("codex"),
-        )
-        .is_ok();
-        let measured = if let Ok(_access) = backend.provider_runtimes.archive_access.try_lock()
-            && !backend.provider_runtimes.archive_is_downloading()
-            && eligible
-        {
-            archive::Removable::inspect(&crate::paths::root(), entry, SystemTime::now(), false)?
-                .is_some()
-        } else {
-            false
-        };
+        let bytes =
+            codex_reclaimable_bytes(backend, &crate::paths::root(), entry, SystemTime::now())?;
         return Ok(json!({
-            "bytes": if measured { entry.download_bytes } else { 0 },
-            "versions": usize::from(measured),
+            "bytes": bytes,
+            "versions": usize::from(bytes > 0),
         }));
     }
     let system = backend.detected.snapshot().is_some_and(|list| {
@@ -569,12 +572,15 @@ pub fn removable(backend: &crate::ipc::Backend) -> Result<Value, String> {
     };
     let detected = backend.detected.snapshot().unwrap_or_default();
     let off = crate::provider_use::off_providers(&backend.store);
+    let data = crate::paths::root();
+    let now = SystemTime::now();
     removable_at(
-        &crate::paths::root(),
+        &data,
         target,
         entries,
-        SystemTime::now(),
+        now,
         Instant::now() + TIMEOUT,
+        |entry| codex_reclaimable_bytes(backend, &data, entry, now).map_err(std::io::Error::other),
         |provider| {
             if crate::installed_cli::saved_path(&backend.store, provider).is_some() {
                 return DownloadPolicy::KeepAll;
@@ -599,6 +605,21 @@ pub fn removable(backend: &crate::ipc::Backend) -> Result<Value, String> {
     .map_err(|error| format!("Could not measure local provider runtimes: {error}"))
 }
 
+fn codex_reclaimable_bytes(
+    backend: &crate::ipc::Backend,
+    data: &Path,
+    entry: &CatalogEntry,
+    now: SystemTime,
+) -> Result<u64, String> {
+    archive::pinned_url(entry)?;
+    backend
+        .provider_runtimes
+        .codex_reclaimable_bytes(data, entry, now, || {
+            let active = backend.store.provider_activity();
+            check_codex_removal(backend, entry, active.contains_key("codex")).is_ok()
+        })
+}
+
 #[derive(Clone, Copy)]
 enum DownloadPolicy {
     Remove,
@@ -612,6 +633,7 @@ fn removable_at(
     entries: &BTreeMap<String, CatalogEntry>,
     now: SystemTime,
     deadline: Instant,
+    codex_bytes: impl Fn(&CatalogEntry) -> std::io::Result<u64>,
     policy: impl Fn(&str) -> DownloadPolicy,
 ) -> std::io::Result<Value> {
     let mut meter = Meter::new(deadline);
@@ -620,6 +642,15 @@ fn removable_at(
         let Some(entry) = entries.get(runtime) else {
             continue;
         };
+        if (runtime, target) == ("codex", archive::TARGET) {
+            meter.visit()?;
+            let bytes = codex_bytes(entry)?;
+            if bytes > 0 {
+                meter.bytes += bytes;
+                providers.push(runtime);
+            }
+            continue;
+        }
         let policy = if runtime == "bun" {
             DownloadPolicy::KeepCurrent
         } else {
@@ -1528,6 +1559,7 @@ mod tests {
             fs::write(path.join("fixture.txt"), vec![0; bytes]).unwrap();
         }
         fs::create_dir_all(root.join("grok/win32-x64/1.0.0")).unwrap();
+        let runtime = Runtimes::default();
         let measure = |now, deadline| {
             removable_at(
                 &scratch.0,
@@ -1535,6 +1567,11 @@ mod tests {
                 entries,
                 now,
                 deadline,
+                |entry| {
+                    runtime
+                        .codex_reclaimable_bytes(&scratch.0, entry, now, || true)
+                        .map_err(std::io::Error::other)
+                },
                 |id| match id {
                     "codex" | "grok" => DownloadPolicy::Remove,
                     "cursor" => DownloadPolicy::KeepAll,
@@ -1549,7 +1586,7 @@ mod tests {
         );
         assert_eq!(
             measure(now + RETENTION * 2, Instant::now() + TIMEOUT).unwrap(),
-            json!({ "bytes": 67, "providers": ["codex", "grok"] })
+            json!({ "bytes": 49, "providers": ["grok"] })
         );
         assert_eq!(
             measure(now + RETENTION * 2, Instant::now())
@@ -1565,18 +1602,114 @@ mod tests {
         let scratch = Scratch::new();
         let root = scratch.0.join(".openrust/provider-runtimes");
         fs::create_dir_all(&root).unwrap();
-        fs::write(root.join("codex"), b"not a directory").unwrap();
+        fs::write(root.join("claude"), b"not a directory").unwrap();
         let result = removable_at(
             &scratch.0,
             "win32-x64",
             &catalog().unwrap().entries["win32-x64"],
             SystemTime::now() + RETENTION,
             Instant::now() + TIMEOUT,
+            |_| Ok(0),
             |_| DownloadPolicy::Remove,
         );
         assert_eq!(
             result.unwrap_err().to_string(),
             "runtime path is not a local directory"
         );
+    }
+
+    #[test]
+    fn storage_uses_verified_bytes_and_keeps_codex_active_or_in_transfer() {
+        let scratch = Scratch::new();
+        let runtime = Runtimes::default();
+        let request = fixture_archive("http://127.0.0.1:1/unused", b"verified archive");
+        let path = scratch.write_archive(&request.entry, b"verified archive");
+        fs::write(path.with_file_name("unknown.txt"), b"other bytes").unwrap();
+        let entries = BTreeMap::from([("codex".to_owned(), request.entry)]);
+        let measure = |now, active_version| {
+            removable_at(
+                &scratch.0,
+                archive::TARGET,
+                &entries,
+                now,
+                Instant::now() + TIMEOUT,
+                |entry| {
+                    runtime
+                        .codex_reclaimable_bytes(&scratch.0, entry, now, || {
+                            can_remove_codex(&entry.version, active_version, false).is_ok()
+                        })
+                        .map_err(std::io::Error::other)
+                },
+                |_| panic!("Codex must not be measured as a generic runtime tree"),
+            )
+            .unwrap()
+        };
+        let future = SystemTime::now() + RETENTION * 2;
+        let other_version = Some(Some("codex-cli 2.0.0"));
+        let empty = json!({ "bytes": 0, "providers": [] });
+        assert_eq!(measure(SystemTime::now(), other_version), empty);
+        assert_eq!(measure(future, Some(Some("codex-cli 1.0.0"))), empty);
+        assert_eq!(
+            measure(future, other_version),
+            json!({ "bytes": 16, "providers": ["codex"] })
+        );
+        runtime.state.lock().unwrap().transfer = Some(Transfer {
+            cancel: Arc::new(AtomicBool::new(false)),
+            percent: 0,
+        });
+        assert_eq!(measure(future, other_version), empty);
+    }
+
+    #[test]
+    fn removed_cache_can_be_recreated_without_touching_other_files() {
+        let scratch = Scratch::new();
+        let original = fixture_archive("http://127.0.0.1:1/unused", b"archive");
+        let archive = scratch.write_archive(&original.entry, b"archive");
+        let neighbor = archive.with_file_name("keep.txt");
+        fs::write(&neighbor, b"unrecognized").unwrap();
+        let future = SystemTime::now() + RETENTION * 2;
+        archive::Removable::inspect(&scratch.0, &original.entry, future, true)
+            .unwrap()
+            .unwrap()
+            .delete()
+            .unwrap();
+        assert!(!archive.exists());
+        let (url, server) = response(200, "archive".into(), Duration::ZERO);
+        let cancel = AtomicBool::new(false);
+        let staged = fixture_archive(&url, b"archive")
+            .receive(&scratch.0, &cancel, |_| {})
+            .unwrap();
+        staged.commit(&cancel).unwrap();
+        server.join().unwrap();
+        assert_eq!(fs::read(archive).unwrap(), b"archive");
+        assert_eq!(fs::read(neighbor).unwrap(), b"unrecognized");
+        assert_eq!(fs::read_dir(scratch.archive_root()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn publishing_cache_does_not_replace_a_destination_created_in_the_meantime() {
+        let cancel = AtomicBool::new(false);
+        for version_exists in [false, true] {
+            let scratch = Scratch::new();
+            let marker = scratch.archive_root().join("1.0.0");
+            if version_exists {
+                fs::create_dir_all(&marker).unwrap();
+            }
+            let (url, server) = response(200, "archive".into(), Duration::ZERO);
+            let request = fixture_archive(&url, b"archive");
+            let entry = request.entry.clone();
+            let staged = request.receive(&scratch.0, &cancel, |_| {}).unwrap();
+            if version_exists {
+                let competing = scratch.write_archive(&entry, b"other contents");
+                assert!(staged.commit(&cancel).is_err());
+                assert_eq!(fs::read(competing).unwrap(), b"other contents");
+            } else {
+                fs::create_dir(&marker).unwrap();
+                assert!(staged.commit(&cancel).is_err());
+                assert_eq!(fs::read_dir(&marker).unwrap().count(), 0);
+            }
+            server.join().unwrap();
+            assert_eq!(fs::read_dir(scratch.archive_root()).unwrap().count(), 1);
+        }
     }
 }

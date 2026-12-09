@@ -222,8 +222,13 @@ pub(super) enum VerifiedArchive {
     Cached,
     Staged {
         temp: tempfile::TempDir,
-        destination: PathBuf,
+        destination: ArchiveDestination,
     },
+}
+
+pub(super) enum ArchiveDestination {
+    NewVersion(PathBuf),
+    ExistingVersion(PathBuf),
 }
 
 impl VerifiedArchive {
@@ -233,22 +238,20 @@ impl VerifiedArchive {
             return Err(error);
         }
         if let Self::Staged { temp, destination } = self {
-            let result = (|| {
-                if metadata_if_exists(&destination)
-                    .map_err(io_failure)?
-                    .is_some()
-                {
-                    return Err(Failure::Failed(
-                        "The Codex archive destination already exists.".into(),
-                    ));
+            let promoted = match destination {
+                ArchiveDestination::NewVersion(path) => {
+                    publish_archive(temp.path(), &path).map(|()| true)
                 }
-                fs::rename(temp.path(), destination).map_err(io_failure)
-            })();
-            if let Err(error) = result {
+                ArchiveDestination::ExistingVersion(version) => {
+                    publish_into_version(&temp.path().join(NAME), &version).map(|()| false)
+                }
+            };
+            if matches!(promoted, Ok(true)) {
+                let _ = temp.keep();
+            } else {
                 temp.close().map_err(io_failure)?;
-                return Err(error);
             }
-            let _ = temp.keep();
+            promoted.map_err(io_failure)?;
         }
         Ok(())
     }
@@ -259,6 +262,53 @@ impl VerifiedArchive {
         }
         Ok(())
     }
+}
+
+fn publish_into_version(staged_file: &Path, version: &Path) -> std::io::Result<()> {
+    let meta = fs::symlink_metadata(version)?;
+    if !meta.is_dir() || !real_entry(&meta) {
+        return Err(std::io::Error::other(
+            "The Codex cache version is not a local directory.",
+        ));
+    }
+    publish_archive(staged_file, &version.join(NAME))
+}
+
+#[cfg(windows)]
+fn publish_archive(source: &Path, destination: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+
+    let source = source.canonicalize()?;
+    let other =
+        || std::io::Error::other("The Codex archive destination has no filename or parent.");
+    let destination = destination
+        .parent()
+        .ok_or_else(other)?
+        .canonicalize()?
+        .join(destination.file_name().ok_or_else(other)?);
+    let source: Vec<u16> = source.as_os_str().encode_wide().chain([0]).collect();
+    let destination: Vec<u16> = destination.as_os_str().encode_wide().chain([0]).collect();
+    // Both paths are NUL-terminated. No replace or cross-volume copy flags are set.
+    if unsafe { MoveFileExW(source.as_ptr(), destination.as_ptr(), 0) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn publish_archive(source: &Path, destination: &Path) -> std::io::Result<()> {
+    // The cache is only enabled on Windows. Let other platforms run its fixtures.
+    if source.is_file() {
+        return fs::hard_link(source, destination);
+    }
+    if metadata_if_exists(destination)?.is_some() {
+        return Err(std::io::Error::new(
+            ErrorKind::AlreadyExists,
+            "The destination exists.",
+        ));
+    }
+    fs::rename(source, destination)
 }
 
 pub(super) struct Request {
@@ -298,31 +348,53 @@ impl Request {
             root.push(segment);
             directory(&root).map_err(io_failure)?;
         }
-        let destination = root.join(&self.entry.version);
-        if let Some(meta) = metadata_if_exists(&destination).map_err(io_failure)? {
+        let version = root.join(&self.entry.version);
+        let destination = if let Some(meta) = metadata_if_exists(&version).map_err(io_failure)? {
             if !meta.is_dir() || !real_entry(&meta) {
                 return Err(Failure::Failed(
                     "The Codex archive destination is not a local directory.".into(),
                 ));
             }
-            let path = destination.join(NAME);
-            let meta = fs::symlink_metadata(&path).map_err(io_failure)?;
-            if !meta.is_file() || !real_entry(&meta) {
-                return Err(Failure::Failed(
-                    "The cached Codex archive is not a regular file.".into(),
-                ));
+            let path = version.join(NAME);
+            if let Some(meta) = metadata_if_exists(&path).map_err(io_failure)? {
+                if !meta.is_file() || !real_entry(&meta) {
+                    return Err(Failure::Failed(
+                        "The cached Codex archive is not a regular file.".into(),
+                    ));
+                }
+                let mut options = OpenOptions::new();
+                options.read(true);
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::OpenOptionsExt;
+                    use windows_sys::Win32::Storage::FileSystem::{
+                        FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
+                    };
+                    options
+                        .share_mode(FILE_SHARE_READ)
+                        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+                }
+                let mut existing = options.open(path).map_err(io_failure)?;
+                let meta = existing.metadata().map_err(io_failure)?;
+                if !meta.is_file() || !real_entry(&meta) {
+                    return Err(Failure::Failed(
+                        "The cached Codex archive changed during inspection.".into(),
+                    ));
+                }
+                verify(
+                    &mut existing,
+                    None,
+                    &self.entry,
+                    cancel,
+                    progress,
+                    Instant::now() + TIMEOUT,
+                )?;
+                return Ok(VerifiedArchive::Cached);
             }
-            let mut existing = File::open(path).map_err(io_failure)?;
-            verify(
-                &mut existing,
-                None,
-                &self.entry,
-                cancel,
-                progress,
-                Instant::now() + TIMEOUT,
-            )?;
-            return Ok(VerifiedArchive::Cached);
-        }
+            ArchiveDestination::ExistingVersion(version)
+        } else {
+            ArchiveDestination::NewVersion(version)
+        };
 
         let deadline = Instant::now() + self.timeouts.0;
         let mut response = self.open(cancel, deadline)?;
