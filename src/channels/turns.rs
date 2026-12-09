@@ -16,17 +16,17 @@ const ISOLATED: &str = "Agent replies in isolated channels are not yet available
 const STREAM_INTERVAL: Duration = Duration::from_millis(120);
 pub(crate) type ChannelUpdate = (String, u64);
 
-fn members(channel: &Map<String, Value>) -> &Value {
+pub(super) fn members(channel: &Map<String, Value>) -> &Value {
     channel.get("members").unwrap_or(&Value::Null)
 }
 
-fn contains_member(channel: &Map<String, Value>, agent: &str) -> bool {
+pub(super) fn contains_member(channel: &Map<String, Value>, agent: &str) -> bool {
     members(channel)
         .as_array()
         .is_some_and(|members| members.iter().any(|member| member["agentId"] == agent))
 }
 
-fn is_isolated(channel: &Map<String, Value>) -> bool {
+pub(super) fn is_isolated(channel: &Map<String, Value>) -> bool {
     channel.get("isolated").and_then(Value::as_bool) == Some(true)
 }
 
@@ -158,6 +158,9 @@ pub(super) fn busy(
     message: Option<&str>,
     running_only: bool,
 ) -> Result<bool, String> {
+    if message.is_none() && super::compaction::has_reserved_session(db, channel)? {
+        return Ok(true);
+    }
     db.query_row(
         "SELECT EXISTS(SELECT 1 FROM channel_turns AS turn JOIN channel_threads AS thread ON thread.id = turn.thread_id
          JOIN queue ON queue.id = turn.queue_id WHERE thread.channel_id = ?1
@@ -234,6 +237,9 @@ pub(crate) fn ready_lanes(store: &Store, agent: &str) -> rusqlite::Result<Vec<St
 
 pub(crate) fn claim(store: &Store, thread: &str) -> Result<Option<QueueItem>, String> {
     let mut db = store.db();
+    if crate::context::is_compacting(thread) {
+        return Ok(None);
+    }
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(db_error)?;

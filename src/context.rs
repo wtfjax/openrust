@@ -134,7 +134,7 @@ fn mode(provider: &str) -> &'static str {
 }
 
 /// compactsOnRequest.
-fn compacts_on_request(provider: &str) -> bool {
+pub(crate) fn compacts_on_request(provider: &str) -> bool {
     matches!(mode(provider), "events" | "request" | "handoff")
 }
 
@@ -425,7 +425,7 @@ fn compact_task(ob: &Arc<Ob>, agent_id: &str, task_id: &str) -> Result<(), Strin
 pub(crate) struct Compaction {
     lane: String,
     agent: Agent,
-    task: Option<String>,
+    provider_lane: Option<String>,
 }
 
 pub(crate) enum Trigger {
@@ -440,7 +440,7 @@ impl Compaction {
         store: &Store,
         lane: &str,
         mut agent: Agent,
-        task: Option<String>,
+        provider_lane: Option<String>,
         trigger: Trigger,
     ) -> Result<Self, &'static str> {
         let session = agent.session_id.as_deref().ok_or(COMPACT_UNAVAILABLE)?;
@@ -474,7 +474,7 @@ impl Compaction {
         Ok(Self {
             lane: lane.to_owned(),
             agent,
-            task,
+            provider_lane,
         })
     }
     pub(crate) fn cache_due(
@@ -525,32 +525,58 @@ impl Compaction {
             &mut dyn FnMut(crate::providers::Ev),
         ) -> Result<(), String>,
     ) {
-        let Self { lane, agent, task } = self;
+        let _ = self.run_using(store, |store, lane, agent, provider_lane, sink| {
+            if crate::tasks::lane_agent(store, lane).is_some_and(|(current, task)| {
+                current.provider == agent.provider
+                    && current.session_id == agent.session_id
+                    && task.is_none_or(|task| task.closed_at.is_none())
+            }) {
+                compact(store, agent, provider_lane, sink)
+            } else {
+                Err(COMPACT_UNAVAILABLE.into())
+            }
+        });
+    }
+
+    pub(crate) fn run_using(
+        self,
+        store: &Store,
+        compact: impl FnOnce(
+            &Store,
+            &str,
+            &Agent,
+            Option<String>,
+            &mut dyn FnMut(crate::providers::Ev),
+        ) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let Self {
+            lane,
+            agent,
+            provider_lane,
+        } = &self;
         let mut sink = |ev: crate::providers::Ev| match ev {
             crate::providers::Ev::Context {
                 used,
                 window,
                 estimated,
-            } => observe_usage(store, &lane, &agent.provider, used, window, estimated),
+            } => observe_usage(store, lane, &agent.provider, used, window, estimated),
             _ => {}
         };
-        let result = if crate::tasks::lane_agent(store, &lane).is_some_and(|(current, t)| {
-            current.provider == agent.provider
-                && current.session_id == agent.session_id
-                && t.is_none_or(|task| task.closed_at.is_none())
-        }) {
-            compact(store, &agent, task, &mut sink)
-        } else {
-            Err(COMPACT_UNAVAILABLE.into())
-        };
+        let result = compact(store, lane, agent, provider_lane.clone(), &mut sink);
         let status = if result.is_ok() {
             "completed"
         } else {
             "failed"
         };
         let compare = compacts_on_request(&agent.provider);
-        observe_compaction(store, &lane, &agent.provider, status, compare);
-        state().compacting.remove(&lane);
+        observe_compaction(store, lane, &agent.provider, status, compare);
+        result
+    }
+}
+
+impl Drop for Compaction {
+    fn drop(&mut self) {
+        state().compacting.remove(&self.lane);
     }
 }
 

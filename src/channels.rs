@@ -6,6 +6,8 @@
 // coverage-partial: agent:channels:delete-message — opera no histórico local; faltam cópias de tarefas e servidores remotos
 // coverage-partial: agent:channels:delete-history — apaga o histórico e desvincula sessões locais; faltam tarefas e servidores remotos
 // coverage-partial: agent:channels:clear-context — marca o novo contexto e desvincula sessões locais; faltam tarefas e servidores remotos
+// coverage-partial: agent:channels:compact-availability — detecta membros locais compatíveis; falta consultar servidores remotos
+// coverage-partial: agent:channels:compact-context — compacta sessões locais de menções; faltam sessões isoladas, de tarefas e remotas
 // coverage-partial: agent:channel-folders:choose — salva a seleção, sem conceder acesso aos membros
 // coverage-partial: agent:channel-folders:add — salva a pasta, sem conceder acesso aos membros
 // coverage-partial: agent:channel-folders:remove — remove a pasta das configurações; a concessão aos membros ainda falta
@@ -18,6 +20,7 @@ use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 use uuid::Uuid;
 
+mod compaction;
 mod history;
 mod routines;
 pub(crate) mod turns;
@@ -522,6 +525,9 @@ fn delete(store: &Store, id: &str) -> Result<u64, String> {
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(db_error)?;
     let channel = require(&tx, id)?;
+    if compaction::has_reserved_session(&tx, id)? {
+        return Err("Wait until the channel finishes compacting before deleting it.".into());
+    }
     tx.execute("DELETE FROM channels WHERE id = ?1", [id])
         .map_err(db_error)?;
     tx.commit().map_err(db_error)?;
@@ -798,6 +804,14 @@ pub fn handle(
                 Ok(Value::Null)
             })
         }
+        "agent:channels:compact-availability" => {
+            required(payload, "channelId", 128).and_then(|id| {
+                compaction::available(&b.store, id)
+                    .map(|available| json!({ "available": available }))
+            })
+        }
+        "agent:channels:compact-context" => required(payload, "channelId", 128)
+            .and_then(|id| compaction::compact(&b.ob.rt, id).map(|()| Value::Null)),
         "agent:channels:delete" => required(payload, "channelId", 128).and_then(|id| {
             changed(b, id, delete(&b.store, id)?);
             Ok(Value::Null)

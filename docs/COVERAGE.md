@@ -226,8 +226,8 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `agent:channels:delete-message` · parcial: opera no histórico local; faltam cópias de tarefas e servidores remotos
 - `agent:channels:clear-context` · parcial: marca o novo contexto e desvincula sessões locais; faltam tarefas e servidores remotos
 - `agent:channels:delete-history` · parcial: apaga o histórico e desvincula sessões locais; faltam tarefas e servidores remotos
-- `agent:channels:compact-context`
-- `agent:channels:compact-availability`
+- `agent:channels:compact-context` · parcial: compacta sessões locais de menções; faltam sessões isoladas, de tarefas e remotas
+- `agent:channels:compact-availability` · parcial: detecta membros locais compatíveis; falta consultar servidores remotos
 - `agent:generate-profile` · parcial: sessão local isolada com Claude, Codex, HTTP e ACP. Pendem servidores remotos e controle sobre ferramentas internas de clientes ACP.
 - `agent:ask-side-question` · parcial: chat e tarefas locais com Claude, Codex, HTTP e ACP. Pendem servidores remotos e controle sobre ferramentas internas de clientes ACP.
 - `agent:save-skill-suggestion`
