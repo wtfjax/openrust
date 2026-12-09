@@ -1787,6 +1787,7 @@ impl Tab {
                 })),
                 &mut token,
             )?;
+            // The native challenge does not identify the requesting frame or navigation.
             view.cast::<ICoreWebView2_10>()?
                 .add_BasicAuthenticationRequested(
                     &BasicAuthenticationRequestedEventHandler::create(Box::new(|_, args| {
