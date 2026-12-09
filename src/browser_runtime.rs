@@ -2,6 +2,8 @@
 
 #[path = "browser_dock.rs"]
 mod dock;
+#[path = "browser_pip.rs"]
+mod pip;
 #[path = "browser_window.rs"]
 mod window;
 
@@ -92,7 +94,7 @@ struct Tab {
     visible: Cell<bool>,
     focused: Cell<bool>,
     focus_on_visible: Cell<bool>,
-    detached: Cell<bool>,
+    host: Cell<NativeHost>,
     pending_restore: Cell<bool>,
     creating_view: Cell<bool>,
     closed: Cell<bool>,
@@ -168,6 +170,7 @@ enum Request {
         delete: bool,
     },
     Display,
+    Pip(pip::Request),
     Dock(dock::Request),
     Window(window::Request),
     Visible {
@@ -180,7 +183,46 @@ enum Request {
 #[derive(Clone, Copy, PartialEq)]
 enum ViewTarget {
     Main,
+    Auxiliary,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum NativeHost {
+    Main,
     Detached,
+    Pip,
+}
+
+impl NativeHost {
+    fn active() -> Self {
+        if pip::is_open() {
+            Self::Pip
+        } else if window::is_open() {
+            Self::Detached
+        } else {
+            Self::Main
+        }
+    }
+
+    fn bounds(self) -> Option<Bounds> {
+        match self {
+            Self::Main => BROWSER.with_borrow(|browser| {
+                browser
+                    .bounds
+                    .filter(|bounds| browser.visible && bounds.has_area())
+            }),
+            Self::Detached => window::surface(),
+            Self::Pip => pip::surface(),
+        }
+    }
+
+    fn hwnd(self, app: &AppHandle) -> Result<isize, String> {
+        match self {
+            Self::Main => main_hwnd(app),
+            Self::Detached => window::hwnd(),
+            Self::Pip => pip::hwnd(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -224,6 +266,10 @@ pub fn handle(
 ) -> Option<Result<Value, String>> {
     let request = if dock::is_renderer_label(renderer) {
         dock::parse(channel, payload, true).map(|request| request.map(Request::Dock))
+    } else if pip::is_renderer_label(renderer) {
+        dock::preference_request(channel)
+            .map(|request| Ok(Request::Dock(request)))
+            .or_else(|| parse(channel, payload))
     } else {
         parse(channel, payload)
     }?;
@@ -357,7 +403,6 @@ fn parse(channel: &str, payload: &Value) -> Option<Result<Request, String>> {
             delete: true,
         }),
         "browser:get-display-state" => Ok(Request::Display),
-        // coverage-partial: browser:set-visible — painel e janela destacada no Windows; PiP flutuante pendente
         "browser:set-visible" => (|| {
             let visible = payload["visible"]
                 .as_bool()
@@ -365,7 +410,7 @@ fn parse(channel: &str, payload: &Value) -> Option<Result<Request, String>> {
             let bounds = payload.get("bounds").map(Bounds::parse).transpose()?;
             let target = match payload.get("target").map(Value::as_str) {
                 None | Some(Some("main")) => ViewTarget::Main,
-                Some(Some("picture-in-picture")) => ViewTarget::Detached,
+                Some(Some("picture-in-picture")) => ViewTarget::Auxiliary,
                 _ => return Err("Invalid browser view target.".into()),
             };
             Ok(Request::Visible {
@@ -377,6 +422,7 @@ fn parse(channel: &str, payload: &Value) -> Option<Result<Request, String>> {
         _ => {
             return window::parse(channel, payload)
                 .map(|request| request.map(Request::Window))
+                .or_else(|| pip::parse(channel, payload).map(|request| request.map(Request::Pip)))
                 .or_else(|| {
                     dock::parse(channel, payload, false).map(|request| request.map(Request::Dock))
                 });
@@ -386,19 +432,22 @@ fn parse(channel: &str, payload: &Value) -> Option<Result<Request, String>> {
 
 fn dispatch(app: AppHandle, ob: Arc<Ob>, request: Request, reply: Reply, renderer: &str) {
     let authorized = match &request {
+        Request::Pip(request) => request.authorized(renderer),
         Request::Dock(request) => request.authorized(renderer),
         Request::Window(request) => request.authorized(renderer),
+        Request::Display => renderer == "main" || pip::owns(renderer),
         Request::Visible {
             visible,
-            target: ViewTarget::Detached,
+            target: ViewTarget::Auxiliary,
             ..
-        } => window::owns(renderer) || (!visible && renderer == "main"),
+        } => window::owns(renderer) || pip::owns(renderer) || (!visible && renderer == "main"),
         _ => renderer == "main",
     };
     if !authorized {
         return reply.send(Err("Browser IPC is unavailable in this window.".into()));
     }
     let result = match request {
+        Request::Pip(request) => pip::dispatch(&app, request),
         Request::Dock(request) => dock::dispatch(&app, &ob, request),
         Request::Window(request) => window::dispatch(&app, request),
         Request::Open {
@@ -460,13 +509,17 @@ fn dispatch(app: AppHandle, ob: Arc<Ob>, request: Request, reply: Reply, rendere
         Request::Visible {
             visible,
             bounds,
-            target: ViewTarget::Detached,
+            target: ViewTarget::Auxiliary,
         } => {
             if renderer == "main" {
                 // Older renderers send a hide request for the floating window when leaving PiP.
                 Ok(Value::Null)
             } else {
-                window::set_surface(visible, bounds);
+                if pip::owns(renderer) {
+                    pip::set_surface(visible, bounds);
+                } else {
+                    window::set_surface(visible, bounds);
+                }
                 sync_view().map(|()| Value::Null)
             }
         }
@@ -479,10 +532,9 @@ fn dispatch(app: AppHandle, ob: Arc<Ob>, request: Request, reply: Reply, rendere
                 let next = bounds.or(browser.bounds);
                 let changed = browser.visible != visible || browser.bounds != next;
                 let restore_focus = (!visible || !next.is_some_and(Bounds::has_area))
-                    && browser
-                        .tabs
-                        .iter()
-                        .any(|tab| tab.visible.get() && tab.focused.get() && !tab.detached.get());
+                    && browser.tabs.iter().any(|tab| {
+                        tab.visible.get() && tab.focused.get() && tab.host.get() == NativeHost::Main
+                    });
                 browser.visible = visible;
                 browser.bounds = next;
                 (changed, restore_focus)
@@ -534,10 +586,12 @@ pub fn close_all() {
     dock::shutdown();
     drop(BROWSER.take());
     window::shutdown();
+    pip::shutdown();
 }
 
 pub fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     window::on_event(window, event);
+    pip::on_event(window, event);
     dock::on_event(window, event);
 }
 
@@ -548,6 +602,7 @@ pub fn main_page_loading(app: &AppHandle) {
         browser.bounds = None;
     });
     window::main_page_loading(app);
+    pip::main_page_loading(app);
     let _ = sync_view();
 }
 
@@ -555,8 +610,9 @@ pub fn main_visibility_changed() {
     dock::refresh();
 }
 
-pub fn dock_page_loading(renderer: &str) {
+pub fn secondary_page_loading(renderer: &str) {
     dock::page_loading(renderer);
+    pip::page_loading(renderer);
 }
 
 pub fn dock_preference_changed(app: &AppHandle, channel: &str, value: &Value) {
@@ -650,7 +706,9 @@ fn display() -> Value {
 }
 
 fn emit(ob: &Ob) {
-    ob.emit_channel(DISPLAY_EVENT, display());
+    let state = display();
+    pip::emit_renderer(DISPLAY_EVENT, &state);
+    ob.emit_channel(DISPLAY_EVENT, state);
 }
 
 fn focus_main_renderer(app: &AppHandle) {
@@ -672,7 +730,7 @@ fn sync_view() -> Result<(), String> {
 }
 
 fn main_page() -> Option<Bounds> {
-    if window::is_open() {
+    if NativeHost::active() != NativeHost::Main {
         return None;
     }
     BROWSER.with_borrow(|browser| {
@@ -682,28 +740,17 @@ fn main_page() -> Option<Bounds> {
                 && browser.tabs.iter().any(|tab| {
                     Some(&tab.id) == browser.active.as_ref()
                         && tab.visible.get()
-                        && !tab.detached.get()
+                        && tab.host.get() == NativeHost::Main
                 })
         })
     })
 }
 
 fn sync_native_view() -> Result<(), String> {
-    let (tabs, active, main_bounds) = BROWSER.with_borrow(|browser| {
-        (
-            browser.tabs.clone(),
-            browser.active.clone(),
-            browser
-                .bounds
-                .filter(|bounds| browser.visible && bounds.has_area()),
-        )
-    });
-    let detached = window::is_open();
-    let bounds = if detached {
-        window::surface()
-    } else {
-        main_bounds
-    };
+    let (tabs, active) =
+        BROWSER.with_borrow(|browser| (browser.tabs.clone(), browser.active.clone()));
+    let host = NativeHost::active();
+    let bounds = host.bounds();
     for tab in tabs
         .iter()
         .filter(|tab| Some(&tab.id) != active.as_ref() || bounds.is_none())
@@ -723,23 +770,14 @@ fn sync_native_view() -> Result<(), String> {
         let tab = find(&active)?;
         tab.ensure_view()?;
         // Creating a WebView can process another request on the UI thread.
-        if window::is_open() != detached
-            || (detached && window::surface() != Some(bounds))
-            || !BROWSER.with_borrow(|browser| {
-                browser.active.as_ref() == Some(&active)
-                    && (detached || (browser.visible && browser.bounds == Some(bounds)))
-            })
+        if NativeHost::active() != host
+            || host.bounds() != Some(bounds)
+            || !BROWSER.with_borrow(|browser| browser.active.as_ref() == Some(&active))
         {
             return Ok(());
         }
-        if detached != tab.detached.get() {
-            if detached {
-                let parent = window::hwnd()?;
-                tab.reparent(parent, true)?;
-            } else {
-                let parent = main_hwnd(&tab.app)?;
-                tab.reparent(parent, false)?;
-            }
+        if host != tab.host.get() {
+            tab.reparent(host.hwnd(&tab.app)?, host)?;
         }
         tab.wake();
         use wry::dpi::{LogicalPosition, LogicalSize};
@@ -772,25 +810,25 @@ fn main_hwnd(app: &AppHandle) -> Result<isize, String> {
         .map_err(|error| error.to_string())
 }
 
-fn release_detached(app: &AppHandle) -> Result<(), String> {
+fn release_host(app: &AppHandle, host: NativeHost) -> Result<(), String> {
     let tabs = BROWSER.with_borrow(|browser| browser.tabs.clone());
-    if !tabs.iter().any(|tab| tab.detached.get()) {
+    if !tabs.iter().any(|tab| tab.host.get() == host) {
         return Ok(());
     }
     let parent = main_hwnd(app)?;
-    for tab in tabs.iter().filter(|tab| tab.detached.get()) {
-        tab.reparent(parent, false)?;
+    for tab in tabs.iter().filter(|tab| tab.host.get() == host) {
+        tab.reparent(parent, NativeHost::Main)?;
     }
     Ok(())
 }
 
-fn forget_destroyed_views() {
+fn forget_destroyed_views(host: NativeHost) {
     let tabs = BROWSER.with_borrow(|browser| browser.tabs.clone());
-    for tab in tabs.iter().filter(|tab| tab.detached.get()) {
+    for tab in tabs.iter().filter(|tab| tab.host.get() == host) {
         let url = tab.url();
         tab.initial_url.replace(url);
         let page = tab.page.take();
-        let error = "The detached browser window closed.";
+        let error = "The browser window closed.";
         if let Some(current) = page.current {
             current.reply.send(Err(error.into()));
         }
@@ -799,7 +837,7 @@ fn forget_destroyed_views() {
         }
         tab.visible.set(false);
         tab.focused.set(false);
-        tab.detached.set(false);
+        tab.host.set(NativeHost::Main);
         tab.pending_restore.set(true);
         drop(tab.view.take());
     }
@@ -1082,7 +1120,7 @@ impl Tab {
             visible: Cell::new(false),
             focused: Cell::new(false),
             focus_on_visible: Cell::new(focus),
-            detached: Cell::new(false),
+            host: Cell::new(NativeHost::Main),
             pending_restore: Cell::new(restore),
             creating_view: Cell::new(false),
             closed: Cell::new(false),
@@ -1096,17 +1134,40 @@ impl Tab {
             .expect("browser tab has a WebView")
     }
 
-    fn reparent(&self, parent: isize, detached: bool) -> Result<(), String> {
+    fn reparent(&self, parent: isize, host: NativeHost) -> Result<(), String> {
         if self.visible.get() {
             self.view()
                 .set_visible(false)
                 .map_err(|error| error.to_string())?;
             self.visible.set(false);
         }
-        self.view()
-            .reparent(parent)
-            .map_err(|error| error.to_string())?;
-        self.detached.set(detached);
+        let view = self.view();
+        view.reparent(parent).map_err(|error| error.to_string())?;
+        let previous = self.host.replace(host);
+        if host == NativeHost::Pip || previous == NativeHost::Pip {
+            // SetParent moves the child. Keep the page above the host renderer without taking focus.
+            use windows_sys::Win32::UI::WindowsAndMessaging::{
+                HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SetWindowPos,
+            };
+            let mut child = Default::default();
+            unsafe {
+                view.controller()
+                    .ParentWindow(&mut child)
+                    .map_err(|error| error.to_string())?;
+                if SetWindowPos(
+                    child.0,
+                    HWND_TOP,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER,
+                ) == 0
+                {
+                    return Err(std::io::Error::last_os_error().to_string());
+                }
+            }
+        }
         Ok(())
     }
 

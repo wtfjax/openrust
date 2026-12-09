@@ -3,7 +3,7 @@
 Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 (`packages/contracts/src/ipc-endpoints.ts`) que o backend em Rust responde. A contagem é estática e exclui os canais marcados como parciais no código.
 
-**431 de 1004 canais (43%).**
+**435 de 1004 canais (43%).**
 
 | Área | Em Rust | Faltam |
 |---|---:|---:|
@@ -16,11 +16,11 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 | `app` | 49 | 25 |
 | `email` | 2 | 25 |
 | `host` | 3 | 18 |
-| `browser` | 21 | 18 |
 | `vault` | 0 | 17 |
 | `host-admin` | 38 | 16 |
 | `near-wallet` | 1 | 15 |
 | `github-connector` | 1 | 14 |
+| `browser` | 25 | 14 |
 | `agent-dock` | 1 | 12 |
 | `dynamic-island` | 4 | 11 |
 | `onepassword-connector` | 1 | 11 |
@@ -399,27 +399,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `host:set-remote-control-policy`
 - `host:stop-remote-control`
 
-### browser
-
-- `browser:take-control`
-- `browser:release-control`
-- `browser:answer-permission`
-- `browser:teach-start`
-- `browser:teach-stop`
-- `browser:set-visible` · parcial: painel e janela destacada no Windows; PiP flutuante pendente
-- `browser:start-live-view`
-- `browser:stop-live-view`
-- `browser:live-view-event`
-- `browser:picture-in-picture-open`
-- `browser:picture-in-picture-dock`
-- `browser:picture-in-picture-hide`
-- `browser:picture-in-picture-event`
-- `browser:local-sign-in-open`
-- `browser:local-sign-in-finish`
-- `browser:http-sign-in-answer`
-- `browser:element-notes-change`
-- `browser:element-notes-take`
-
 ### vault
 
 - `vault:list`
@@ -493,6 +472,23 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `github-connector:host-repositories`
 - `github-connector:host-open-verification`
 - `github-connector:host-open-install`
+
+### browser
+
+- `browser:take-control`
+- `browser:release-control`
+- `browser:answer-permission`
+- `browser:teach-start`
+- `browser:teach-stop`
+- `browser:start-live-view`
+- `browser:stop-live-view`
+- `browser:live-view-event`
+- `browser:picture-in-picture-open` · parcial: janela flutuante para a aba WebView2 local; transmissão remota pendente
+- `browser:local-sign-in-open`
+- `browser:local-sign-in-finish`
+- `browser:http-sign-in-answer`
+- `browser:element-notes-change`
+- `browser:element-notes-take`
 
 ### agent-dock
 

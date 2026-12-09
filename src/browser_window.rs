@@ -1,7 +1,8 @@
 //! The trusted detached renderer controls browser chrome. Site content keeps its existing Wry view.
 
 use super::{
-    BROWSER_COORDINATE_MAX, BROWSER_DIMENSION_MAX, Bounds, release_detached, required, sync_view,
+    BROWSER_COORDINATE_MAX, BROWSER_DIMENSION_MAX, Bounds, NativeHost, pip, release_host, required,
+    sync_view,
 };
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -260,11 +261,11 @@ pub(super) fn emit_to(
     .map_err(|error| error.to_string())
 }
 
-fn bounds_value(bounds: Bounds) -> Value {
+pub(super) fn bounds_value(bounds: Bounds) -> Value {
     json!({"x": bounds.x, "y": bounds.y, "width": bounds.width, "height": bounds.height})
 }
 
-fn read_bounds(window: &WebviewWindow) -> tauri::Result<Bounds> {
+pub(super) fn read_bounds(window: &WebviewWindow) -> tauri::Result<Bounds> {
     let scale = window.scale_factor()?;
     let position = window.outer_position()?.to_logical::<f64>(scale);
     let size = window.outer_size()?.to_logical::<f64>(scale);
@@ -291,7 +292,7 @@ fn open(app: &AppHandle, saved: Option<Bounds>) -> Result<Bounds, String> {
     if STATE.with_borrow_mut(|state| std::mem::replace(&mut state.creating, true)) {
         return Err("The browser window is starting. Try again.".into());
     }
-    let result = create(app, saved);
+    let result = pip::close_for_switch(app).and_then(|()| create(app, saved));
     STATE.with_borrow_mut(|state| state.creating = false);
     result
 }
@@ -339,7 +340,11 @@ fn create(app: &AppHandle, saved: Option<Bounds>) -> Result<Bounds, String> {
     Ok(actual)
 }
 
-fn apply_placement(window: &WebviewWindow, bounds: Bounds, scale: f64) -> tauri::Result<()> {
+pub(super) fn apply_placement(
+    window: &WebviewWindow,
+    bounds: Bounds,
+    scale: f64,
+) -> tauri::Result<()> {
     window.set_position(PhysicalPosition::new(
         (bounds.x * scale).round() as i32,
         (bounds.y * scale).round() as i32,
@@ -353,8 +358,8 @@ fn apply_placement(window: &WebviewWindow, bounds: Bounds, scale: f64) -> tauri:
     window.set_size(PhysicalSize::new(width, height))
 }
 
-fn placement(main: &WebviewWindow, saved: Option<Bounds>) -> tauri::Result<(Bounds, f64)> {
-    let areas = main
+pub(super) fn work_areas(main: &WebviewWindow) -> tauri::Result<Vec<(Bounds, f64)>> {
+    Ok(main
         .available_monitors()?
         .into_iter()
         .map(|monitor| {
@@ -372,7 +377,11 @@ fn placement(main: &WebviewWindow, saved: Option<Bounds>) -> tauri::Result<(Boun
                 scale,
             )
         })
-        .collect::<Vec<_>>();
+        .collect())
+}
+
+fn placement(main: &WebviewWindow, saved: Option<Bounds>) -> tauri::Result<(Bounds, f64)> {
+    let areas = work_areas(main)?;
     if let Some(saved) = saved {
         if let Some((area, scale)) = areas.iter().find(|(area, _)| intersects(saved, *area)) {
             let width = saved.width.max(MIN_WIDTH).min(area.width);
@@ -420,7 +429,7 @@ fn placement(main: &WebviewWindow, saved: Option<Bounds>) -> tauri::Result<(Boun
     ))
 }
 
-fn intersects(a: Bounds, b: Bounds) -> bool {
+pub(super) fn intersects(a: Bounds, b: Bounds) -> bool {
     a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
 }
 
@@ -437,7 +446,7 @@ fn close(app: &AppHandle, reason: Option<&str>) -> Result<(), String> {
         return Ok(());
     };
     // Keep the host alive until every native child is safely back in the main window.
-    if let Err(error) = release_detached(app) {
+    if let Err(error) = release_host(app, NativeHost::Detached) {
         let _ = sync_view();
         return Err(error);
     }
@@ -457,6 +466,13 @@ fn close(app: &AppHandle, reason: Option<&str>) -> Result<(), String> {
         emit_to(app, "main", WINDOW_EVENT, json!({"type": reason}))?;
     }
     sync_view()
+}
+
+pub(super) fn close_for_switch(app: &AppHandle) -> Result<(), String> {
+    if STATE.with_borrow(|state| state.creating) {
+        return Err("The detached browser window is starting. Try again.".into());
+    }
+    close(app, None)
 }
 
 pub(super) fn main_page_loading(app: &AppHandle) {
@@ -482,7 +498,7 @@ pub(super) fn on_event(window: &tauri::Window, event: &WindowEvent) {
         }
         WindowEvent::Destroyed => {
             forget_window();
-            super::forget_destroyed_views();
+            super::forget_destroyed_views(NativeHost::Detached);
             let _ = emit_to(app, "main", WINDOW_EVENT, json!({"type": "hide"}));
         }
         WindowEvent::Moved(_) | WindowEvent::Resized(_) => {

@@ -20,6 +20,7 @@ const ordered = new Map([
   "browser:window-model-publish",
   "browser-dock:publish-presentation",
   "browser-dock:perform-action",
+  "browser:picture-in-picture",
 ].map((channel) => [channel, Promise.resolve()] as const));
 
 function deliver({ payload }: { payload: BackendEvent }) {
@@ -37,7 +38,7 @@ function deliver({ payload }: { payload: BackendEvent }) {
 }
 
 const webview = getCurrentWebview();
-const browserHelper = /^(browser-window|browser-dock)-/.test(webview.label);
+const browserHelper = /^(browser-window|browser-dock|browser-pip)-/.test(webview.label);
 if (/^(chat|email|dashboard)-/.test(webview.label)) {
   // WebView2 can close the child view without closing its native window.
   window.close = () => {
@@ -111,10 +112,12 @@ function invokeBackend(channel: string, args: unknown[]): Promise<unknown> {
       throw new Error("Invalid browser dock frame.");
     return invoke("openbot_ipc", { channel, args: args.map(encodeBytes) });
   };
-  const previous = ordered.get(channel);
+  const queue = channel === "browser:picture-in-picture-open" || channel === "browser:picture-in-picture-close"
+    ? "browser:picture-in-picture" : channel;
+  const previous = ordered.get(queue);
   if (previous) {
     const request = previous.then(send);
-    ordered.set(channel, request.then(() => {}, () => {}));
+    ordered.set(queue, request.then(() => {}, () => {}));
     return request;
   }
   const agentId = (args[0] as { agentId?: unknown } | null | undefined)?.agentId;

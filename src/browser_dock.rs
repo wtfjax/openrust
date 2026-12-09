@@ -145,6 +145,7 @@ impl Request {
     pub(super) fn authorized(&self, sender: &str) -> bool {
         match self {
             Self::Publish(_) => sender == "main",
+            Self::Preference(_) => owns(sender) || super::pip::owns(sender),
             _ => owns(sender),
         }
     }
@@ -155,19 +156,25 @@ pub(super) fn parse(
     input: &Value,
     secondary: bool,
 ) -> Option<Result<Request, String>> {
-    let preference = |preference| Some(Ok(Request::Preference(preference)));
     Some(match channel {
         "browser-dock:publish-presentation" => presentation(input).map(Request::Publish),
         "browser-dock:get-presentation" => Ok(Request::Get),
         // coverage-partial: browser-dock:set-frame — dimensões e âncora; vidro nativo e atraso para recolher pendentes
         "browser-dock:set-frame" => Frame::parse(input).map(Request::Frame),
         "browser-dock:perform-action" => action(input).map(Request::Perform),
-        "app:get-language-preference" if secondary => return preference(Preference::Language),
-        "app:get-appearance-preference" if secondary => return preference(Preference::Appearance),
-        "app:get-logo-color-preference" if secondary => return preference(Preference::Logo),
-        "app:get-info" if secondary => return preference(Preference::AppInfo),
+        _ if secondary => return preference_request(channel).map(Ok),
         _ => return None,
     })
+}
+
+pub(super) fn preference_request(channel: &str) -> Option<Request> {
+    Some(Request::Preference(match channel {
+        "app:get-language-preference" => Preference::Language,
+        "app:get-appearance-preference" => Preference::Appearance,
+        "app:get-logo-color-preference" => Preference::Logo,
+        "app:get-info" => Preference::AppInfo,
+        _ => return None,
+    }))
 }
 
 fn presentation(value: &Value) -> Result<Value, String> {
@@ -629,6 +636,7 @@ pub(super) fn preference_changed(app: &AppHandle, channel: &str, value: &Value) 
         let channel = channel.to_owned();
         let value = value.clone();
         let _ = app.run_on_main_thread(move || {
+            super::pip::emit_renderer(&channel, &value);
             if let Some(window) = current() {
                 let _ = window::emit_renderer(&window, &channel, value);
             }

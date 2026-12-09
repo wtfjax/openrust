@@ -151,6 +151,7 @@ export default defineConfig({
     alias: [
       { find: /^electron$/, replacement: resolve(ui, "electron-shim.ts") },
       { find: /^@openbot-preload$/, replacement: resolve(__dirname, "src/preload/index.ts") },
+      { find: /^@openrust-browser-pip-style$/, replacement: resolve(ui, "browser-pip.css") },
       { find: /^@openbot-browser-dock-contract$/, replacement: resolve(__dirname, "packages/contracts/src/ipc-browser-dock.ts") },
       { find: /^@openbot-mock$/, replacement: resolve(__dirname, "src/renderer/src/preview/mock-openbot.ts") },
       { find: /^@openbot-renderer$/, replacement: resolve(__dirname, "src/renderer/src/index.tsx") },
@@ -171,6 +172,7 @@ export default defineConfig({
       input: {
         index: resolve(__dirname, "src/renderer/index.html"),
         browserWindow: resolve(__dirname, "src/renderer/browser-window.html"),
+        browserPip: resolve(__dirname, "src/renderer/browser-pip.html"),
         helper: resolve(__dirname, "src/renderer/helper.html"),
       },
       // Keep main, detached browser and compositor entries isolated at startup.

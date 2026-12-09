@@ -327,7 +327,7 @@ fn main() {
                 if webview.label() == "main" {
                     browser_runtime::main_page_loading(webview.app_handle());
                 } else {
-                    browser_runtime::dock_page_loading(webview.label());
+                    browser_runtime::secondary_page_loading(webview.label());
                 }
             }
         })

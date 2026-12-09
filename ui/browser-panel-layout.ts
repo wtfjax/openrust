@@ -48,7 +48,62 @@ export function browserPanelLayout() {
           '      onSurface={full() ? setBrowserSurfaceElement : setPaneSurface}\n' +
           '      inlineNativeDock={full() && !props.runtime && props.server?.kind === "local"}',
         );
-        code = replace(code, 'canEnterPip={browserCanDetach()}', 'canEnterPip={props.server?.kind === "remote" && browserCanDetach()}');
+        code = replace(code, 'canEnterPip={browserCanDetach()}', 'canEnterPip={props.server?.kind === "local" && navigator.userAgent.includes("Windows") && browserCanDetach()}');
+        return { code, map: null };
+      }
+      if (path.endsWith("/src/renderer/src/features/browser/browser-pip.tsx")) {
+        const source = input.replaceAll("\r\n", "\n");
+        const code = replace(
+          source,
+          '    <aside class="browser-pip-window" aria-label={t("browser.pip.window")}>',
+          '    <aside class="browser-pip-window openrust-browser-pip" aria-label={t("browser.pip.window")}>\n' +
+          '      <BrowserPictureInPictureControls />',
+        );
+        return {
+          code: 'import "@openbot-preload";\n' +
+            'import "@openrust-browser-pip-style";\n' +
+            'import { BrowserPictureInPictureControls } from "./browser-pip-controls";\n' + code,
+          map: null,
+        };
+      }
+      if (path.endsWith("/src/renderer/src/features/browser/browser-pip-controls.tsx")) {
+        const source = input.replaceAll("\r\n", "\n");
+        const entry = source.indexOf('const root = document.getElementById("root");');
+        if (entry === -1) throw new Error("OpenRust browser panel: missing PiP controls entry");
+        let code = source.slice(0, entry);
+        code = replace(code, 'import { render } from "@solidjs/web";', 'import { invoke } from "@tauri-apps/api/core";');
+        code = replace(code, 'import { I18nProvider } from "../../i18n-context";\n', "");
+        code = replace(code, 'import { syncAppearance } from "../../appearance-choice";\n', "");
+        code = replace(code, "function BrowserPictureInPictureControls()", "export function BrowserPictureInPictureControls()");
+        code = replace(
+          code,
+          '<div class="browser-pip-hover-controls" role="toolbar" aria-label={t("browser.pip.controls")}>',
+          '<div class="browser-pip-hover-controls" role="toolbar" aria-label={t("browser.pip.controls")}\n' +
+          '  onMouseDown={(event) => {\n' +
+          '    if (event.button === 0 && event.target === event.currentTarget) {\n' +
+          '      void invoke("openbot_ipc", { channel: "openrust:browser-pip-drag", args: [] }).catch(() => undefined);\n' +
+          '    }\n' +
+          '  }}>',
+        );
+        return { code, map: null };
+      }
+      if (path.endsWith("/src/renderer/src/features/conversation/conversation-scope.ts")) {
+        const source = input.replaceAll("\r\n", "\n");
+        let code = replace(
+          source,
+          '({ open, browserEnabled }) => {\n      if (!browserEnabled) return;',
+          '({ agentId, open, browserEnabled }) => {\n      if (!browserEnabled) return;',
+        );
+        code = replace(
+          code,
+          '.then(saveBrowserPipBounds);',
+          '.then(saveBrowserPipBounds)\n' +
+          '        .catch((error: unknown) => {\n' +
+          '          if (agentId !== props.agent?.id || !browserPipOpen()) return;\n' +
+          '          setActiveRightPanel("browser-expanded");\n' +
+          '          setScopedComposerError(currentText().t("browser.window.openFailed"), undefined, error);\n' +
+          '        });',
+        );
         return { code, map: null };
       }
       if (path.endsWith("/src/renderer/src/features/browser/browser-window.tsx") || path.endsWith("/src/renderer/src/helper.tsx")) {

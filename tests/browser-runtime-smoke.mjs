@@ -36,7 +36,7 @@ const server = http.createServer((request, response) => {
     }
     if (location.pathname === '/first') {
       const documentId = crypto.randomUUID();
-      const viewport = () => fetch('/viewport?width=' + innerWidth + '&height=' + innerHeight + '&document=' + documentId);
+      const viewport = () => fetch('/viewport?width=' + innerWidth + '&height=' + innerHeight + '&document=' + documentId + '&cookie=' + encodeURIComponent(document.cookie), { cache: 'no-store' });
       addEventListener('resize', viewport);
       viewport();
     }
@@ -317,6 +317,57 @@ try {
   await connectTarget(isDetached, "the reopened detached renderer");
   await browser("window-close");
   await until(async () => !(await listTargets()).some(({ url }) => isDetached(url)), "the detached window to close on request");
+
+  const isPip = (url) => /tauri\.localhost\/browser-pip\.html$/.test(url);
+  await evaluate(`window.pipEvents = [];
+    window.openbot.browser.onPictureInPictureEvent(event => window.pipEvents.push(event)); true`);
+  await assert.rejects(browser("picture-in-picture-dock"), /unavailable/);
+  await assert.rejects(browser("picture-in-picture-open", { x: 20, y: 20, width: "420", height: 300 }), /Invalid browser bound: width/);
+  const beforePip = hits.length;
+  const pipBounds = await browser("picture-in-picture-open", { x: 40, y: 50, width: 420, height: 300 });
+  assert(pipBounds.width >= 300 && pipBounds.height >= 220);
+  assert.deepEqual(await browser("picture-in-picture-open"), pipBounds);
+  const pip = await connectTarget(isPip, "the floating browser renderer");
+  await until(() => pip("Boolean(window.openbot?.browser?.getDisplayState) && document.querySelectorAll('.browser-pip-hover-controls button').length === 2"), "the floating browser controls");
+  assert.equal(await pip("window.openbot.browser.getDisplayState().then(state => state.activeTabId)"), first.id);
+  await assert.rejects(invokeIn(pip, "browser:set-visible", { visible: true, target: "main", bounds: sidebar }), /unavailable/);
+  await assert.rejects(invokeIn(pip, "browser:window-model-get"), /unavailable/);
+  await assert.rejects(invokeIn(pip, "browser-dock:get-presentation"), /unavailable/);
+  await assert.rejects(invokeIn(pip, "agent:list", { serverId: "local", payload: null }), /unavailable/);
+  const floatingPage = await until(async () => {
+    const { width, height } = (await getFirst()).environment.viewport;
+    return width < sidebar.width && height < sidebar.height && viewportHit(beforePip, width, height);
+  }, "the floating window's native page bounds");
+  assert.equal(floatingPage.get("document"), inlinePage.get("document"));
+  assert.equal(floatingPage.get("cookie"), "session=shared");
+  assert(await pip("document.querySelector('.browser-pip-surface').getBoundingClientRect().top >= 30"));
+
+  await pip("window.pipTabs = []; window.openbot.browser.onDisplayState(state => window.pipTabs.push(state.activeTabId)); true");
+  await browser("activate", second.id);
+  await until(() => pip(`window.pipTabs.includes(${JSON.stringify(second.id)})`), "the floating renderer's display-state event");
+  await browser("activate", first.id);
+  const beforePipDock = hits.length;
+  await pip("setTimeout(() => void window.openbot.browser.dockPictureInPicture(), 50); true");
+  await until(() => evaluate("window.pipEvents.some(event => event.type === 'dock')"), "the floating renderer's dock event");
+  await until(async () => !(await listTargets()).some(({ url }) => isPip(url)), "the floating renderer to close after docking");
+  const returnedPage = await until(() => viewportHit(beforePipDock, sidebar.width, sidebar.height), "the restored main browser viewport");
+  assert.equal(returnedPage.get("document"), inlinePage.get("document"));
+  assert.equal(hits.filter(({ pathname }) => pathname === "/first").length, 1);
+
+  await browser("picture-in-picture-open", pipBounds);
+  const reopenedPip = await connectTarget(isPip, "the reopened floating browser renderer");
+  await until(() => reopenedPip("Boolean(window.openbot?.browser?.hidePictureInPicture)"), "the floating close control");
+  await reopenedPip("setTimeout(() => void window.openbot.browser.hidePictureInPicture(), 50); true");
+  await until(() => evaluate("window.pipEvents.some(event => event.type === 'hide')"), "the floating renderer's hide event");
+  await until(async () => !(await listTargets()).some(({ url }) => isPip(url)), "the hidden floating renderer to close");
+
+  await browser("window-open", windowBounds);
+  await connectTarget(isDetached, "the detached renderer before switching to PiP");
+  await browser("picture-in-picture-open", pipBounds);
+  await until(async () => !(await listTargets()).some(({ url }) => isDetached(url)), "the detached renderer to close when entering PiP");
+  await connectTarget(isPip, "the floating renderer before closing from the main window");
+  await browser("picture-in-picture-close");
+  await until(async () => !(await listTargets()).some(({ url }) => isPip(url)), "the floating renderer to close on request");
   await browser("set-visible", { visible: false });
 
   const navigate = (target) => browser("navigate", { tabId: first.id, ...target });

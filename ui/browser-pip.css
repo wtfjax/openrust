@@ -1,0 +1,18 @@
+.openrust-browser-pip {
+  display: flex;
+  flex-direction: column;
+}
+
+.openrust-browser-pip > .browser-pip-hover-controls {
+  box-sizing: border-box;
+  flex: 0 0 30px;
+  height: 30px;
+  opacity: 1;
+  cursor: move;
+}
+
+.openrust-browser-pip > .browser-pip-surface {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+}
