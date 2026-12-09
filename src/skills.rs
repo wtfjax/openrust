@@ -952,29 +952,60 @@ fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
 }
 
 fn choose_package(backend: &crate::ipc::Backend) -> Result<Value, String> {
+    use rfd::{FileDialog, MessageButtons, MessageDialog, MessageDialogResult};
+
     let pt = crate::tray::portuguese_in(&backend.store);
-    let mut dialog = rfd::FileDialog::new()
-        .set_title(if pt {
-            "Escolha um ZIP de habilidade"
-        } else {
-            "Choose a skill ZIP"
-        })
-        .add_filter(
-            if pt {
-                "Pacotes de habilidades"
-            } else {
-                "Skill packages"
-            },
-            &["zip"],
-        );
-    if let Some(window) = backend
+    let parent = backend
         .app
         .get()
-        .and_then(|app| app.get_webview_window("main"))
-    {
-        dialog = dialog.set_parent(&window);
+        .and_then(|app| app.get_webview_window("main"));
+    let (title, folder, zip, cancel) = if pt {
+        (
+            "Escolha uma pasta de habilidade ou um ZIP",
+            "Pasta",
+            "Arquivo ZIP",
+            "Cancelar",
+        )
+    } else {
+        (
+            "Choose a skill folder or ZIP",
+            "Folder",
+            "ZIP file",
+            "Cancel",
+        )
+    };
+    let mut format =
+        MessageDialog::new()
+            .set_title(title)
+            .set_buttons(MessageButtons::YesNoCancelCustom(
+                folder.into(),
+                zip.into(),
+                cancel.into(),
+            ));
+    if let Some(window) = &parent {
+        format = format.set_parent(window);
     }
-    local::preview_package(dialog.pick_file().as_deref())
+    local::preview_package(|| {
+        let choice = format.show();
+        let mut picker = FileDialog::new();
+        if let Some(window) = &parent {
+            picker = picker.set_parent(window);
+        }
+        match choice {
+            MessageDialogResult::Custom(label) if label == folder => picker.pick_folder(),
+            MessageDialogResult::Custom(label) if label == zip => picker
+                .add_filter(
+                    if pt {
+                        "Pacotes de habilidades"
+                    } else {
+                        "Skill packages"
+                    },
+                    &["zip"],
+                )
+                .pick_file(),
+            _ => None,
+        }
+    })
 }
 
 pub fn handle(b: &crate::ipc::Backend, channel: &str, p: &Value) -> Option<Result<Value, String>> {
@@ -1013,7 +1044,7 @@ pub fn handle(b: &crate::ipc::Backend, channel: &str, p: &Value) -> Option<Resul
                     p["enabled"].as_bool() == Some(true),
                 )
             }),
-        // coverage-partial: skills:choose-package — prévia local de ZIP; seleção de pasta e publicação no catálogo pendentes
+        // coverage-partial: skills:choose-package — prévia local de pasta e ZIP; publicação no catálogo pendente
         "skills:choose-package" => choose_package(b),
         "skills:local-create" | "skills:local-revise" | "skills:local-install" => {
             local::request(b, channel, p)

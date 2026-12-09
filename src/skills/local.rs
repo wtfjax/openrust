@@ -263,26 +263,22 @@ pub(super) fn unpack(bytes: &[u8]) -> Result<Files, String> {
     Ok(files)
 }
 
-pub(super) fn preview_package(selected: Option<&Path>) -> Result<Value, String> {
-    let Some(path) = selected else {
+pub(super) fn preview_package(pick: impl FnOnce() -> Option<PathBuf>) -> Result<Value, String> {
+    let Some(path) = pick() else {
         return Ok(Value::Null);
     };
-    const UNREADABLE: &str = "The selected skill ZIP could not be read.";
-    let metadata = fs::symlink_metadata(path).map_err(|_| UNREADABLE)?;
-    if !metadata.is_file() || symlink(&metadata) {
-        return Err("Choose a regular skill ZIP file.".into());
+    let metadata =
+        fs::symlink_metadata(&path).map_err(|_| "The selected skill package could not be read.")?;
+    if symlink(&metadata) {
+        return Err(LINK.into());
     }
-    if metadata.len() > MAX_BYTES {
-        return Err(TOO_LARGE.into());
-    }
-    let mut bytes = Vec::new();
-    let file = File::open(path).map_err(|_| UNREADABLE)?;
-    if !file.metadata().map_err(|_| UNREADABLE)?.is_file() {
-        return Err("Choose a regular skill ZIP file.".into());
-    }
-    file.take(MAX_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| UNREADABLE)?;
+    let bytes = if metadata.is_dir() {
+        zip_files(&directory_files(&path)?)?
+    } else if metadata.is_file() {
+        read_zip(&path, &metadata)?
+    } else {
+        return Err("Choose a skill folder or ZIP file.".into());
+    };
     let files = unpack(&bytes)?;
     let document = document(&files)?;
     let mut names: Vec<_> = files.keys().collect();
@@ -298,7 +294,23 @@ pub(super) fn preview_package(selected: Option<&Path>) -> Result<Value, String> 
     }))
 }
 
-fn pack(root: &Path) -> Result<Vec<u8>, String> {
+fn read_zip(path: &Path, metadata: &Metadata) -> Result<Vec<u8>, String> {
+    const UNREADABLE: &str = "The selected skill ZIP could not be read.";
+    if metadata.len() > MAX_BYTES {
+        return Err(TOO_LARGE.into());
+    }
+    let file = File::open(path).map_err(|_| UNREADABLE)?;
+    if !file.metadata().map_err(|_| UNREADABLE)?.is_file() {
+        return Err("Choose a regular skill ZIP file.".into());
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| UNREADABLE)?;
+    Ok(bytes)
+}
+
+fn directory_files(root: &Path) -> Result<Files, String> {
     fn visit(dir: &Path, root: &Path, files: &mut Files, total: &mut u64) -> Result<(), String> {
         for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
             let entry = entry.map_err(|e| e.to_string())?;
@@ -362,16 +374,10 @@ fn pack(root: &Path) -> Result<Vec<u8>, String> {
 
     let mut files = Files::new();
     visit(root, root, &mut files, &mut 0)?;
-    quote_plain_metadata(
-        files
-            .get_mut("SKILL.md")
-            .ok_or("The package has no SKILL.md.")?,
-    )?;
-    document(&files)?;
-    pack_files(&files)
+    Ok(files)
 }
 
-fn pack_files(files: &Files) -> Result<Vec<u8>, String> {
+fn zip_files(files: &Files) -> Result<Vec<u8>, String> {
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     for (name, file) in files {
         let options = SimpleFileOptions::default()
@@ -380,7 +386,21 @@ fn pack_files(files: &Files) -> Result<Vec<u8>, String> {
         zip.start_file(name, options).map_err(|e| e.to_string())?;
         zip.write_all(&file.bytes).map_err(|e| e.to_string())?;
     }
-    let bytes = zip.finish().map_err(|e| e.to_string())?.into_inner();
+    Ok(zip.finish().map_err(|e| e.to_string())?.into_inner())
+}
+
+fn pack(root: &Path) -> Result<Vec<u8>, String> {
+    let mut files = directory_files(root)?;
+    quote_plain_metadata(
+        files
+            .get_mut("SKILL.md")
+            .ok_or("The package has no SKILL.md.")?,
+    )?;
+    pack_files(&files)
+}
+
+fn pack_files(files: &Files) -> Result<Vec<u8>, String> {
+    let bytes = zip_files(files)?;
     document(&unpack(&bytes)?)?;
     Ok(bytes)
 }
@@ -743,8 +763,8 @@ mod tests {
             zip.write_all(content.as_bytes()).unwrap();
         }
         let size = zip.finish().unwrap().metadata().unwrap().len();
-        assert_eq!(preview_package(None).unwrap(), Value::Null);
-        let preview = preview_package(Some(&path)).unwrap();
+        assert_eq!(preview_package(|| None).unwrap(), Value::Null);
+        let preview = preview_package(|| Some(path.clone())).unwrap();
         assert!(uuid::Uuid::parse_str(preview["draftId"].as_str().unwrap()).is_ok());
         assert_eq!(
             preview,
@@ -763,15 +783,18 @@ mod tests {
     #[test]
     fn rejects_over_limit_or_invalid_previews() {
         let fixture = Fixture::new();
-        assert!(preview_package(Some(&fixture.0)).is_err());
+        assert!(preview_package(|| Some(fixture.0.clone())).is_err());
         let path = fixture.0.join("selected.zip");
         File::create_new(&path)
             .unwrap()
             .set_len(MAX_BYTES + 1)
             .unwrap();
-        assert_eq!(preview_package(Some(&path)).unwrap_err(), TOO_LARGE);
+        assert_eq!(
+            preview_package(|| Some(path.clone())).unwrap_err(),
+            TOO_LARGE
+        );
         fs::write(&path, b"not a ZIP").unwrap();
-        assert!(preview_package(Some(&path)).is_err());
+        assert!(preview_package(|| Some(path.clone())).is_err());
 
         let mut zip = ZipWriter::new(File::create(&path).unwrap());
         zip.start_file("SKILL.md", SimpleFileOptions::default())
@@ -784,7 +807,7 @@ mod tests {
         }
         drop(zip.finish().unwrap());
         assert!(
-            preview_package(Some(&path))
+            preview_package(|| Some(path.clone()))
                 .unwrap_err()
                 .contains("200 entries")
         );
@@ -801,13 +824,109 @@ mod tests {
         }
         let compressed = zip.finish().unwrap().metadata().unwrap().len();
         assert!(compressed < MAX_BYTES);
-        assert_eq!(preview_package(Some(&path)).unwrap_err(), TOO_LARGE);
+        assert_eq!(
+            preview_package(|| Some(path.clone())).unwrap_err(),
+            TOO_LARGE
+        );
 
         let mut zip = ZipWriter::new(File::create(&path).unwrap());
         zip.start_file("package/../SKILL.md", SimpleFileOptions::default())
             .unwrap();
         drop(zip.finish().unwrap());
-        assert_eq!(preview_package(Some(&path)).unwrap_err(), UNSAFE);
+        assert_eq!(preview_package(|| Some(path)).unwrap_err(), UNSAFE);
+    }
+
+    #[test]
+    fn previews_selected_folder_and_equivalent_zip_with_the_same_contract() {
+        let fixture = Fixture::new();
+        let folder = fixture.0.join("workspace/draft");
+        let markup = "---\nname: Café Tools\ndescription: \"  Synthetic skill  \"\n---\nFixture instructions\n";
+        fs::write(folder.join("SKILL.md"), markup).unwrap();
+        for directory in [
+            "notes",
+            ".git",
+            "node_modules",
+            "notes/__pycache__",
+            ".ruff_cache",
+        ] {
+            fs::create_dir_all(folder.join(directory)).unwrap();
+            fs::write(folder.join(directory).join("asset.txt"), b"fixture").unwrap();
+        }
+        fs::write(folder.join(".DS_Store"), b"fixture").unwrap();
+        let mut selected_folder = preview_package(|| Some(folder.clone())).unwrap();
+        let bytes = zip_files(&directory_files(&folder).unwrap()).unwrap();
+        let archive = fixture.0.join("equivalent.zip");
+        fs::write(&archive, &bytes).unwrap();
+        let mut selected_zip = preview_package(|| Some(archive)).unwrap();
+        let folder_id = selected_folder
+            .as_object_mut()
+            .unwrap()
+            .remove("draftId")
+            .unwrap();
+        let zip_id = selected_zip
+            .as_object_mut()
+            .unwrap()
+            .remove("draftId")
+            .unwrap();
+        assert!(uuid::Uuid::parse_str(folder_id.as_str().unwrap()).is_ok());
+        assert_ne!(folder_id, zip_id);
+        assert_eq!(selected_folder, selected_zip);
+        assert_eq!(
+            selected_folder,
+            serde_json::json!({
+                "name": "Café Tools",
+                "description": "Synthetic skill",
+                "slug": "cafe-tools",
+                "files": ["SKILL.md", "notes/asset.txt"],
+                "size": bytes.len(),
+            })
+        );
+        assert_eq!(fs::read_to_string(folder.join("SKILL.md")).unwrap(), markup);
+        assert!(!fixture.library().exists());
+    }
+
+    #[test]
+    fn rejects_folder_previews_that_fail_the_package_limits() {
+        let fixture = Fixture::new();
+        let folder = fixture.0.join("workspace/draft");
+        let markdown = folder.join("SKILL.md");
+        assert!(preview_package(|| Some(folder.clone())).is_err());
+        fs::write(
+            &markdown,
+            "---\nname: Fixture\ndescription: Broken: metadata\n---\n",
+        )
+        .unwrap();
+        assert!(preview_package(|| Some(folder.clone())).is_err());
+        fs::write(&markdown, "---\nname: Fixture\ndescription: Sample\n---\n").unwrap();
+
+        let unsafe_path = folder.join(".env.local");
+        fs::write(&unsafe_path, b"fixture").unwrap();
+        assert_eq!(
+            preview_package(|| Some(folder.clone())).unwrap_err(),
+            UNSAFE
+        );
+        fs::remove_file(unsafe_path).unwrap();
+
+        let large = folder.join("large.txt");
+        File::create_new(&large)
+            .unwrap()
+            .set_len(MAX_BYTES + 1)
+            .unwrap();
+        assert_eq!(
+            preview_package(|| Some(folder.clone())).unwrap_err(),
+            TOO_LARGE
+        );
+        fs::remove_file(large).unwrap();
+
+        for index in 0..MAX_FILES {
+            File::create_new(folder.join(format!("asset-{index}.txt"))).unwrap();
+        }
+        assert!(
+            preview_package(|| Some(folder))
+                .unwrap_err()
+                .contains("200 files")
+        );
+        assert!(!fixture.library().exists());
     }
 
     #[test]
