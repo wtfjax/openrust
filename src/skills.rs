@@ -5,6 +5,7 @@
 //! a disabled skill moves to `.openbot/skills-disabled/<slug>`.
 
 mod local;
+pub(crate) mod submission;
 pub(crate) mod suggestion;
 pub(crate) use local::{
     check_paths as check_package_paths, safe_file as safe_package_path,
@@ -1013,7 +1014,7 @@ fn choose_package(backend: &crate::ipc::Backend) -> Result<Value, String> {
     if let Some(window) = &parent {
         format = format.set_parent(window);
     }
-    local::preview_package(|| {
+    backend.skill_package_drafts.choose(|| {
         let choice = format.show();
         let mut picker = FileDialog::new();
         if let Some(window) = &parent {
@@ -1074,6 +1075,8 @@ pub fn handle(b: &crate::ipc::Backend, channel: &str, p: &Value) -> Option<Resul
             }),
         // coverage-partial: skills:choose-package — prévia local de pasta e ZIP; publicação no catálogo pendente
         "skills:choose-package" => choose_package(b),
+        // coverage-partial: skills:submit — validação local do pacote e dos dados da revisão; envio autenticado pendente
+        "skills:submit" => b.skill_package_drafts.submit(p),
         "skills:local-create" | "skills:local-revise" | "skills:local-install" => {
             local::request(b, channel, p)
         }
@@ -1342,6 +1345,17 @@ pub mod library {
     }
 
     pub(crate) fn slugify(name: &str) -> String {
+        let slug = catalog_slug(name);
+        if slug.is_empty() {
+            return format!(
+                "skill-{:.12}",
+                format!("{:x}", Sha256::digest(name.trim().as_bytes()))
+            );
+        }
+        slug
+    }
+
+    pub(super) fn catalog_slug(name: &str) -> String {
         let lower = name.to_lowercase();
         let normalized =
             icu_normalizer::DecomposingNormalizerBorrowed::new_nfkd().normalize(&lower);
@@ -1357,12 +1371,6 @@ pub mod library {
             }
         }
         out.truncate(out.trim_end_matches('-').len().min(64));
-        if out.is_empty() {
-            out = format!(
-                "skill-{:.12}",
-                format!("{:x}", Sha256::digest(name.trim().as_bytes()))
-            );
-        }
         out
     }
 

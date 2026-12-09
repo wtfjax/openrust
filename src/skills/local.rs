@@ -264,35 +264,19 @@ pub(super) fn unpack(bytes: &[u8]) -> Result<Files, String> {
     Ok(files)
 }
 
-pub(super) fn preview_package(pick: impl FnOnce() -> Option<PathBuf>) -> Result<Value, String> {
-    let Some(path) = pick() else {
-        return Ok(Value::Null);
-    };
+pub(super) fn read_package(path: &Path) -> Result<Vec<u8>, String> {
     let metadata =
-        fs::symlink_metadata(&path).map_err(|_| "The selected skill package could not be read.")?;
+        fs::symlink_metadata(path).map_err(|_| "The selected skill package could not be read.")?;
     if symlink(&metadata) {
         return Err(LINK.into());
     }
-    let bytes = if metadata.is_dir() {
-        zip_files(&directory_files(&path)?)?
+    if metadata.is_dir() {
+        zip_files(&directory_files(path)?)
     } else if metadata.is_file() {
-        read_zip(&path, &metadata)?
+        read_zip(path, &metadata)
     } else {
-        return Err("Choose a skill folder or ZIP file.".into());
-    };
-    let files = unpack(&bytes)?;
-    let document = document(&files)?;
-    let mut names: Vec<_> = files.keys().collect();
-    names.sort_unstable_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
-    // The catalog submit channel is pending. Keep only the preview in this response.
-    Ok(serde_json::json!({
-        "draftId": uuid::Uuid::new_v4().to_string(),
-        "name": document.name,
-        "description": document.description,
-        "slug": library::slugify(&document.name),
-        "files": names,
-        "size": bytes.len(),
-    }))
+        Err("Choose a skill folder or ZIP file.".into())
+    }
 }
 
 fn read_zip(path: &Path, metadata: &Metadata) -> Result<Vec<u8>, String> {
@@ -712,6 +696,10 @@ pub(super) fn request(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn preview_package(pick: impl FnOnce() -> Option<PathBuf>) -> Result<Value, String> {
+        super::super::submission::Drafts::default().choose(pick)
+    }
 
     struct Fixture(PathBuf);
 

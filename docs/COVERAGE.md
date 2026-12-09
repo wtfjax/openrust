@@ -736,7 +736,7 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 ### skills
 
 - `skills:choose-package` · parcial: prévia local de pasta e ZIP; publicação no catálogo pendente
-- `skills:submit`
+- `skills:submit` · parcial: validação local do pacote e dos dados da revisão; envio autenticado pendente
 
 ### marketplace-agents
 
