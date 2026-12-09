@@ -44,7 +44,11 @@ mod dynamic_island;
 #[cfg(windows)]
 mod dynamic_island_actions;
 #[cfg(windows)]
+mod dynamic_island_input;
+#[cfg(windows)]
 mod dynamic_island_presentation;
+#[cfg(windows)]
+mod dynamic_island_windows_input;
 mod external_links;
 mod host_identity;
 mod host_settings;
@@ -338,6 +342,15 @@ fn main() {
             if load.event() == tauri::webview::PageLoadEvent::Started {
                 if webview.label() == "main" {
                     browser_runtime::main_page_loading(webview.app_handle());
+                } else if webview
+                    .label()
+                    .starts_with(dynamic_island_presentation::OVERLAY_PREFIX)
+                {
+                    dynamic_island::refresh_input(
+                        webview.app_handle(),
+                        webview.label(),
+                        dynamic_island_input::Change::Reset,
+                    );
                 } else {
                     browser_runtime::secondary_page_loading(webview.label());
                 }
@@ -346,6 +359,18 @@ fn main() {
         .on_window_event(|window, event| {
             #[cfg(windows)]
             browser_runtime::on_window_event(window, event);
+            #[cfg(windows)]
+            if window
+                .label()
+                .starts_with(dynamic_island_presentation::OVERLAY_PREFIX)
+                && matches!(event, tauri::WindowEvent::ScaleFactorChanged { .. })
+            {
+                dynamic_island::refresh_input(
+                    window.app_handle(),
+                    window.label(),
+                    dynamic_island_input::Change::Refresh,
+                );
+            }
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 let app = window.app_handle();
                 if let Some(backend) = app.try_state::<Arc<ipc::Backend>>() {

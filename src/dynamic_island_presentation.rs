@@ -1,3 +1,4 @@
+use crate::dynamic_island_input::InputState;
 use serde_json::{Value, json};
 
 pub(crate) const PUBLISH: &str = "dynamic-island:publish-presentation";
@@ -15,6 +16,7 @@ pub(crate) const PAGE: &str =
 pub(crate) struct Overlay {
     pub label: String,
     pub url: String,
+    pub input: InputState,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -328,6 +330,7 @@ mod tests {
             overlay: Some(Overlay {
                 label: label.into(),
                 url: helper.clone(),
+                input: InputState::default(),
             }),
             presentation: fixtures().remove(1),
             ..State::default()

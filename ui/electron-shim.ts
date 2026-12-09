@@ -22,7 +22,19 @@ const ordered = new Map([
   "browser-dock:perform-action",
   "browser:picture-in-picture",
   "dynamic-island:publish-presentation",
+  "dynamic-island:set-input-region",
 ].map((channel) => [channel, Promise.resolve()] as const));
+
+export function orderedIpcQueue(channel: string, islandHelper: boolean): string {
+  if (channel === "browser:picture-in-picture-open" || channel === "browser:picture-in-picture-close") {
+    return "browser:picture-in-picture";
+  }
+  if (channel === "dynamic-island:set-preference") return "dynamic-island:publish-presentation";
+  if (islandHelper && (channel === "dynamic-island:set-interactive" || channel === "dynamic-island:perform-action")) {
+    return "dynamic-island:set-input-region";
+  }
+  return channel;
+}
 
 function deliver({ payload }: { payload: BackendEvent }) {
   const set = listeners.get(payload.channel);
@@ -139,12 +151,7 @@ function invokeBackend(channel: string, args: unknown[]): Promise<unknown> {
       throw new Error("Invalid browser dock frame.");
     return invoke("openbot_ipc", { channel, args: args.map(encodeBytes) });
   };
-  let queue = channel;
-  if (channel === "browser:picture-in-picture-open" || channel === "browser:picture-in-picture-close") {
-    queue = "browser:picture-in-picture";
-  } else if (channel === "dynamic-island:set-preference") {
-    queue = "dynamic-island:publish-presentation";
-  }
+  const queue = orderedIpcQueue(channel, islandHelper);
   const previous = ordered.get(queue);
   if (previous) {
     const request = previous.then(send);

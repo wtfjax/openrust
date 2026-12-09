@@ -6,6 +6,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
 import { lazyLanguageCatalogs } from "./packages/i18n/src/vite-plugin";
 import { browserPanelLayout } from "../ui/browser-panel-layout";
+import { dynamicIslandShape } from "../ui/dynamic-island-shape";
 import { addInstalledCliLabels, patchInstalledCliSettings } from "../ui/installed-cli-settings";
 import { patchRemovableRuntimes } from "../ui/removable-runtimes";
 
@@ -147,6 +148,7 @@ export default defineConfig({
   plugins: [
     localServerIdentity(),
     browserPanelLayout(),
+    dynamicIslandShape(),
     installedCliSettings,
     removableRuntimes,
     solidPlugin({ performanceTracks: false, observe: false }),

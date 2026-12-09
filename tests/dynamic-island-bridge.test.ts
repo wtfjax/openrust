@@ -2,7 +2,7 @@ import { expect, mock, test } from "bun:test";
 
 test("the private overlay receives its event and keeps it over an older initial reply", async () => {
   const stale = Promise.withResolvers<unknown>();
-  const invoke = mock(() => stale.promise);
+  const invoke = mock((_command: string, _request: { channel: string; args: unknown[] }) => stale.promise);
   const listen = mock(() => Promise.resolve(() => {}));
   mock.module("@tauri-apps/api/core", () => ({ invoke }));
   mock.module("@tauri-apps/api/webview", () => ({
@@ -18,7 +18,7 @@ test("the private overlay receives its event and keeps it over an older initial 
   const window = new EventTarget();
   Object.defineProperty(globalThis, "window", { value: window, configurable: true });
   try {
-    const { dynamicIslandEventAllowed, ipcRenderer } = await import("../ui/electron-shim");
+    const { dynamicIslandEventAllowed, ipcRenderer, orderedIpcQueue } = await import("../ui/electron-shim");
     const initial = ipcRenderer.invoke("dynamic-island:get-presentation");
     const notices = mock(() => {});
     ipcRenderer.on("dynamic-island:presentation", notices);
@@ -48,6 +48,35 @@ test("the private overlay receives its event and keeps it over an older initial 
     expect(dynamicIslandEventAllowed("chat-fixture", "dynamic-island:action", "private")).toBe(false);
     expect(dynamicIslandEventAllowed("main", "dynamic-island:geometry", "private")).toBe(false);
     expect(dynamicIslandEventAllowed("main", "dynamic-island:geometry", "public")).toBe(false);
+    expect(orderedIpcQueue("browser:picture-in-picture-open", false)).toBe("browser:picture-in-picture");
+    expect(orderedIpcQueue("browser:picture-in-picture-close", false)).toBe("browser:picture-in-picture");
+    expect(orderedIpcQueue("browser-dock:perform-action", false)).toBe("browser-dock:perform-action");
+    expect(orderedIpcQueue("dynamic-island:set-interactive", false)).toBe("dynamic-island:set-interactive");
+    expect(orderedIpcQueue("dynamic-island:set-interactive", true)).toBe("dynamic-island:set-input-region");
+    expect(orderedIpcQueue("dynamic-island:set-preference", false)).toBe("dynamic-island:publish-presentation");
+
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    invoke.mockImplementation((_command, request) => {
+      if (request.channel === "dynamic-island:set-input-region") {
+        started.resolve();
+        return release.promise;
+      }
+      return Promise.resolve(null);
+    });
+    const region = ipcRenderer.invoke("dynamic-island:set-input-region", [{ x: 0, y: 0, width: 12, height: 10 }]);
+    const focus = ipcRenderer.invoke("dynamic-island:set-interactive", { interactive: true, keyboard: true });
+    const action = ipcRenderer.invoke("dynamic-island:perform-action", { type: "open-app" });
+    await started.promise;
+    expect(invoke.mock.calls.map(([, request]) => request.channel)).toEqual([
+      "dynamic-island:get-presentation", "dynamic-island:set-input-region",
+    ]);
+    release.resolve();
+    await Promise.all([region, focus, action]);
+    expect(invoke.mock.calls.map(([, request]) => request.channel)).toEqual([
+      "dynamic-island:get-presentation", "dynamic-island:set-input-region",
+      "dynamic-island:set-interactive", "dynamic-island:perform-action",
+    ]);
   } finally {
     if (previousWindow) Object.defineProperty(globalThis, "window", previousWindow);
     else Reflect.deleteProperty(globalThis, "window");

@@ -1,13 +1,15 @@
 use crate::{
     dynamic_island_actions::{self, ACTION, PERFORM},
+    dynamic_island_input::{Change, INPUT_REGION, INTERACTIVE, Transport},
     dynamic_island_presentation::*,
+    dynamic_island_windows_input::WindowsInput,
     ipc::Backend,
 };
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 use tauri::{
     AppHandle, Emitter, EventTarget, Manager, PhysicalPosition, PhysicalSize, Webview, WebviewUrl,
-    WebviewWindowBuilder,
+    WebviewWindow, WebviewWindowBuilder,
 };
 
 const REJECTED: &str = "Rejected Dynamic Island IPC request from this window.";
@@ -85,11 +87,16 @@ pub(crate) async fn invoke(
         (Sender::Overlay, "app:get-language-preference" | "app:get-logo-color-preference") => {
             Ok(crate::prefs::current(&backend, &channel).unwrap_or(Value::Null))
         }
-        (Sender::Overlay, "dynamic-island:set-interactive")
-            if input["interactive"] == false
-                && input.get("keyboard").is_none_or(|v| v == false) =>
-        {
-            Ok(Value::Null)
+        (Sender::Overlay, INTERACTIVE | INPUT_REGION) => {
+            let change = Change::parse(&channel, &input)?;
+            tauri::async_runtime::spawn_blocking(move || {
+                backend
+                    .dynamic_island
+                    .set_input(&app, webview.label(), url.as_str(), change)?;
+                Ok(Value::Null)
+            })
+            .await
+            .map_err(|error| error.to_string())?
         }
         _ => Err(REJECTED.into()),
     }
@@ -112,7 +119,69 @@ fn preference(backend: &Backend) -> Value {
         .unwrap_or_else(default_preference)
 }
 
+pub(crate) fn refresh_input(app: &AppHandle, label: &str, change: Change) {
+    let handle = app.clone();
+    let label = label.to_owned();
+    let _ = app.run_on_main_thread(move || {
+        if let (Some(backend), Some(window)) = (
+            handle.try_state::<Arc<Backend>>(),
+            handle.get_webview_window(&label),
+        ) {
+            let _ = backend.dynamic_island.apply_input(&window, change);
+        }
+    });
+}
+
 impl DynamicIsland {
+    fn set_input(
+        &self,
+        app: &AppHandle,
+        label: &str,
+        url: &str,
+        change: Change,
+    ) -> Result<(), String> {
+        let _update = self.updates.lock().unwrap();
+        if self.state.lock().unwrap().sender(label, label, url, false) != Sender::Overlay {
+            return Err(REJECTED.into());
+        }
+        let label = label.to_owned();
+        let url = url.to_owned();
+        crate::secondary_windows::on_ui(app, move |app| {
+            let window = app.get_webview_window(&label).ok_or(REJECTED)?;
+            if !window.url().is_ok_and(|current| current.as_str() == url) {
+                return Err(REJECTED.into());
+            }
+            let backend = app.state::<Arc<Backend>>();
+            backend.dynamic_island.apply_input(&window, change)
+        })
+    }
+
+    fn apply_input(&self, window: &WebviewWindow, change: Change) -> Result<(), String> {
+        let label = window.label();
+        let mut input = self
+            .state
+            .lock()
+            .unwrap()
+            .overlay
+            .as_ref()
+            .filter(|overlay| overlay.label == label)
+            .ok_or(REJECTED)?
+            .input
+            .clone();
+        let result = input.update(change, &mut WindowsInput(window));
+        if let Some(overlay) = self
+            .state
+            .lock()
+            .unwrap()
+            .overlay
+            .as_mut()
+            .filter(|overlay| overlay.label == label)
+        {
+            overlay.input = input;
+        }
+        result
+    }
+
     fn perform_action(
         &self,
         app: &AppHandle,
@@ -245,7 +314,16 @@ impl DynamicIsland {
                     if visible {
                         window.show()
                     } else {
-                        window.hide()
+                        return crate::secondary_windows::on_ui(app, move |app| {
+                            let backend = app.state::<Arc<Backend>>();
+                            let release = backend
+                                .dynamic_island
+                                .apply_input(&window, Change::Keyboard(false));
+                            window
+                                .hide()
+                                .map_err(|error| error.to_string())
+                                .and(release)
+                        });
                     }
                     .map_err(|error| error.to_string())?;
                 }
@@ -268,8 +346,8 @@ impl DynamicIsland {
             .ok_or("The primary display is unavailable.")?;
         let work = monitor.work_area();
         let scale = monitor.scale_factor();
-        let width = ((520.0 * scale).round() as u32).min(work.size.width);
-        let height = ((140.0 * scale).round() as u32).min(work.size.height);
+        let width = ((614.0 * scale).round() as u32).min(work.size.width);
+        let height = ((380.0 * scale).round() as u32).min(work.size.height);
         let x = work.position.x + ((work.size.width - width) / 2) as i32;
         let y = work.position.y;
         let label = format!("{OVERLAY_PREFIX}{}", uuid::Uuid::new_v4());
@@ -281,6 +359,7 @@ impl DynamicIsland {
             state.overlay = Some(Overlay {
                 label: label.clone(),
                 url: url.to_string(),
+                input: Default::default(),
             });
         }
         let allowed = url.clone();
@@ -293,6 +372,7 @@ impl DynamicIsland {
             .resizable(false)
             .always_on_top(true)
             .skip_taskbar(true)
+            .zoom_hotkeys_enabled(false)
             .disable_drag_drop_handler()
             .visible(false)
             .focused(false)
@@ -302,26 +382,32 @@ impl DynamicIsland {
             .build()
             .map_err(|error| error.to_string());
         let result = result.and_then(|window| {
-            let configured = window
-                .set_ignore_cursor_events(true)
-                .and_then(|()| window.set_size(PhysicalSize::new(width, height)))
-                .and_then(|()| window.set_position(PhysicalPosition::new(x, y)));
-            let current = self
-                .state
-                .lock()
-                .unwrap()
-                .overlay
-                .as_ref()
-                .is_some_and(|overlay| overlay.label == label);
-            if !current {
-                let _ = window.destroy();
-                return Err(CLOSED.into());
-            }
-            if let Err(error) = configured.and_then(|()| window.show()) {
-                let _ = window.destroy();
-                return Err(error.to_string());
-            }
-            Ok(())
+            crate::secondary_windows::on_ui(app, move |app| {
+                let backend = app.state::<Arc<Backend>>();
+                let current = backend
+                    .dynamic_island
+                    .state
+                    .lock()
+                    .unwrap()
+                    .overlay
+                    .as_ref()
+                    .is_some_and(|overlay| overlay.label == window.label());
+                let configured = if current {
+                    WindowsInput(&window).set_region(&[]).and_then(|()| {
+                        window
+                            .set_size(PhysicalSize::new(width, height))
+                            .and_then(|()| window.set_position(PhysicalPosition::new(x, y)))
+                            .and_then(|()| window.show())
+                            .map_err(|error| error.to_string())
+                    })
+                } else {
+                    Err(CLOSED.into())
+                };
+                if configured.is_err() {
+                    let _ = window.destroy();
+                }
+                configured
+            })
         });
         if result.is_err() {
             self.state.lock().unwrap().forget(&label);
@@ -330,10 +416,16 @@ impl DynamicIsland {
     }
 
     fn destroy_window(&self, app: &AppHandle, overlay: Option<Overlay>) {
-        if let Some(overlay) = overlay
-            && let Some(window) = app.get_webview_window(&overlay.label)
-        {
-            let _ = window.destroy();
+        if let Some(mut overlay) = overlay {
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                if let Some(window) = handle.get_webview_window(&overlay.label) {
+                    let _ = overlay
+                        .input
+                        .update(Change::Reset, &mut WindowsInput(&window));
+                    let _ = window.destroy();
+                }
+            });
         }
     }
 

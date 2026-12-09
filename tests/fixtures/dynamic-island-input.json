@@ -1,0 +1,21 @@
+{
+  "interactive": [
+    { "input": { "interactive": true, "keyboard": true }, "valid": true, "focus": true },
+    { "input": { "interactive": true }, "valid": true, "focus": false },
+    { "input": { "interactive": false, "keyboard": true }, "valid": true, "focus": false },
+    { "input": { "interactive": false, "keyboard": false }, "valid": true, "focus": false },
+    { "input": { "interactive": true, "keyboard": null }, "valid": false },
+    { "input": { "interactive": "true" }, "valid": false },
+    { "input": {}, "valid": false }
+  ],
+  "regions": [
+    { "input": [], "valid": true },
+    { "input": [{ "x": 0, "y": 5, "width": 55, "height": 23 }], "valid": true },
+    { "input": [{ "x": 100000, "y": 100000, "width": 100000, "height": 100000 }], "valid": true },
+    { "input": [{ "x": -1, "y": 0, "width": 1, "height": 1 }], "valid": false },
+    { "input": [{ "x": 0, "y": 0, "width": 0, "height": 1 }], "valid": false },
+    { "input": [{ "x": 0.5, "y": 0, "width": 1, "height": 1 }], "valid": false },
+    { "input": [{ "x": 0, "y": 0, "width": 100001, "height": 1 }], "valid": false },
+    { "input": false, "valid": false }
+  ]
+}
