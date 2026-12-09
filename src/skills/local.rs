@@ -143,7 +143,7 @@ pub(super) fn matches_file(name: &str, bytes: Vec<u8>, hash: Option<&str>) -> bo
     quote_plain_metadata(&mut file).is_ok() && Some(super::sha256_hex(&file.bytes).as_str()) == hash
 }
 
-pub(super) fn reserved(slug: &str) -> bool {
+pub(crate) fn reserved(slug: &str) -> bool {
     RESERVED.contains(&slug)
 }
 

@@ -175,7 +175,8 @@ export const ipcRenderer = {
     const snapshotChannel = islandHelper ? islandSnapshotEvents.get(channel) : undefined;
     const before = snapshotChannel ? islandSnapshots.get(snapshotChannel) : undefined;
     const call = () => invokeBackend(channel, args);
-    const request = channel === "app:get-chat-windows" ? eventBridge.then(call) : call();
+    const waitsForEvents = channel === "app:get-chat-windows" || channel === "agent-templates:take-pending-link";
+    const request = waitsForEvents ? eventBridge.then(call) : call();
     return request.then((value) => {
       const after = snapshotChannel ? islandSnapshots.get(snapshotChannel) : undefined;
       return after && after !== before ? after.value : decodeBytes(value);

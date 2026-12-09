@@ -8,8 +8,9 @@ mod local;
 pub(crate) mod submission;
 pub(crate) mod suggestion;
 pub(crate) use local::{
-    check_paths as check_package_paths, safe_file as safe_package_path,
-    split_markdown as split_skill_markdown, symlink as is_package_symlink,
+    check_paths as check_package_paths, reserved as managed_skill_slug,
+    safe_file as safe_package_path, split_markdown as split_skill_markdown,
+    symlink as is_package_symlink,
 };
 
 use crate::store::Agent;

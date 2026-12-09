@@ -17,6 +17,7 @@ pub struct Backend {
     pub store: Arc<Store>,
     pub(crate) central_account: Option<crate::central_account::Account>,
     pub(crate) telegram_relay: crate::messaging::TelegramRelay,
+    pub(crate) template_links: crate::agent_templates::links::Links,
     pub ob: Arc<Ob>,
     pub(crate) webhooks: crate::workflow_webhooks::LocalWebhooks,
     pub detected: crate::detect::Shared,
@@ -100,6 +101,7 @@ impl Backend {
             telegram_relay,
             store,
             central_account,
+            template_links: Default::default(),
             ob,
             webhooks,
             detected,
@@ -269,6 +271,9 @@ impl Backend {
         }
         if let Some(result) = self.ob.handle(channel, &payload) {
             return result;
+        }
+        if channel == crate::agent_templates::links::TAKE {
+            return Ok(serde_json::json!(self.template_links.take()));
         }
         if let Some(result) = crate::agent_templates::handle(&self.ob, channel, &arg) {
             return result;
@@ -479,6 +484,9 @@ pub async fn openbot_ipc(
     args: Vec<Value>,
 ) -> Result<Value, String> {
     let backend = state.inner().clone();
+    if channel == crate::agent_templates::links::TAKE && !main_webview_allowed(&webview) {
+        return Err("Agent template links are only available in the main window.".into());
+    }
     if (crate::central_account::requires_online_account(&channel)
         || (backend.central_account.is_some()
             && (crate::central_account::Account::handles(&channel)
@@ -568,6 +576,10 @@ pub(crate) fn main_webview_url_allowed(webview: &tauri::Webview, url: &url::Url)
     if webview.label() != "main" || webview.window().label() != "main" {
         return false;
     }
+    main_document_url_allowed(webview.app_handle(), url)
+}
+
+pub(crate) fn main_document_url_allowed(app: &tauri::AppHandle, url: &url::Url) -> bool {
     let bundled = url.port().is_none()
         && matches!(
             (url.scheme(), url.host_str()),
@@ -575,8 +587,7 @@ pub(crate) fn main_webview_url_allowed(webview: &tauri::Webview, url: &url::Url)
         );
     bundled
         || (tauri::is_dev()
-            && webview
-                .app_handle()
+            && app
                 .config()
                 .build
                 .dev_url

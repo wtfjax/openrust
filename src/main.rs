@@ -228,9 +228,11 @@ fn main() {
     webview_args(prefs::use_gpu_at_start(&store));
     let appearance = prefs::appearance_at_start(&store);
     let result = tauri::Builder::default()
-        // One OpenRust at a time (like OpenBot): a second launch focuses the window.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            tray::show_window(app)
+        // A second launch focuses the window and forwards a template link, if supplied.
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if !receive_template_links(app, args.iter().map(String::as_str)) {
+                tray::show_window(app);
+            }
         }))
         .plugin(dashboard_refresh::plugin())
         // Agent, channel, server and local profile pictures (OpenBot's `openbot-avatar:` protocol).
@@ -320,6 +322,9 @@ fn main() {
                 }),
                 bench.then_some(start),
             );
+            backend
+                .template_links
+                .receive(args.iter().map(String::as_str), |_| false);
             // Once the interface is up, let WebView2 drop its startup caches.
             if let Some(window) = app.get_webview_window("main") {
                 *backend.on_ready.lock().unwrap_or_else(|e| e.into_inner()) =
@@ -349,6 +354,12 @@ fn main() {
             Ok(())
         })
         .on_page_load(|webview, load| {
+            if load.event() == tauri::webview::PageLoadEvent::Started
+                && webview.label() == "main"
+                && let Some(backend) = webview.app_handle().try_state::<Arc<ipc::Backend>>()
+            {
+                backend.template_links.page_loading();
+            }
             #[cfg(windows)]
             if load.event() == tauri::webview::PageLoadEvent::Started {
                 if webview.label() == "main" {
@@ -410,6 +421,10 @@ fn main() {
         .build(tauri::generate_context!())
         .map(|app| {
             app.run(|handle, event| {
+                #[cfg(target_os = "macos")]
+                if let tauri::RunEvent::Opened { urls } = &event {
+                    receive_template_links(handle, urls.iter().map(url::Url::as_str));
+                }
                 if matches!(event, tauri::RunEvent::Exit)
                     && let Some(backend) = handle.try_state::<Arc<ipc::Backend>>()
                 {
@@ -427,6 +442,33 @@ fn main() {
         eprintln!("OpenRust: {e}");
         std::process::exit(1);
     }
+}
+
+fn receive_template_links<'a>(
+    app: &tauri::AppHandle,
+    urls: impl IntoIterator<Item = &'a str>,
+) -> bool {
+    let Some(backend) = app.try_state::<Arc<ipc::Backend>>() else {
+        return false;
+    };
+    let received = backend.template_links.receive(urls, |id| {
+        app.get_webview_window("main").is_some_and(|window| {
+            window
+                .url()
+                .is_ok_and(|url| ipc::main_document_url_allowed(app, &url))
+                && app
+                    .emit_to(
+                        tauri::EventTarget::webview("main"),
+                        "openbot-ipc",
+                        serde_json::json!({"channel": agent_templates::links::OPEN, "value": id}),
+                    )
+                    .is_ok()
+        })
+    });
+    if received {
+        tray::show_window(app);
+    }
+    received
 }
 
 /// WebView2 options for a light process tree: OpenBot's "Use GPU" setting

@@ -1,4 +1,7 @@
-//! Agent template previews and installs backed by OpenRust's bundled Store catalog.
+//! Agent template previews, public details and bundled Store installs.
+
+pub(crate) mod links;
+mod public;
 
 use crate::ob::{LOCAL_SERVER, Ob};
 use crate::store::{Agent, Store, now_ms};
@@ -129,11 +132,8 @@ fn catalog_snapshot(listing: &Value, id: &str) -> Result<Value, String> {
     Ok(detail)
 }
 
-fn get(id: &str) -> Result<Value, String> {
-    if !valid_id(id) {
-        return Err("The agent template link is invalid.".into());
-    }
-    let listing = crate::marketplace::catalog()
+fn bundled(id: &str) -> Option<Result<Value, String>> {
+    crate::marketplace::catalog()
         .agents
         .iter()
         .find(|entry| {
@@ -141,8 +141,21 @@ fn get(id: &str) -> Result<Value, String> {
                 .as_str()
                 .is_some_and(|listing| template_id(listing) == id)
         })
-        .ok_or(NOT_FOUND)?;
-    catalog_snapshot(listing, id)
+        .map(|listing| catalog_snapshot(listing, id))
+}
+
+fn get(id: &str) -> Result<Value, String> {
+    if !valid_id(id) {
+        return Err("The agent template link is invalid.".into());
+    }
+    bundled(id).unwrap_or_else(|| Err(NOT_FOUND.into()))
+}
+
+fn read(id: &str) -> Result<Value, String> {
+    if !valid_id(id) {
+        return Err("The agent template link is invalid.".into());
+    }
+    bundled(id).unwrap_or_else(|| public::get(id))
 }
 
 fn parse_install(input: &Value) -> Result<Install<'_>, String> {
@@ -321,11 +334,9 @@ pub(crate) fn handle(ob: &Ob, channel: &str, arg: &Value) -> Option<Result<Value
             local_payload(arg).and_then(|payload| install_and_notify(ob, payload, true))
         }
         "agent-templates:preview" => preview(ob, arg),
-        // coverage-partial: agent-templates:get — consulta ao catálogo empacotado, sem resolução de links públicos.
-        "agent-templates:get" => arg
-            .as_str()
+        "agent-templates:get" => required(arg, 128)
             .ok_or_else(|| "templateId is required.".to_owned())
-            .and_then(get),
+            .and_then(read),
         // coverage-partial: agent-templates:install — instalação pelo catálogo empacotado, sem modelos públicos externos.
         "agent-templates:install" => install_and_notify(ob, arg, false),
         _ => return None,

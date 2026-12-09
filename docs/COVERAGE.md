@@ -3,7 +3,7 @@
 Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 (`packages/contracts/src/ipc-endpoints.ts`) que o backend em Rust responde. A contagem é estática e exclui os canais marcados como parciais no código.
 
-**453 de 1004 canais (45%).**
+**454 de 1004 canais (45%).**
 
 | Área | Em Rust | Faltam |
 |---|---:|---:|
@@ -39,7 +39,7 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 | `link-account` | 0 | 5 |
 | `hosted-sites` | 0 | 5 |
 | `license` | 0 | 5 |
-| `agent-templates` | 2 | 5 |
+| `agent-templates` | 3 | 4 |
 | `routine-results` | 1 | 4 |
 | `custom-providers` | 1 | 3 |
 | `custom-agents` | 2 | 3 |
@@ -673,9 +673,8 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 
 - `agent-templates:publish`
 - `agent-templates:unpublish`
-- `agent-templates:get` · parcial: consulta ao catálogo empacotado, sem resolução de links públicos.
 - `agent-templates:install` · parcial: instalação pelo catálogo empacotado, sem modelos públicos externos.
-- `agent-templates:open-link`
+- `agent-templates:open-link` · parcial: entrega links recebidos pelo app; falta associação do protocolo no instalador.
 
 ### routine-results
 
