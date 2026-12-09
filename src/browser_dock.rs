@@ -337,6 +337,7 @@ pub(super) fn dispatch(app: &AppHandle, ob: &Ob, request: Request) -> Result<Val
                 backend.inner(),
                 Preference::AppInfo.channel(),
                 &Value::Null,
+                None,
             )
             .unwrap_or_else(|| Err("App information is unavailable.".into()));
         }

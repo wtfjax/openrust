@@ -207,7 +207,7 @@ fn pick(backend: &Backend, provider: &ProviderDef) -> Result<Option<PathBuf>, St
     let window = backend
         .app
         .get()
-        .and_then(|app| app.get_focused_window().or_else(|| app.get_window("main")))
+        .and_then(|app| app.get_webview_window("main"))
         .ok_or("The provider CLI picker needs an open OpenRust window.")?;
     let title = if crate::tray::portuguese_in(&backend.store) {
         format!("Selecionar o executável de {}", provider.label)
