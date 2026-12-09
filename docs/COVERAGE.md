@@ -756,7 +756,7 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 
 ### browser-dock
 
-- `browser-dock:set-frame` · parcial: dimensões e âncora; vidro nativo e atraso para recolher pendentes
+- `browser-dock:set-frame` · parcial: dimensões, âncora e recolhimento temporizado; vidro nativo pendente
 
 ### mac-automation
 

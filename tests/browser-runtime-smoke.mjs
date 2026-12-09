@@ -288,10 +288,19 @@ try {
   await assert.rejects(invokeIn(overlay, "browser:window-open"), /unavailable/);
   await assert.rejects(invokeIn(overlay, "app:set-language-preference", { language: "en" }), /unavailable/);
   await assert.rejects(invokeIn(overlay, "browser-dock:set-frame", { seq: 400, height: -1, glass: [] }), /Invalid browser dock frame/);
-  await invokeIn(overlay, "browser-dock:set-frame", { seq: 400, height: 96, glass: [], anchor: { width: 416 } });
-  await until(() => overlay("Math.abs(innerWidth - 416) <= 2 && Math.abs(innerHeight - 96) <= 2"), "the anchored dock frame");
-  await invokeIn(overlay, "browser-dock:set-frame", { seq: 399, height: 200, glass: [] });
-  assert(await overlay("Math.abs(innerWidth - 416) <= 2"));
+  const setDockFrame = (seq, width, height) =>
+    invokeIn(overlay, "browser-dock:set-frame", { seq, height, glass: [], anchor: { width } });
+  const dockHasSize = (width, height) =>
+    overlay(`Math.abs(innerWidth - ${width}) <= 2 && Math.abs(innerHeight - ${height}) <= 2`);
+  const shownBeforeResize = await evaluate("window.dockStates.slice()");
+  await setDockFrame(400, 416, 191);
+  await until(() => dockHasSize(416, 192), "the grown and anchored dock frame");
+  await setDockFrame(401, 400, 95);
+  await until(() => dockHasSize(400, 192), "the new anchor before the delayed height change");
+  await until(() => dockHasSize(400, 96), "the delayed dock shrink");
+  await setDockFrame(400, 500, 250);
+  assert(await dockHasSize(400, 96));
+  assert.deepEqual(await evaluate("window.dockStates.slice()"), shownBeforeResize);
   await invokeIn(overlay, "browser-dock:perform-action", { type: "value-change", text: "Edited fixture draft" });
   await until(() => evaluate("window.dockActions.some(action => action.type === 'value-change' && action.text === 'Edited fixture draft')"), "the main-window draft action");
   await overlay("window.dockPresentations = []; window.openbot.browserDock.onPresentation(model => window.dockPresentations.push(model)); true");
@@ -310,6 +319,7 @@ try {
   await detached("window.windowModels = []; window.openbot.browser.onWindowModel(model => window.windowModels.push(model)); true");
   await assert.rejects(invokeIn(detached, "browser:window-close"), /unavailable/);
   await assert.rejects(invokeIn(detached, "browser-dock:get-presentation"), /unavailable/);
+  await assert.rejects(invokeIn(detached, "browser-dock:set-frame", { seq: 402, height: 80, glass: [] }), /unavailable/);
   await assert.rejects(invokeIn(detached, "browser:element-notes-take", first.id), /unavailable/);
   await assert.rejects(invokeIn(detached, "browser:set-visible", { visible: true, target: "main", bounds: sidebar }), /unavailable/);
   await assert.rejects(invokeIn(detached, "agent:list", { serverId: "local", payload: null }), /unavailable/);
@@ -352,8 +362,16 @@ try {
     window.openbot.browser.onPictureInPictureEvent(event => window.pipEvents.push(event)); true`);
   await assert.rejects(browser("picture-in-picture-dock"), /unavailable/);
   await assert.rejects(browser("picture-in-picture-open", { x: 20, y: 20, width: "420", height: 300 }), /Invalid browser bound: width/);
+  await browser("set-visible", { visible: true, target: "main", bounds: sidebar });
+  await publishDock(dockPresentation);
+  await waitForDock(true);
+  const shownBeforePip = await evaluate("window.dockStates.length");
+  await setDockFrame(402, 416, 192);
+  await until(() => dockHasSize(416, 192), "the restored dock frame before floating");
+  await setDockFrame(403, 400, 96);
   const beforePip = hits.length;
   const pipBounds = await browser("picture-in-picture-open", { x: 40, y: 50, width: 420, height: 300 });
+  await waitForDock(false);
   assert(pipBounds.width >= 300 && pipBounds.height >= 220);
   assert.deepEqual(await browser("picture-in-picture-open"), pipBounds);
   const pip = await connectTarget(isPip, "the floating browser renderer");
@@ -363,6 +381,7 @@ try {
   await assert.rejects(invokeIn(pip, "browser:set-visible", { visible: true, target: "main", bounds: sidebar }), /unavailable/);
   await assert.rejects(invokeIn(pip, "browser:window-model-get"), /unavailable/);
   await assert.rejects(invokeIn(pip, "browser-dock:get-presentation"), /unavailable/);
+  await assert.rejects(invokeIn(pip, "browser-dock:set-frame", { seq: 402, height: 80, glass: [] }), /unavailable/);
   await assert.rejects(invokeIn(pip, "agent:list", { serverId: "local", payload: null }), /unavailable/);
   const floatingPage = await until(async () => {
     const { width, height } = (await getFirst()).environment.viewport;
@@ -371,6 +390,9 @@ try {
   assert.equal(floatingPage.get("document"), inlinePage.get("document"));
   assert.equal(floatingPage.get("cookie"), "session=shared");
   assert(await pip("document.querySelector('.browser-pip-surface').getBoundingClientRect().top >= 30"));
+  await delay(550);
+  assert.deepEqual(await evaluate(`window.dockStates.slice(${shownBeforePip})`), [false]);
+  await publishDock(null);
 
   await pip("window.pipTabs = []; window.openbot.browser.onDisplayState(state => window.pipTabs.push(state.activeTabId)); true");
   await browser("activate", second.id);

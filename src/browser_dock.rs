@@ -1,10 +1,14 @@
 //! Native host for the original browser compositor. The renderer only receives dock IPC.
 
+#[path = "browser_dock_frame.rs"]
+mod frame_sizing;
+
 use super::{Bounds, after_callback, focus_main_renderer, main_page, window};
 use crate::{ipc::Backend, ob::Ob};
+use frame_sizing::{DEFAULT_WIDTH, FrameSizing, INITIAL_HEIGHT};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{cell::RefCell, sync::Arc};
+use std::{cell::RefCell, sync::Arc, time::Instant};
 use tauri::{
     AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, WindowEvent,
@@ -22,9 +26,6 @@ const PAGE: &str = "helper.html?surface=browser-dock";
 const PRESENTATION: &str = "browser-dock:presentation";
 const ACTION: &str = "browser-dock:action";
 const SHOWN: &str = "browser-dock:shown";
-const HEIGHT_STEP: f64 = 8.0;
-const INITIAL_HEIGHT: f64 = 160.0;
-const DEFAULT_WIDTH: f64 = 688.0;
 const FRAME_LIMIT: f64 = 16_384.0;
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
@@ -38,7 +39,7 @@ struct Dock {
     window: Option<WebviewWindow>,
     presentation: Value,
     ready: bool,
-    frame: Option<Frame>,
+    frame: FrameSizing,
     placement: Option<Placement>,
 }
 
@@ -99,18 +100,11 @@ impl Frame {
         Ok(frame)
     }
 
-    fn dimensions(&self) -> (f64, f64) {
-        // The helper can measure an empty DOM before the presentation is painted.
-        if self.height == 0.0 {
-            return (DEFAULT_WIDTH, INITIAL_HEIGHT);
-        }
-        (
-            self.anchor
-                .as_ref()
-                .filter(|anchor| anchor.width > 0.0)
-                .map_or(DEFAULT_WIDTH, |anchor| anchor.width),
-            (self.height / HEIGHT_STEP).ceil() * HEIGHT_STEP,
-        )
+    fn width(&self) -> f64 {
+        self.anchor
+            .as_ref()
+            .filter(|anchor| anchor.width > 0.0)
+            .map_or(DEFAULT_WIDTH, |anchor| anchor.width)
     }
 }
 
@@ -159,7 +153,7 @@ pub(super) fn parse(
     Some(match channel {
         "browser-dock:publish-presentation" => presentation(input).map(Request::Publish),
         "browser-dock:get-presentation" => Ok(Request::Get),
-        // coverage-partial: browser-dock:set-frame — dimensões e âncora; vidro nativo e atraso para recolher pendentes
+        // coverage-partial: browser-dock:set-frame — dimensões, âncora e recolhimento temporizado; vidro nativo pendente
         "browser-dock:set-frame" => Frame::parse(input).map(Request::Frame),
         "browser-dock:perform-action" => action(input).map(Request::Perform),
         _ if secondary => return preference_request(channel).map(Ok),
@@ -315,19 +309,13 @@ pub(super) fn dispatch(app: &AppHandle, ob: &Ob, request: Request) -> Result<Val
             return Ok(presentation);
         }
         Request::Frame(frame) => {
-            let changed = DOCK.with_borrow_mut(|dock| {
-                if dock
-                    .frame
-                    .as_ref()
-                    .is_some_and(|previous| frame.seq <= previous.seq)
-                {
-                    return false;
-                }
-                dock.frame = Some(frame);
-                true
+            let accepted = DOCK.with_borrow_mut(|dock| {
+                dock.frame
+                    .accept(frame.seq, frame.width(), frame.height, Instant::now())
             });
-            if changed {
+            if accepted {
                 refresh();
+                schedule_shrink(app);
             }
         }
         Request::Perform(action) => {
@@ -354,6 +342,27 @@ pub(super) fn dispatch(app: &AppHandle, ob: &Ob, request: Request) -> Result<Val
         }
     }
     Ok(Value::Null)
+}
+
+fn schedule_shrink(app: &AppHandle) {
+    let wake = DOCK.with_borrow_mut(|dock| Some((dock.label.clone()?, dock.frame.arm_wake()?)));
+    let Some((label, deadline)) = wake else {
+        return;
+    };
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if !owns(&label) {
+                return;
+            }
+            if DOCK.with_borrow_mut(|dock| dock.frame.wake(Instant::now())) {
+                refresh();
+            }
+            schedule_shrink(&handle);
+        });
+    });
 }
 
 fn publish(app: &AppHandle, value: Value) -> Result<(), String> {
@@ -517,9 +526,9 @@ fn sync(window: &WebviewWindow) -> Result<(), String> {
         .ok_or("Main window is unavailable.")?;
     let (previous, dimensions) = DOCK.with_borrow(|dock| {
         let dimensions = (dock.ready && !dock.presentation.is_null()).then(|| {
-            dock.frame
-                .as_ref()
-                .map_or((DEFAULT_WIDTH, INITIAL_HEIGHT), Frame::dimensions)
+            let (width, height) = dock.frame.dimensions();
+            // A zero-height measurement still belongs to the mounted compositor.
+            (width, height.max(1.0))
         });
         (dock.placement, dimensions)
     });
@@ -592,7 +601,7 @@ pub(super) fn page_loading(renderer: &str) {
     if owns(renderer) {
         DOCK.with_borrow_mut(|dock| {
             dock.ready = false;
-            dock.frame = None;
+            dock.frame.reset();
         });
         refresh();
     }
