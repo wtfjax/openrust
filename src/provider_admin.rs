@@ -145,6 +145,23 @@ pub fn launch_key(store: Option<&Store>, provider: &str) -> Option<String> {
     read(store?, provider).ok().flatten()
 }
 
+/// Only local credentials already held by the provider settings. No account request is made.
+pub(crate) fn notification_preview_keys(store: &Store) -> Vec<String> {
+    let mut values: Vec<_> = ["claude", "codex", "antigravity"]
+        .into_iter()
+        .filter_map(|provider| read(store, provider).ok().flatten())
+        .collect();
+    for provider in crate::providers::PROVIDERS {
+        values.extend(
+            crate::host_settings::provider_variables(provider.id)
+                .into_iter()
+                .filter(|(name, _)| crate::notification_redaction::is_secret_name(name))
+                .map(|(_, value)| value),
+        );
+    }
+    values
+}
+
 pub fn status(store: &Store, detected: &crate::detect::Shared) -> Value {
     let mut status = crate::status::status(store, detected);
     let models = crate::status::enabled_custom_models(store);

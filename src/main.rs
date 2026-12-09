@@ -62,6 +62,7 @@ mod message_marks;
 mod messaging;
 mod model_visibility;
 mod notification_delivery;
+mod notification_redaction;
 mod notification_rules;
 mod ob;
 mod paths;
@@ -96,6 +97,8 @@ mod turn_state;
 mod updates;
 mod usage;
 mod usage_limits;
+#[cfg(windows)]
+mod windows_notifications;
 mod workflow_answers;
 mod workflow_exports;
 mod workflow_folders;
@@ -301,7 +304,10 @@ fn main() {
             let _ = backend
                 .ob
                 .desktop_notifications
-                .set(desktop_notifications::disconnected(app.handle().clone()));
+                .set(desktop_notifications::connect(
+                    app.handle().clone(),
+                    backend.store.clone(),
+                ));
             #[cfg(windows)]
             browser_runtime::restore(&handle, &backend.ob);
             #[cfg(windows)]

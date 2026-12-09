@@ -11,15 +11,17 @@ pub(crate) use crate::notification_delivery::LocalNotifications;
 
 const UNSUPPORTED: &str = "Desktop notifications are not available on this platform.";
 
-// coverage-partial: notifications:test — o teste chega ao adaptador, cuja entrega nativa está pendente.
-// coverage-partial: notifications:opened-event — o clique simulado entrega o alvo ao renderer. Falta ativação nativa.
-// coverage-partial: notifications:workflow-opened-event — o clique simulado entrega o fluxo ao renderer. Falta ativação nativa.
+// coverage-partial: notifications:test — adaptador nativo Windows ligado. Exibição real ainda não verificada.
+// coverage-partial: notifications:opened-event — callback Windows ligado. Clique real com o app aberto ainda não verificado.
+// coverage-partial: notifications:workflow-opened-event — callback Windows ligado. Clique real com o app aberto ainda não verificado.
 const TEST: &str = "notifications:test";
 const CONVERSATION_OPENED: &str = "notifications:opened-event";
 const WORKFLOW_OPENED: &str = "notifications:workflow-opened-event";
 
+#[cfg(any(not(windows), test))]
 struct Disconnected;
 
+#[cfg(any(not(windows), test))]
 impl Transport for Disconnected {
     fn available(&self) -> bool {
         false
@@ -54,10 +56,18 @@ fn opened(target: Target) -> (&'static str, Value) {
     }
 }
 
-pub(crate) fn disconnected(app: tauri::AppHandle) -> LocalNotifications {
+pub(crate) fn connect(
+    app: tauri::AppHandle,
+    store: Arc<crate::store::Store>,
+) -> LocalNotifications {
     let activation_app = app.clone();
+    #[cfg(windows)]
+    let transport: Arc<dyn Transport> =
+        Arc::new(crate::windows_notifications::WindowsTransport::default());
+    #[cfg(not(windows))]
+    let transport: Arc<dyn Transport> = Arc::new(Disconnected);
     LocalNotifications::new(
-        Arc::new(Disconnected),
+        transport,
         Arc::new(move |target| {
             let (channel, payload) = opened(target);
             let app = activation_app.clone();
@@ -75,7 +85,12 @@ pub(crate) fn disconnected(app: tauri::AppHandle) -> LocalNotifications {
                 .values()
                 .any(|window| window.is_focused().unwrap_or(false))
         }),
-        None,
+        Some(Arc::new(move |text| {
+            crate::notification_redaction::redact(
+                text,
+                crate::provider_admin::notification_preview_keys(&store),
+            )
+        })),
     )
 }
 
