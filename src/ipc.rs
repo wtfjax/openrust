@@ -471,6 +471,16 @@ pub async fn openbot_ipc(
     {
         return Err("Rejected model detection IPC request outside the main window.".into());
     }
+    #[cfg(windows)]
+    if matches!(
+        channel.as_str(),
+        "browser-dock:publish-presentation"
+            | "browser:element-notes-change"
+            | "browser:element-notes-take"
+    ) && !main_webview_allowed(&webview)
+    {
+        return Err("Browser IPC is unavailable in this window.".into());
+    }
     let renderer = webview.label().to_owned();
     tauri::async_runtime::spawn_blocking(move || backend.handle(&channel, args, &renderer))
         .await

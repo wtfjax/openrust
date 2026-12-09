@@ -505,9 +505,11 @@ fn dispatch(app: AppHandle, ob: Arc<Ob>, request: Request, reply: Reply, rendere
         Request::Activate(id) => find(&id).and_then(|_| {
             permissions::cancel_for_tab_switch(&id);
             BROWSER.with_borrow_mut(|browser| browser.active = Some(id));
-            persist(&ob)?;
-            sync_view()?;
+            let saved = persist(&ob);
+            let synced = sync_view();
             emit(&ob);
+            saved?;
+            synced?;
             Ok(Value::Null)
         }),
         Request::Stop(id) => find(&id).and_then(|tab| tab.stop()).map(|()| Value::Null),
@@ -805,9 +807,29 @@ fn focus_main_renderer(app: &AppHandle) {
 }
 
 fn sync_view() -> Result<(), String> {
+    for tab in BROWSER.with_borrow(|browser| browser.tabs.clone()) {
+        if !can_pick_elements(&tab) {
+            element_notes::stop(&tab);
+        }
+    }
     let result = sync_native_view();
     dock::refresh();
     result
+}
+
+fn main_dock_tab() -> Option<String> {
+    if NativeHost::active() == NativeHost::Main {
+        BROWSER.with_borrow(|browser| browser.active.clone())
+    } else {
+        None
+    }
+}
+
+fn can_pick_elements(tab: &Tab) -> bool {
+    tab.visible.get()
+        && tab.host.get() == NativeHost::Main
+        && main_dock_tab().as_deref() == Some(tab.id.as_str())
+        && NativeHost::Main.bounds().is_some()
 }
 
 fn main_page() -> Option<Bounds> {

@@ -111,6 +111,55 @@ export function browserPanelLayout() {
         );
         return { code, map: null };
       }
+      if (path.endsWith("/src/renderer/src/features/conversation/BrowserDockAdapter.tsx")) {
+        const source = input.replaceAll("\r\n", "\n");
+        let code = replace(
+          source,
+          "    if (!adapterProps.overlay || !adapterProps.tab || !agent) return null;",
+          "    if (!adapterProps.overlay || !adapterProps.tab || !agent ||\n" +
+          "      adapterProps.tab.id !== props.activeBrowserTabId) return null;",
+        );
+        code = replace(
+          code,
+          "    return snapshot({\n      agent: dockAgent(agent),",
+          "    return snapshot({\n      openrustTabId: adapterProps.tab.id,\n      agent: dockAgent(agent),",
+        );
+        code = replace(
+          code,
+          "  function act(action: BrowserDockAction) {",
+          "  function act(action: BrowserDockAction & { openrustTabId?: string; openrustAgentId?: string }) {\n" +
+          "    if (!adapterProps.tab || action.openrustTabId !== adapterProps.tab.id ||\n" +
+          "      action.openrustAgentId !== props.agent?.id) return;",
+        );
+        return { code, map: null };
+      }
+      if (path.endsWith("/src/renderer/src/features/browser/BrowserDockSurface.tsx")) {
+        const source = input.replaceAll("\r\n", "\n");
+        let code = replace(source, "  let revision = -1;", "  let revision = -1;\n  let scope: string | undefined;");
+        code = replace(
+          code,
+          "    if (next && next.draft.revision !== revision) {",
+          "    const nextScope = (next as (BrowserDockPresentation & { openrustDockScope?: string }) | null)?.openrustDockScope;\n" +
+          "    const scopeChanged = scope !== nextScope;\n" +
+          "    scope = nextScope;\n" +
+          "    if (scopeChanged) schedule();\n" +
+          "    if (next && (scopeChanged || next.draft.revision !== revision)) {",
+        );
+        code = replace(
+          code,
+          "  function send(action: BrowserDockAction): Promise<boolean> {\n    return browserDockPort()\n      .browserDock.performAction(action)",
+          "  function send(action: BrowserDockAction): Promise<boolean> {\n" +
+          "    if (!scope) return Promise.resolve(false);\n" +
+          "    const scopedAction = { ...action, openrustDockScope: scope };\n" +
+          "    return browserDockPort()\n      .browserDock.performAction(scopedAction)",
+        );
+        code = replace(
+          code,
+          "    const frame = measure();",
+          "    if (!scope) return;\n    const frame = { ...measure(), openrustDockScope: scope };",
+        );
+        return { code, map: null };
+      }
       if (path.endsWith("/src/renderer/src/features/browser/browser-pip.tsx")) {
         const source = input.replaceAll("\r\n", "\n");
         const code = replace(

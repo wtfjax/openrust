@@ -3,7 +3,7 @@
 #[path = "browser_dock_frame.rs"]
 mod frame_sizing;
 
-use super::{Bounds, after_callback, focus_main_renderer, main_page, window};
+use super::{Bounds, after_callback, focus_main_renderer, main_dock_tab, main_page, window};
 use crate::{ipc::Backend, ob::Ob};
 use frame_sizing::{DEFAULT_WIDTH, FrameSizing, INITIAL_HEIGHT};
 use serde::Deserialize;
@@ -43,6 +43,28 @@ struct Dock {
     placement: Option<Placement>,
 }
 
+impl Dock {
+    fn on_tab(&self, tab: Option<&str>) -> bool {
+        tab.is_some_and(|id| self.presentation["openrustTabId"].as_str() == Some(id))
+    }
+
+    fn accepts(&self, tab: Option<&str>, scope: Option<&str>) -> bool {
+        self.ready
+            && self.on_tab(tab)
+            && scope
+                .is_some_and(|scope| self.presentation["openrustDockScope"].as_str() == Some(scope))
+    }
+
+    fn clear_stale(&mut self, tab: Option<&str>) -> bool {
+        if self.presentation.is_null() || self.on_tab(tab) {
+            return false;
+        }
+        self.presentation = Value::Null;
+        self.frame.reset();
+        true
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 struct Placement {
     position: PhysicalPosition<i32>,
@@ -55,6 +77,8 @@ pub(super) struct Frame {
     height: f64,
     glass: Vec<Glass>,
     anchor: Option<Anchor>,
+    #[serde(rename = "openrustDockScope")]
+    scope: Option<String>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -301,27 +325,38 @@ pub(super) fn dispatch(app: &AppHandle, ob: &Ob, request: Request) -> Result<Val
     match request {
         Request::Publish(value) => publish(app, value)?,
         Request::Get => {
-            let presentation = DOCK.with_borrow_mut(|dock| {
-                dock.ready = true;
-                dock.presentation.clone()
-            });
+            DOCK.with_borrow_mut(|dock| dock.ready = true);
             refresh();
-            return Ok(presentation);
+            return Ok(DOCK.with_borrow(|dock| dock.presentation.clone()));
         }
         Request::Frame(frame) => {
+            let tab = main_dock_tab();
             let accepted = DOCK.with_borrow_mut(|dock| {
-                dock.frame
-                    .accept(frame.seq, frame.width(), frame.height, Instant::now())
-            });
+                if !dock.accepts(tab.as_deref(), frame.scope.as_deref()) {
+                    return Err("The browser dock frame is obsolete.");
+                }
+                Ok(dock
+                    .frame
+                    .accept(frame.seq, frame.width(), frame.height, Instant::now()))
+            })?;
             if accepted {
                 refresh();
                 schedule_shrink(app);
             }
         }
-        Request::Perform(action) => {
-            if !DOCK.with_borrow(|dock| dock.placement.is_some() && !dock.presentation.is_null()) {
-                return Err("The browser dock is hidden.".into());
-            }
+        Request::Perform(mut action) => {
+            let tab = main_dock_tab();
+            DOCK.with_borrow(|dock| {
+                if dock.placement.is_none() {
+                    return Err("The browser dock is hidden.");
+                }
+                if !dock.accepts(tab.as_deref(), action["openrustDockScope"].as_str()) {
+                    return Err("The browser dock action is obsolete.");
+                }
+                action["openrustTabId"] = dock.presentation["openrustTabId"].clone();
+                action["openrustAgentId"] = dock.presentation["agent"]["id"].clone();
+                Ok(())
+            })?;
             window::emit_to(app, "main", ACTION, action)?;
         }
         Request::Preference(Preference::AppInfo) => {
@@ -365,8 +400,28 @@ fn schedule_shrink(app: &AppHandle) {
     });
 }
 
-fn publish(app: &AppHandle, value: Value) -> Result<(), String> {
+fn publish(app: &AppHandle, mut value: Value) -> Result<(), String> {
+    let tab = main_dock_tab();
+    if !value.is_null()
+        && !tab
+            .as_deref()
+            .is_some_and(|id| value["openrustTabId"].as_str() == Some(id))
+    {
+        return Err("The browser dock presentation is obsolete.".into());
+    }
     let (changed, create) = DOCK.with_borrow_mut(|dock| {
+        if !value.is_null() {
+            value["openrustDockScope"] = if dock.on_tab(tab.as_deref())
+                && dock.presentation["agent"]["id"] == value["agent"]["id"]
+            {
+                dock.presentation["openrustDockScope"].clone()
+            } else {
+                dock.frame.reset();
+                json!(uuid::Uuid::new_v4().to_string())
+            };
+        } else if !dock.presentation.is_null() {
+            dock.frame.reset();
+        }
         let changed = dock.presentation != value;
         if changed {
             dock.presentation = value.clone();
@@ -514,6 +569,12 @@ pub(super) fn refresh() {
         return;
     };
     let app = window.app_handle();
+    let tab = main_dock_tab();
+    let stale = DOCK.with_borrow_mut(|dock| dock.clear_stale(tab.as_deref()));
+    if stale && window::emit_renderer(&window, PRESENTATION, Value::Null).is_err() {
+        dismiss(app);
+        return;
+    }
     if sync(&window).is_err() {
         dismiss(app);
     }
@@ -602,6 +663,9 @@ pub(super) fn page_loading(renderer: &str) {
         DOCK.with_borrow_mut(|dock| {
             dock.ready = false;
             dock.frame.reset();
+            if !dock.presentation.is_null() {
+                dock.presentation["openrustDockScope"] = json!(uuid::Uuid::new_v4().to_string());
+            }
         });
         refresh();
     }
@@ -650,5 +714,36 @@ pub(super) fn preference_changed(app: &AppHandle, channel: &str, value: &Value) 
                 let _ = window::emit_renderer(&window, &channel, value);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tab_switch_discards_the_previous_dock_scope_and_shrink() {
+        let now = Instant::now();
+        let mut dock = Dock {
+            ready: true,
+            presentation: json!({"openrustTabId": "first", "openrustDockScope": "old"}),
+            ..Dock::default()
+        };
+        assert!(dock.accepts(Some("first"), Some("old")));
+        assert!(dock.frame.accept(40, 450.0, 96.0, now));
+        let stale_wake = dock.frame.arm_wake().unwrap();
+        assert!(!dock.clear_stale(Some("first")));
+
+        assert!(dock.clear_stale(Some("second")));
+        dock.presentation = json!({"openrustTabId": "second", "openrustDockScope": "new"});
+        assert!(!dock.accepts(Some("second"), Some("old")));
+        assert!(dock.accepts(Some("second"), Some("new")));
+        assert!(dock.frame.accept(1, 410.0, 192.0, now));
+        assert!(!dock.frame.wake(stale_wake));
+        assert_eq!(dock.frame.dimensions(), (410.0, 192.0));
+
+        assert!(dock.clear_stale(None));
+        assert!(dock.presentation.is_null());
+        assert!(!dock.accepts(Some("second"), Some("new")));
     }
 }

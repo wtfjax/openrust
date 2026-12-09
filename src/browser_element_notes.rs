@@ -1,6 +1,6 @@
 //! In-memory annotations belong to the tab, which owns its browser session lease.
 
-use super::{Tab, after_callback, emit, find, text_property};
+use super::{Tab, after_callback, can_pick_elements, emit, find, text_property};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::rc::Rc;
@@ -198,6 +198,9 @@ fn page_url(mut url: Url) -> Option<String> {
 }
 
 pub(super) fn change(tab: &Rc<Tab>, change: Change) -> Result<Value, String> {
+    if matches!(change, Change::Start(_) | Change::Open(_)) && !can_pick_elements(tab) {
+        return Err("The browser note picker requires the active browser panel.".into());
+    }
     match change {
         Change::Start(labels) => {
             tab.ensure_view()?;
@@ -272,7 +275,7 @@ pub(super) fn take(tab: &Rc<Tab>) -> Value {
     json!(notes)
 }
 
-fn stop(tab: &Rc<Tab>) {
+pub(super) fn stop(tab: &Rc<Tab>) {
     if !tab.notes.borrow().picking {
         return;
     }
@@ -545,7 +548,7 @@ fn install_if_ready(tab: &Rc<Tab>) -> Result<(), String> {
 }
 
 fn is_current(tab: &Tab, generation: u64) -> bool {
-    tab.notes.borrow().accepts(generation)
+    can_pick_elements(tab) && tab.notes.borrow().accepts(generation)
 }
 
 fn poll(tab: &Rc<Tab>, world: World) {

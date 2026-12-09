@@ -237,6 +237,11 @@ try {
   await browser("element-notes-change", { tabId: first.id, kind: "stop" });
   await browser("element-notes-change", { tabId: first.id, kind: "remove", noteId: "unknown" });
   await browser("element-notes-change", { tabId: first.id, kind: "open", noteId: "unknown" });
+  await browser("element-notes-change", { tabId: first.id, kind: "start", labels: noteLabels });
+  await browser("activate", second.id);
+  assert.deepEqual((await browser("list-tabs")).find(({ id }) => id === first.id).elementNotes, { picking: false, notes: [] });
+  await assert.rejects(browser("element-notes-change", { tabId: first.id, kind: "start", labels: noteLabels }), /active browser panel/);
+  await browser("activate", first.id);
   await browser("close", isolated.id);
   await assert.rejects(browser("element-notes-take", isolated.id), /Browser tab not found/);
   await browser("activate", first.id);
@@ -278,6 +283,7 @@ try {
   await assert.rejects(ipc("browser-dock:perform-action", { type: "stop" }), /unavailable/);
   const dockAgent = { id: agent.id, name: "Browser smoke", title: "", description: "", avatarSeed: agent.id, avatarHue: null, avatarUrl: null };
   const dockPresentation = {
+    openrustTabId: first.id,
     agent: dockAgent, agents: [dockAgent], skills: [], mcpServers: [], draft: { text: "Fixture draft", revision: 1 },
     focusRequest: 0, sendShortcut: "enter", working: false, deliveries: [], hold: null, editingDeliveryId: null,
     canSteer: false, steerSupported: false, canRunAsTask: false, island: null, handoffPending: false, canHandoff: false, notes: [],
@@ -291,9 +297,14 @@ try {
   await assert.rejects(invokeIn(overlay, "browser-dock:publish-presentation", null), /unavailable/);
   await assert.rejects(invokeIn(overlay, "browser:window-open"), /unavailable/);
   await assert.rejects(invokeIn(overlay, "app:set-language-preference", { language: "en" }), /unavailable/);
+  const getDockScope = () => overlay("window.openbot.browserDock.getPresentation().then(model => model?.openrustDockScope ?? null)");
+  let dockScope = await getDockScope();
+  assert.equal(typeof dockScope, "string");
   await assert.rejects(invokeIn(overlay, "browser-dock:set-frame", { seq: 400, height: -1, glass: [] }), /Invalid browser dock frame/);
-  const setDockFrame = (seq, width, height) =>
-    invokeIn(overlay, "browser-dock:set-frame", { seq, height, glass: [], anchor: { width } });
+  const setDockFrame = (seq, width, height, openrustDockScope = dockScope) =>
+    invokeIn(overlay, "browser-dock:set-frame", { seq, height, glass: [], anchor: { width }, openrustDockScope });
+  const sendDockAction = (text, openrustDockScope = dockScope) =>
+    invokeIn(overlay, "browser-dock:perform-action", { type: "value-change", text, openrustDockScope });
   const dockHasSize = (width, height) =>
     overlay(`Math.abs(innerWidth - ${width}) <= 2 && Math.abs(innerHeight - ${height}) <= 2`);
   const shownBeforeResize = await evaluate("window.dockStates.slice()");
@@ -305,9 +316,34 @@ try {
   await setDockFrame(400, 500, 250);
   assert(await dockHasSize(400, 96));
   assert.deepEqual(await evaluate("window.dockStates.slice()"), shownBeforeResize);
-  await invokeIn(overlay, "browser-dock:perform-action", { type: "value-change", text: "Edited fixture draft" });
-  await until(() => evaluate("window.dockActions.some(action => action.type === 'value-change' && action.text === 'Edited fixture draft')"), "the main-window draft action");
+  await sendDockAction("Edited fixture draft");
+  await until(() => evaluate(`window.dockActions.some(action => action.type === 'value-change' &&
+    action.text === 'Edited fixture draft' && action.openrustTabId === ${JSON.stringify(first.id)})`), "the tab-scoped main-window draft action");
   await overlay("window.dockPresentations = []; window.openbot.browserDock.onPresentation(model => window.dockPresentations.push(model)); true");
+  await setDockFrame(402, 416, 192);
+  await until(() => dockHasSize(416, 192), "the first tab's open dock");
+  await setDockFrame(403, 400, 56);
+  const firstDockScope = dockScope;
+  await browser("activate", second.id);
+  await waitForDock(false);
+  assert.equal(await getDockScope(), null);
+  await assert.rejects(publishDock(dockPresentation), /obsolete/);
+  await publishDock({ ...dockPresentation, openrustTabId: second.id, draft: { text: "Second tab", revision: 1 } });
+  await waitForDock(true);
+  dockScope = await getDockScope();
+  assert.notEqual(dockScope, firstDockScope);
+  await setDockFrame(501, 392, 176);
+  await assert.rejects(setDockFrame(999, 550, 250, firstDockScope), /obsolete/);
+  await assert.rejects(sendDockAction("Old tab's edit", firstDockScope), /obsolete/);
+  await delay(550);
+  assert(await dockHasSize(392, 176));
+  await browser("activate", first.id);
+  await waitForDock(false);
+  assert.equal(await getDockScope(), null);
+  await publishDock(dockPresentation);
+  await waitForDock(true);
+  dockScope = await getDockScope();
+  assert.notEqual(dockScope, firstDockScope);
 
   const beforeDetach = hits.length;
   await evaluate("window.browserWindowEvents = []; window.openbot.browser.onWindowEvent(event => window.browserWindowEvents.push(event)); true");
@@ -352,6 +388,7 @@ try {
   await until(() => evaluate("window.browserWindowEvents.some(event => event.type === 'dock')"), "the dock event");
   await until(async () => !(await listTargets()).some(({ url }) => isDetached(url)), "the docked window to close");
   await browser("set-visible", { visible: true, target: "main", bounds: sidebar });
+  await publishDock(dockPresentation);
   await waitForDock(true);
   assert.equal((await getFirst()).environment.viewport.width, sidebar.width);
   const dockedPage = await until(() => viewportHit(beforeDock, sidebar.width, sidebar.height), "the docked native page bounds");
@@ -374,6 +411,7 @@ try {
   await browser("set-visible", { visible: true, target: "main", bounds: sidebar });
   await publishDock(dockPresentation);
   await waitForDock(true);
+  dockScope = await getDockScope();
   const shownBeforePip = await evaluate("window.dockStates.length");
   await setDockFrame(402, 416, 192);
   await until(() => dockHasSize(416, 192), "the restored dock frame before floating");
@@ -381,6 +419,9 @@ try {
   const beforePip = hits.length;
   const pipBounds = await browser("picture-in-picture-open", { x: 40, y: 50, width: 420, height: 300 });
   await waitForDock(false);
+  assert.equal(await getDockScope(), null);
+  await assert.rejects(setDockFrame(404, 400, 56), /obsolete/);
+  await assert.rejects(browser("element-notes-change", { tabId: first.id, kind: "start", labels: noteLabels }), /active browser panel/);
   assert(pipBounds.width >= 300 && pipBounds.height >= 220);
   assert.deepEqual(await browser("picture-in-picture-open"), pipBounds);
   const pip = await connectTarget(isPip, "the floating browser renderer");
