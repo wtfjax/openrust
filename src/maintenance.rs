@@ -60,7 +60,7 @@ fn destination(backend: &Backend, name: &str, filter: &str, extension: &str) -> 
 pub fn handle(backend: &Backend, channel: &str) -> Option<Result<Value, String>> {
     let (name, filter, extension) = match channel {
         "maintenance:export-data" => ("backup", "ZIP archive", "zip"),
-        // coverage-partial: maintenance:export-diagnostics — sem histórico do Electron, atualizador ou sessões de controle
+        // coverage-partial: maintenance:export-diagnostics — inclui estado e histórico do atualizador Rust; faltam histórico do Electron e sessões de controle
         "maintenance:export-diagnostics" => ("diagnostics", "JSON document", "json"),
         _ => return None,
     };
@@ -164,6 +164,7 @@ fn collect_diagnostics(backend: &Backend, root: &Path) -> Result<Value, String> 
         array(&servers),
         tab_count,
         &metrics,
+        &backend.updates,
     ))
 }
 
@@ -183,6 +184,7 @@ fn diagnostics(
     servers: &[Value],
     tab_count: Option<usize>,
     metrics: &Value,
+    updates: &crate::updates::Updates,
 ) -> Value {
     let queue_counts: Vec<_> = queues
         .iter()
@@ -254,8 +256,7 @@ fn diagnostics(
         "browser": {"tabCount": tab_count, "activeControlCount": null},
         "resources": {"device": null, "sampleIntervalMs": null, "lastSample": sample,
             "lastStallProfile": null, "today": null, "previousDay": null},
-        "update": {"phase": "idle", "currentVersion": VERSION, "availableVersion": null,
-            "progress": null, "checkedAt": null, "errorCode": null, "history": []},
+        "update": updates.diagnostics(),
         "trace": [],
         "privacy": PRIVACY,
     })
@@ -526,7 +527,8 @@ mod tests {
             "url": private, "headers": [{"value": private}], "path": private}),
         ];
         let metrics = json!({"cpuPercent": 32, "memoryTotalBytes": private, "device": private});
-        let document = diagnostics(&status, &queues, &servers, Some(2), &metrics);
+        let updates = crate::updates::Updates::default();
+        let document = diagnostics(&status, &queues, &servers, Some(2), &metrics, &updates);
         let path = fixture.0.join("diagnostics.json");
         fs::write(&path, b"an earlier report").unwrap();
         write_atomic(&path, |file| write_json(file, &document)).unwrap();
@@ -543,6 +545,8 @@ mod tests {
         );
         assert_eq!(document["browser"]["tabCount"], 2);
         assert_eq!(document["resources"]["lastSample"]["cpuPercent"], 32);
+        assert_eq!(document["update"]["phase"], "idle");
+        assert_eq!(document["update"]["history"], json!([]));
         assert!(!document.to_string().contains(private));
     }
 }

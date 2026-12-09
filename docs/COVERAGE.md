@@ -752,7 +752,7 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 
 ### maintenance
 
-- `maintenance:export-diagnostics` · parcial: sem histórico do Electron, atualizador ou sessões de controle
+- `maintenance:export-diagnostics` · parcial: inclui estado e histórico do atualizador Rust; faltam histórico do Electron e sessões de controle
 
 ### browser-dock
 

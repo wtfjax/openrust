@@ -1,10 +1,10 @@
 //! Desktop update status, stable release checks and pending relaunches.
 
-use chrono::{SecondsFormat, Utc};
+use chrono::{DateTime, SecondsFormat, Utc};
 use semver::Version;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 use url::Url;
@@ -12,6 +12,7 @@ use url::Url;
 const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 const LATEST_RELEASE: &str = "https://api.github.com/repos/wtfjax/openrust/releases/latest";
 const RELEASE_DOWNLOADS: &str = "https://github.com/wtfjax/openrust/releases/download/";
+const MAX_DIAGNOSTIC_EVENTS: usize = 20;
 
 pub struct Updates {
     state: Mutex<State>,
@@ -20,11 +21,26 @@ pub struct Updates {
 
 struct State {
     release: Value,
+    history: VecDeque<Value>,
     waiting_for: Option<Vec<&'static str>>,
     restarting: bool,
 }
 
 impl State {
+    fn record_release(&mut self, release: Value, at: DateTime<Utc>) {
+        if let Some(phase) = diagnostic_phase(&release) {
+            if self.history.len() == MAX_DIAGNOSTIC_EVENTS {
+                self.history.pop_front();
+            }
+            self.history.push_back(json!({
+                "at": at.to_rfc3339_opts(SecondsFormat::Millis, true),
+                "phase": phase,
+                "errorCode": diagnostic_error(&release),
+            }));
+        }
+        self.release = release;
+    }
+
     fn snapshot(&self) -> Value {
         let mut status = self.release.clone();
         if let Some(reasons) = &self.waiting_for {
@@ -39,6 +55,7 @@ impl Default for Updates {
         Self {
             state: Mutex::new(State {
                 release: status("idle", None, None, None),
+                history: VecDeque::new(),
                 waiting_for: None,
                 restarting: false,
             }),
@@ -54,6 +71,27 @@ impl Updates {
 
     pub fn status(&self) -> Value {
         self.lock().snapshot()
+    }
+
+    pub(crate) fn diagnostics(&self) -> Value {
+        let state = self.lock();
+        let available = state.release["availableVersion"]
+            .as_str()
+            .and_then(|value| Version::parse(value).ok())
+            .map(|version| format!("{}.{}.{}", version.major, version.minor, version.patch));
+        let checked_at = state.release["checkedAt"]
+            .as_str()
+            .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
+            .map(|value| value.to_utc().to_rfc3339_opts(SecondsFormat::Millis, true));
+        json!({
+            "phase": diagnostic_phase(&state.release),
+            "currentVersion": CURRENT_VERSION,
+            "availableVersion": available,
+            "progress": state.release["progress"].as_f64().filter(|value| (0.0..=100.0).contains(value)),
+            "checkedAt": checked_at,
+            "errorCode": diagnostic_error(&state.release),
+            "history": state.history,
+        })
     }
 
     pub fn schedule_relaunch(&self, target: &Value, emit: impl Fn(Value)) -> Result<Value, String> {
@@ -150,7 +188,8 @@ impl Updates {
                 return state.snapshot();
             }
             let previous_check = state.release["checkedAt"].as_str();
-            state.release = status("checking", previous_check, None, None);
+            let checking = status("checking", previous_check, None, None);
+            state.record_release(checking, Utc::now());
             emit(state.snapshot());
         }
 
@@ -158,7 +197,8 @@ impl Updates {
             let installed = Version::parse(current).map_err(|_| "Invalid OpenRust version.")?;
             Ok(latest.map(|release| (release.version.cmp_precedence(&installed).is_gt(), release)))
         });
-        let checked_at = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
+        let finished_at = Utc::now();
+        let checked_at = finished_at.to_rfc3339_opts(SecondsFormat::Millis, true);
         let next = match result {
             Ok(Some((true, release))) => status(
                 "idle",
@@ -177,10 +217,33 @@ impl Updates {
         };
 
         let mut state = self.lock();
-        state.release = next;
+        state.record_release(next, finished_at);
         emit(state.snapshot());
         state.snapshot()
     }
+}
+
+fn diagnostic_phase(release: &Value) -> Option<&str> {
+    release["phase"].as_str().filter(|phase| {
+        matches!(
+            *phase,
+            "idle"
+                | "checking"
+                | "available"
+                | "downloading"
+                | "ready"
+                | "installing"
+                | "up-to-date"
+                | "error"
+                | "unsupported"
+        )
+    })
+}
+
+fn diagnostic_error(release: &Value) -> Option<&str> {
+    release["errorCode"]
+        .as_str()
+        .filter(|code| matches!(*code, "check_failed" | "download_failed" | "install_failed"))
 }
 
 fn status(
@@ -402,10 +465,76 @@ mod tests {
         assert_eq!(next["availableVersion"], Value::Null);
         assert_eq!(next["errorCode"], Value::Null);
         assert!(chrono::DateTime::parse_from_rfc3339(next["checkedAt"].as_str().unwrap()).is_ok());
+        let diagnostics = updates.diagnostics();
+        assert_eq!(diagnostics["phase"], "idle");
+        assert_eq!(diagnostics["checkedAt"], next["checkedAt"]);
+        assert_eq!(diagnostics["availableVersion"], Value::Null);
+        assert_eq!(diagnostics["history"][0]["phase"], "checking");
+        assert_eq!(
+            diagnostics["history"][1],
+            json!({ "at": next["checkedAt"], "phase": "idle", "errorCode": null })
+        );
+        assert!(diagnostics.get("latestReleaseVersion").is_none());
         assert_eq!(
             updates.download().unwrap_err(),
             "This OpenRust release has no uploaded artifacts."
         );
+    }
+
+    #[test]
+    fn diagnostics_keep_only_the_latest_safe_update_events() {
+        let updates = Updates::default();
+        assert_eq!(updates.diagnostics()["history"], json!([]));
+        let private = "fixture-token@example.test";
+        let first_second = 1_765_000_000;
+        {
+            let mut state = updates.lock();
+            for offset in 0..25 {
+                let at = DateTime::from_timestamp(first_second + offset, 0).unwrap();
+                let mut entry = status("error", None, None, Some(private));
+                entry["url"] = json!("https://example.test/private");
+                entry["path"] = json!(r"C:\private\updater.log");
+                state.record_release(entry, at);
+            }
+            let at = DateTime::from_timestamp(first_second + 25, 0).unwrap();
+            let entry = json!({
+                "phase": "up-to-date",
+                "currentVersion": private,
+                "availableVersion": "2.0.0+fixture-token",
+                "checkedAt": private,
+                "progress": 120,
+                "errorCode": private,
+                "message": private,
+            });
+            state.record_release(entry, at);
+        }
+        let report = updates.diagnostics();
+        let history = report["history"].as_array().unwrap();
+        assert_eq!(history.len(), 20);
+        let start = DateTime::from_timestamp(first_second + 6, 0)
+            .unwrap()
+            .to_rfc3339_opts(SecondsFormat::Millis, true);
+        assert_eq!(
+            history[0],
+            json!({ "at": start, "phase": "error", "errorCode": "check_failed" })
+        );
+        assert_eq!(history[19]["phase"], "up-to-date");
+        assert_eq!(history[19]["errorCode"], Value::Null);
+        assert_eq!(report["currentVersion"], CURRENT_VERSION);
+        assert_eq!(report["availableVersion"], "2.0.0");
+        assert_eq!(report["checkedAt"], Value::Null);
+        assert_eq!(report["errorCode"], Value::Null);
+        assert_eq!(report["progress"], Value::Null);
+        let serialized = report.to_string();
+        for segment in [
+            "fixture-token",
+            "https://",
+            "private",
+            "updater.log",
+            "message",
+        ] {
+            assert!(!serialized.contains(segment));
+        }
     }
 
     fn checked_artifacts(updates: &Updates, assets: Vec<Value>) -> Value {
