@@ -91,10 +91,8 @@ pub fn handle(
         "provider-runtimes:cancel" | "provider-admin:cancel-runtime" => {
             b.provider_runtimes.cancel(p)
         }
-        // coverage-partial: provider-runtimes:remove-download — operação indisponível, sem simulação pelo renderer.
-        "provider-runtimes:remove-download" => {
-            Err("This OpenRust build does not manage provider runtime installations.".into())
-        }
+        // coverage-partial: provider-runtimes:remove-download — remove o arquivo reconhecido e expirado do Codex no Windows x64.
+        "provider-runtimes:remove-download" => crate::provider_runtimes::remove(b, p),
         "agent:get-status" => Ok(crate::provider_admin::status(&b.store, &b.detected)),
         "agent:list-models" => Ok(Value::Array(crate::model_visibility::picker(
             &b.store,

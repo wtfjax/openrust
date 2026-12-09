@@ -1,10 +1,13 @@
-use super::{CatalogEntry, TIMEOUT, metadata_if_exists, real_entry, stable_version};
+use super::{
+    CatalogEntry, TIMEOUT, existing_root, metadata_if_exists, past_retention, real_entry,
+    stable_version,
+};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use url::Url;
 
 const NAME: &str = "codex-package-x86_64-pc-windows-msvc.tar.gz";
@@ -50,6 +53,150 @@ pub(super) fn check_cancel(cancel: &AtomicBool) -> Result<(), Failure> {
         return Err(Failure::Cancelled);
     }
     Ok(())
+}
+
+pub(super) struct Removable {
+    directory: PathBuf,
+    file: File,
+}
+
+impl Removable {
+    pub(super) fn inspect(
+        data: &Path,
+        entry: &CatalogEntry,
+        now: SystemTime,
+        for_removal: bool,
+    ) -> Result<Option<Self>, String> {
+        stable_version(&entry.version)?;
+        let root = existing_root(data, "codex", TARGET).map_err(removal_io)?;
+        let Some(root) = root else { return Ok(None) };
+        let directory = root.join(&entry.version);
+        if !metadata_if_exists(&directory)
+            .map_err(removal_io)?
+            .is_some_and(|meta| meta.is_dir() && real_entry(&meta) && past_retention(&meta, now))
+        {
+            return Ok(None);
+        }
+        let path = directory.join(NAME);
+        if !metadata_if_exists(&path)
+            .map_err(removal_io)?
+            .is_some_and(|meta| meta.is_file() && real_entry(&meta))
+        {
+            return Ok(None);
+        }
+        let mut options = OpenOptions::new();
+        options.read(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Foundation::GENERIC_READ;
+            use windows_sys::Win32::Storage::FileSystem::{
+                DELETE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
+            };
+            if for_removal {
+                options.access_mode(GENERIC_READ | DELETE).share_mode(0);
+            } else {
+                options.share_mode(FILE_SHARE_READ);
+            }
+            options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        }
+        #[cfg(not(windows))]
+        let _ = for_removal;
+
+        let mut file = match options.open(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(removal_io(error)),
+        };
+        let meta = file.metadata().map_err(removal_io)?;
+        if !meta.is_file()
+            || !real_entry(&meta)
+            || !past_retention(&meta, now)
+            || meta.len() != entry.download_bytes
+            || has_other_links(&file).map_err(removal_io)?
+        {
+            return Ok(None);
+        }
+        verify(
+            &mut file,
+            None,
+            entry,
+            &AtomicBool::new(false),
+            |_| {},
+            Instant::now() + TIMEOUT,
+        )
+        .map_err(|error| match error {
+            Failure::Failed(message) => message,
+            Failure::Cancelled => "The Codex archive inspection was cancelled.".into(),
+        })?;
+        // A sibling may have touched the version while the archive was being read.
+        if !metadata_if_exists(&directory)
+            .map_err(removal_io)?
+            .is_some_and(|meta| meta.is_dir() && real_entry(&meta) && past_retention(&meta, now))
+        {
+            return Ok(None);
+        }
+        Ok(Some(Self { directory, file }))
+    }
+
+    pub(super) fn delete(self) -> Result<(), String> {
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsRawHandle;
+            use windows_sys::Win32::Storage::FileSystem::{
+                FILE_DISPOSITION_INFO, FileDispositionInfo, SetFileInformationByHandle,
+            };
+            let info = FILE_DISPOSITION_INFO { DeleteFile: true };
+            // Delete through the verified handle, which has denied writes and renames since open.
+            let marked = unsafe {
+                SetFileInformationByHandle(
+                    self.file.as_raw_handle(),
+                    FileDispositionInfo,
+                    (&raw const info).cast(),
+                    std::mem::size_of_val(&info) as u32,
+                )
+            };
+            if marked == 0 {
+                return Err(removal_io(std::io::Error::last_os_error()));
+            }
+        }
+        drop(self.file);
+        #[cfg(not(windows))]
+        fs::remove_file(self.directory.join(NAME)).map_err(removal_io)?;
+        // Preserve anything else in the version directory.
+        let _ = fs::remove_dir(&self.directory);
+        Ok(())
+    }
+}
+
+fn has_other_links(file: &File) -> std::io::Result<bool> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+        };
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        // The open file owns this handle and info is writable for the call.
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(info.nNumberOfLinks != 1)
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Ok(file.metadata()?.nlink() != 1)
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        let _ = file;
+        Ok(true)
+    }
+}
+
+fn removal_io(error: std::io::Error) -> String {
+    format!("Could not access the cached Codex archive for removal: {error}")
 }
 
 fn io_failure(error: std::io::Error) -> Failure {

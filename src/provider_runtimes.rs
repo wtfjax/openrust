@@ -122,6 +122,7 @@ fn target() -> Option<&'static str> {
 pub struct Runtimes {
     state: Mutex<State>,
     refresh: Mutex<()>,
+    archive_access: Mutex<()>,
     finished: Condvar,
 }
 
@@ -159,11 +160,7 @@ impl Runtimes {
     ) -> Result<Value, String> {
         supported_download(input, target())?;
         let pinned = catalog()?;
-        let entry = pinned
-            .entries
-            .get(archive::TARGET)
-            .and_then(|providers| providers.get("codex"))
-            .ok_or("The catalog has no pinned Codex archive for Windows x64.")?;
+        let entry = pinned_codex(pinned)?;
         let request = archive::Request::pinned(entry)?;
         self.start_archive(crate::paths::root(), pinned, request, emit)
     }
@@ -198,6 +195,10 @@ impl Runtimes {
         request: archive::Request,
         emit: impl Fn(Value) + Send + Sync + 'static,
     ) -> Result<Value, String> {
+        let _access = self
+            .archive_access
+            .try_lock()
+            .map_err(|_| "The Codex archive is being inspected for removal.")?;
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if state.transfer.is_some() {
             return Ok(snapshot(pinned, Some(archive::TARGET), &state));
@@ -254,6 +255,51 @@ impl Runtimes {
         Ok(view)
     }
 
+    fn archive_is_downloading(&self) -> bool {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .transfer
+            .is_some()
+    }
+
+    fn remove_at(
+        &self,
+        data: &Path,
+        pinned: &Catalog,
+        entry: &CatalogEntry,
+        now: SystemTime,
+        delete: impl FnOnce(archive::Removable) -> Result<(), String>,
+        emit: impl Fn(Value),
+    ) -> Result<Value, String> {
+        let _access = self
+            .archive_access
+            .try_lock()
+            .map_err(|_| "The Codex archive is being inspected for removal.")?;
+        if self.archive_is_downloading() {
+            return Err("Cancel or finish the Codex archive download before removing it.".into());
+        }
+        let Some(archive) = archive::Removable::inspect(data, entry, now, true)? else {
+            let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            return Ok(snapshot(pinned, Some(archive::TARGET), &state));
+        };
+        delete(archive)?;
+
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state
+            .cached_archive
+            .as_ref()
+            .is_some_and(|cached| cached.version == entry.version)
+        {
+            state.cached_archive = None;
+        }
+        state.archive_error = None;
+        state.revision += 1;
+        let view = snapshot(pinned, Some(archive::TARGET), &state);
+        emit(view.clone());
+        Ok(view)
+    }
+
     fn check_at(
         &self,
         target: &str,
@@ -292,6 +338,14 @@ fn supported_download(input: &Value, target: Option<&str>) -> Result<(), String>
     } else {
         Err("This OpenRust build only caches Codex archives on Windows x64.".into())
     }
+}
+
+fn pinned_codex(pinned: &Catalog) -> Result<&CatalogEntry, String> {
+    pinned
+        .entries
+        .get(archive::TARGET)
+        .and_then(|providers| providers.get("codex"))
+        .ok_or_else(|| "The catalog has no pinned Codex archive for Windows x64.".into())
 }
 
 fn snapshot(pinned: &Catalog, target: Option<&str>, state: &State) -> Value {
@@ -465,6 +519,29 @@ pub fn measure(backend: &crate::ipc::Backend, input: &Value) -> Result<Value, St
     let Some(target) = target() else {
         return Ok(json!({ "bytes": 0, "versions": 0 }));
     };
+    if (provider, target) == ("codex", archive::TARGET) {
+        let entry = pinned_codex(catalog()?)?;
+        archive::pinned_url(entry)?;
+        let eligible = check_codex_removal(
+            backend,
+            entry,
+            backend.store.provider_activity().contains_key("codex"),
+        )
+        .is_ok();
+        let measured = if let Ok(_access) = backend.provider_runtimes.archive_access.try_lock()
+            && !backend.provider_runtimes.archive_is_downloading()
+            && eligible
+        {
+            archive::Removable::inspect(&crate::paths::root(), entry, SystemTime::now(), false)?
+                .is_some()
+        } else {
+            false
+        };
+        return Ok(json!({
+            "bytes": if measured { entry.download_bytes } else { 0 },
+            "versions": usize::from(measured),
+        }));
+    }
     let system = backend.detected.snapshot().is_some_and(|list| {
         list.iter()
             .any(|item| item.id == provider && item.available && item.version.is_some())
@@ -563,6 +640,76 @@ fn removable_at(
     Ok(json!({ "bytes": meter.bytes, "providers": providers }))
 }
 
+pub fn remove(backend: &crate::ipc::Backend, input: &Value) -> Result<Value, String> {
+    supported_download(input, target())?;
+    let pinned = catalog()?;
+    let entry = pinned_codex(pinned)?;
+    archive::pinned_url(entry)?;
+    {
+        let active = backend.store.provider_activity();
+        check_codex_removal(backend, entry, active.contains_key("codex"))?;
+    }
+    backend.provider_runtimes.remove_at(
+        &crate::paths::root(),
+        pinned,
+        entry,
+        SystemTime::now(),
+        |archive| {
+            // Recheck after hashing while holding admission for new provider work.
+            let active = backend.store.provider_activity();
+            check_codex_removal(backend, entry, active.contains_key("codex"))?;
+            archive.delete()
+        },
+        |view| backend.ob.emit_channel("provider-runtimes:event", view),
+    )
+}
+
+fn check_codex_removal(
+    backend: &crate::ipc::Backend,
+    entry: &CatalogEntry,
+    active: bool,
+) -> Result<(), String> {
+    if crate::installed_cli::saved_path(&backend.store, "codex").is_some() {
+        return Err("Codex is using a configured CLI path.".into());
+    }
+    if active || backend.detected.is_checking() {
+        return Err(
+            "Wait for Codex activity and CLI detection to finish before removing the archive."
+                .into(),
+        );
+    }
+    let detected = backend.detected.snapshot().unwrap_or_default();
+    let cli = detected
+        .iter()
+        .find(|item| item.id == "codex" && item.available);
+    can_remove_codex(
+        &entry.version,
+        cli.map(|item| item.version.as_deref()),
+        crate::provider_use::is_off(&backend.store, "codex"),
+    )
+}
+
+fn can_remove_codex(version: &str, cli: Option<Option<&str>>, off: bool) -> Result<(), String> {
+    match cli {
+        Some(reported) => {
+            let parsed = reported
+                .into_iter()
+                .flat_map(str::split_whitespace)
+                .find_map(|token| semver::Version::parse(token.trim_start_matches('v')).ok())
+                .ok_or("Could not identify the detected Codex version.")?;
+            let pinned = stable_version(version)?;
+            if (parsed.major, parsed.minor, parsed.patch)
+                == (pinned.major, pinned.minor, pinned.patch)
+            {
+                return Err("The cached archive matches the active Codex version.".into());
+            }
+        }
+        None if !off => return Err("Turn off Codex before removing its cached archive.".into()),
+        None => {}
+    }
+    Ok(())
+}
+
 fn measure_at(
     data: &Path,
     provider: &str,
@@ -609,6 +756,13 @@ fn release_number(name: &str) -> Option<[u64; 3]> {
         parts.next()?.parse().ok()?,
     ];
     parts.next().is_none().then_some(release)
+}
+
+fn past_retention(meta: &Metadata, now: SystemTime) -> bool {
+    meta.modified()
+        .ok()
+        .and_then(|at| now.duration_since(at).ok())
+        .is_some_and(|age| age >= RETENTION)
 }
 
 fn metadata_if_exists(path: &Path) -> std::io::Result<Option<Metadata>> {
@@ -892,6 +1046,14 @@ mod tests {
         fn archive_root(&self) -> PathBuf {
             self.0.join(".openrust/provider-runtimes/codex/win32-x64")
         }
+
+        fn write_archive(&self, entry: &CatalogEntry, contents: &[u8]) -> PathBuf {
+            let version = self.archive_root().join(&entry.version);
+            fs::create_dir_all(&version).unwrap();
+            let archive = version.join(entry.url.rsplit('/').next().unwrap());
+            fs::write(&archive, contents).unwrap();
+            archive
+        }
     }
 
     fn fixture_archive(url: &str, expected: &[u8]) -> archive::Request {
@@ -1070,6 +1232,15 @@ mod tests {
             )
             .unwrap();
         assert_eq!(duplicate, progress);
+        let remove = runtime.remove_at(
+            &scratch.0,
+            pinned,
+            &fixture_archive(&url, b"gooddata").entry,
+            SystemTime::now() + RETENTION * 2,
+            |_| panic!("removed while downloading"),
+            |_| panic!("unexpected removal event"),
+        );
+        assert!(remove.unwrap_err().contains("download"));
         let done = runtime.cancel_archive(pinned);
         assert_eq!(done, events.recv_timeout(TIMEOUT).unwrap());
         assert_ne!(done["revision"], begin["revision"]);
@@ -1077,6 +1248,19 @@ mod tests {
         assert!(done["catalog"]["cachedArchive"].is_null());
         assert_eq!(fs::read_dir(scratch.archive_root()).unwrap().count(), 0);
         assert_eq!(runtime.cancel_archive(pinned), done);
+        assert_eq!(
+            runtime
+                .remove_at(
+                    &scratch.0,
+                    pinned,
+                    &fixture_archive(&url, b"gooddata").entry,
+                    SystemTime::now() + RETENTION * 2,
+                    |_| panic!("cancelled archive remained removable"),
+                    |_| panic!("unexpected removal event"),
+                )
+                .unwrap(),
+            done
+        );
         server.join().unwrap();
     }
 
@@ -1124,6 +1308,158 @@ mod tests {
         assert_eq!(fs::read_dir(scratch.archive_root()).unwrap().count(), 0);
         server.join().unwrap();
         asset.join().unwrap();
+    }
+
+    #[test]
+    fn removal_protects_active_and_unidentified_versions() {
+        assert!(can_remove_codex("1.2.3", Some(Some("codex-cli 1.2.3")), true).is_err());
+        assert!(can_remove_codex("1.2.3", Some(Some("codex-cli 1.2.3+fixture")), false).is_err());
+        assert!(can_remove_codex("1.2.3", Some(Some("unknown")), true).is_err());
+        assert!(can_remove_codex("1.2.3", Some(None), true).is_err());
+        assert!(can_remove_codex("1.2.3", None, false).is_err());
+        assert!(can_remove_codex("1.2.3", None, true).is_ok());
+        assert!(can_remove_codex("1.2.3", Some(Some("codex-cli v2.0.0")), false).is_ok());
+    }
+
+    #[test]
+    fn removes_only_the_expired_recognized_archive_and_emits_new_state() {
+        let scratch = Scratch::new();
+        let runtime = Runtimes::default();
+        let pinned = catalog().unwrap();
+        let entry = fixture_archive("http://127.0.0.1:1/unused", b"archive").entry;
+        let archive = scratch.write_archive(&entry, b"archive");
+        let sibling = archive.with_file_name("unknown.txt");
+        fs::write(&sibling, "preserve me").unwrap();
+        let mut unknown = entry.clone();
+        unknown.version = "1.0.1".into();
+        let other = scratch.write_archive(&unknown, b"archive");
+        let staging = scratch.archive_root().join(".staging-fixture");
+        fs::create_dir(&staging).unwrap();
+        fs::write(staging.join("partial"), b"unfinished").unwrap();
+        runtime.state.lock().unwrap().cached_archive = Some(entry.clone());
+
+        let recent = runtime
+            .remove_at(
+                &scratch.0,
+                pinned,
+                &entry,
+                SystemTime::now(),
+                |_| panic!("recent archive was deleted"),
+                |_| panic!("unexpected removal event"),
+            )
+            .unwrap();
+        assert_eq!(recent["catalog"]["cachedArchive"]["version"], entry.version);
+        let (send, events) = std::sync::mpsc::channel();
+        let stale = SystemTime::now() + RETENTION * 2;
+        assert!(
+            archive::Removable::inspect(&scratch.0, &entry, stale, false)
+                .unwrap()
+                .is_some()
+        );
+        let removed = runtime
+            .remove_at(
+                &scratch.0,
+                pinned,
+                &entry,
+                stale,
+                archive::Removable::delete,
+                |view| send.send(view).unwrap(),
+            )
+            .unwrap();
+        assert_eq!(events.try_recv().unwrap(), removed);
+        assert_eq!(removed["revision"], 1);
+        assert!(removed["catalog"]["cachedArchive"].is_null());
+        assert!(!archive.exists());
+        assert_eq!(fs::read(sibling).unwrap(), b"preserve me");
+        assert_eq!(fs::read(other).unwrap(), b"archive");
+        assert_eq!(fs::read(staging.join("partial")).unwrap(), b"unfinished");
+        assert_eq!(
+            runtime
+                .remove_at(
+                    &scratch.0,
+                    pinned,
+                    &entry,
+                    stale,
+                    |_| panic!("missing archive was deleted"),
+                    |_| panic!("unexpected removal event")
+                )
+                .unwrap(),
+            removed
+        );
+    }
+
+    #[test]
+    fn leaves_corrupt_and_linked_archives_untouched() {
+        let scratch = Scratch::new();
+        let entry = fixture_archive("http://127.0.0.1:1/unused", b"archive").entry;
+        let path = scratch.write_archive(&entry, b"changed");
+        let stale = SystemTime::now() + RETENTION * 2;
+        let inspect = || archive::Removable::inspect(&scratch.0, &entry, stale, true);
+        assert!(matches!(inspect(), Err(message) if message.contains("SHA-256")));
+        assert_eq!(fs::read(&path).unwrap(), b"changed");
+        fs::write(&path, b"archive").unwrap();
+        let link = scratch.0.join("hard-link");
+        fs::hard_link(&path, &link).unwrap();
+        assert!(matches!(inspect(), Ok(None)));
+        assert_eq!(fs::read(&path).unwrap(), b"archive");
+        assert_eq!(fs::read(&link).unwrap(), b"archive");
+    }
+
+    #[test]
+    fn conflicts_leave_archive_intact_and_removal_can_retry() {
+        let scratch = Scratch::new();
+        let runtime = Arc::new(Runtimes::default());
+        let pinned = catalog().unwrap();
+        let request = || fixture_archive("http://127.0.0.1:1/unused", b"archive");
+        let entry = request().entry;
+        let file = scratch.write_archive(&entry, b"archive");
+        let stale = SystemTime::now() + RETENTION * 2;
+        #[cfg(windows)]
+        {
+            let reader = fs::File::open(&file).unwrap();
+            assert!(
+                runtime
+                    .remove_at(
+                        &scratch.0,
+                        pinned,
+                        &entry,
+                        stale,
+                        archive::Removable::delete,
+                        |_| panic!("locked archive changed")
+                    )
+                    .is_err()
+            );
+            drop(reader);
+        }
+        let blocked = runtime.remove_at(
+            &scratch.0,
+            pinned,
+            &entry,
+            stale,
+            |_| Err("Codex became active".into()),
+            |_| panic!("guard failure changed the archive"),
+        );
+        assert_eq!(blocked.unwrap_err(), "Codex became active");
+        assert_eq!(fs::read(&file).unwrap(), b"archive");
+        runtime
+            .remove_at(
+                &scratch.0,
+                pinned,
+                &entry,
+                stale,
+                |archive| {
+                    let download =
+                        runtime.start_archive(scratch.0.clone(), pinned, request(), |_| {
+                            panic!("download started during removal")
+                        });
+                    assert!(download.unwrap_err().contains("removal"));
+                    assert_eq!(runtime.cancel_archive(pinned)["revision"], 0);
+                    archive.delete()
+                },
+                |_| {},
+            )
+            .unwrap();
+        assert!(!file.exists());
     }
 
     #[test]
