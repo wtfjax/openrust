@@ -2,10 +2,10 @@
 //! settings dialogs call this through the existing scoped IPC contract.
 // coverage-partial: agent:channels:list — lista histórico, sessões e tarefas de rotinas locais; faltam outras tarefas e remoto
 // coverage-partial: agent:channels:read — pagina histórico, menções e tarefas de rotinas locais; faltam outras tarefas e remoto
-// coverage-partial: agent:channels:command — executa menções e vincula tentativas de rotinas locais; faltam demais comandos de tarefas, anexos e roteamento automático
-// coverage-partial: agent:channels:delete-message — opera no histórico local; faltam cópias de tarefas e servidores remotos
-// coverage-partial: agent:channels:delete-history — apaga o histórico e desvincula sessões locais; faltam tarefas e servidores remotos
-// coverage-partial: agent:channels:clear-context — marca o novo contexto e desvincula sessões locais; faltam tarefas e servidores remotos
+// coverage-partial: agent:channels:command — executa menções e controla tarefas de rotinas locais; faltam outras tarefas, anexos, roteamento automático e remoto
+// coverage-partial: agent:channels:delete-message — protege os registros de tarefas de rotinas locais; faltam outras tarefas e servidores remotos
+// coverage-partial: agent:channels:delete-history — apaga o histórico, encerra tarefas de rotinas locais e desvincula sessões; faltam outras tarefas e remoto
+// coverage-partial: agent:channels:clear-context — marca o novo contexto e desvincula sessões de menções e rotinas locais; faltam outras tarefas e remoto
 // coverage-partial: agent:channels:compact-availability — detecta membros locais compatíveis; falta consultar servidores remotos
 // coverage-partial: agent:channels:compact-context — compacta sessões locais de menções; faltam sessões isoladas, de tarefas e remotas
 // coverage-partial: agent:channel-folders:choose — salva a seleção, sem conceder acesso aos membros
@@ -487,7 +487,18 @@ fn update_draft(
     Ok(channel)
 }
 
+#[cfg(test)]
 fn command(store: &Store, payload: &Value) -> Result<(String, Map<String, Value>), String> {
+    apply_command(store, payload).map(|(id, channel, _)| (id, channel))
+}
+
+type CommandResult = (
+    String,
+    Map<String, Value>,
+    Option<routine_tasks::InterruptedDelivery>,
+);
+
+fn apply_command(store: &Store, payload: &Value) -> Result<CommandResult, String> {
     let id = identifier(&payload["channelId"]).ok_or(BAD_COMMAND)?;
     let operation = identifier(&payload["operationId"]).ok_or(BAD_COMMAND)?;
     let kind = payload["type"].as_str().ok_or(BAD_COMMAND)?;
@@ -496,7 +507,7 @@ fn command(store: &Store, payload: &Value) -> Result<(String, Map<String, Value>
         "restore" | "archive" => None,
         "read" if sequence(&payload["throughSequence"]).is_some() => None,
         "send" | "request" if valid_execution_command(kind, payload) => None,
-        _ if valid_execution_command(kind, payload) => return Err(EXECUTION_UNAVAILABLE.into()),
+        _ if routine_tasks::is_control(kind) && valid_execution_command(kind, payload) => None,
         _ => return Err(BAD_COMMAND.into()),
     };
 
@@ -510,7 +521,7 @@ fn command(store: &Store, payload: &Value) -> Result<(String, Map<String, Value>
             write(&tx, id, &mut channel)?;
         }
         tx.commit().map_err(db_error)?;
-        return Ok((id.into(), channel));
+        return Ok((id.into(), channel, None));
     }
     let applied_channel = tx
         .query_row(
@@ -529,8 +540,9 @@ fn command(store: &Store, payload: &Value) -> Result<(String, Map<String, Value>
             write(&tx, id, &mut channel)?;
         }
         tx.commit().map_err(db_error)?;
-        return Ok((id.into(), channel));
+        return Ok((id.into(), channel, None));
     }
+    let mut interrupted = None;
     let mut channel = if let Some(draft) = draft {
         update_draft(&tx, id, get(&tx, id)?, draft, payload["update"] == true)?
     } else {
@@ -550,6 +562,9 @@ fn command(store: &Store, payload: &Value) -> Result<(String, Map<String, Value>
                 }
                 channel.insert("archived".into(), json!(kind == "archive"));
             }
+            _ if routine_tasks::is_control(kind) => {
+                interrupted = routine_tasks::control(&tx, &channel, id, operation, kind, payload)?;
+            }
             _ => return Err(BAD_COMMAND.into()),
         }
         channel
@@ -563,7 +578,7 @@ fn command(store: &Store, payload: &Value) -> Result<(String, Map<String, Value>
     )
     .map_err(db_error)?;
     tx.commit().map_err(db_error)?;
-    Ok((id.into(), channel))
+    Ok((id.into(), channel, interrupted))
 }
 
 fn delete(store: &Store, id: &str) -> Result<u64, String> {
@@ -825,22 +840,32 @@ pub fn handle(
     Some(match name {
         "agent:channels:list" => list(&b.store),
         "agent:channels:read" => page(&b.store, payload),
-        "agent:channels:command" => command(&b.store, payload).map(|(id, channel)| {
-            changed(b, &id, revision(&channel));
-            if payload["type"] == "save" {
-                b.ob.event(json!({ "type": "channel-routines-changed", "channelId": id }));
-            }
-            if matches!(payload["type"].as_str(), Some("send" | "restore")) {
-                b.ob.rt.notify();
-            }
-            if matches!(
-                payload["type"].as_str(),
-                Some("save" | "archive" | "restore")
-            ) {
-                crate::routines::arm();
-            }
-            Value::Object(channel)
-        }),
+        "agent:channels:command" => {
+            let kind = payload["type"].as_str().unwrap_or_default();
+            let task_control = routine_tasks::is_control(kind);
+            let result = {
+                let _dispatch = task_control.then(|| b.ob.rt.dispatch());
+                apply_command(&b.store, payload).map(|(id, channel, interrupted)| {
+                    if let Some(delivery) = interrupted {
+                        b.ob.rt.cancel_delivery(&delivery.lane, delivery.item);
+                    }
+                    (id, channel)
+                })
+            };
+            result.map(|(id, channel)| {
+                changed(b, &id, revision(&channel));
+                if kind == "save" || task_control {
+                    b.ob.event(json!({ "type": "channel-routines-changed", "channelId": id }));
+                }
+                if matches!(kind, "send" | "restore") || task_control {
+                    b.ob.rt.notify();
+                }
+                if matches!(kind, "save" | "archive" | "restore") || task_control {
+                    crate::routines::arm();
+                }
+                Value::Object(channel)
+            })
+        }
         "agent:channels:delete-message" => {
             history::delete_message(&b.store, payload).map(|(id, revision)| {
                 changed(b, id, revision);
@@ -856,6 +881,9 @@ pub fn handle(
                 };
                 if let Some(revision) = revision {
                     changed(b, id, revision);
+                    if name == "agent:channels:delete-history" {
+                        b.ob.event(json!({ "type": "channel-routines-changed", "channelId": id }));
+                    }
                 }
                 Ok(Value::Null)
             })

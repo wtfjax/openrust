@@ -323,8 +323,10 @@ pub(super) fn answer(
         "createdAt": iso(now_ms()), "status": status, "replyToMessageId": request,
         "turnId": format!("turn-{queue_id}"),
     });
+    let author = json!({"kind": "agent", "id": agent.id, "name": agent.name});
     if let Some(mut entry) = message(db, channel, &response)? {
         body["createdAt"] = entry["message"]["createdAt"].take();
+        entry["author"] = author;
         entry["message"] = body;
         db.execute(
             "UPDATE channel_messages SET document = ?3 WHERE channel_id = ?1 AND id = ?2",
@@ -332,19 +334,15 @@ pub(super) fn answer(
         )
         .map_err(db_error)?;
     } else {
-        append(
-            db,
-            channel,
-            &response,
-            json!({"kind": "agent", "id": agent.id, "name": agent.name}),
-            body,
-        )?;
+        append(db, channel, &response, author, body)?;
     }
     Ok(())
 }
 
+pub(super) const REPLY_PREFIX: &str = "channel-reply-";
+
 pub(super) fn reply_id(request: &str) -> String {
-    format!("channel-reply-{request}")
+    format!("{REPLY_PREFIX}{request}")
 }
 
 pub(super) fn mark_read(db: &Connection, id: &str, through: i64) -> Result<(), String> {
@@ -373,6 +371,7 @@ pub(super) fn delete_message<'a>(
     let entry = message(&tx, id, message_id)?.ok_or(MESSAGE_MISSING)?;
     if entry["message"]["status"] == "streaming"
         || super::turns::busy(&tx, id, Some(message_id), false)?
+        || super::routine_tasks::protects_message(&tx, id, message_id)?
     {
         return Err(MESSAGE_BUSY.into());
     }
@@ -453,6 +452,7 @@ pub(super) fn delete_history(store: &Store, id: &str) -> Result<Option<u64>, Str
         id,
         "Wait until the work in this channel stops, then delete its history.",
     )?;
+    super::routine_tasks::finish_cleared_history(&tx, id)?;
     let removed = tx
         .execute("DELETE FROM channel_messages WHERE channel_id = ?1", [id])
         .map_err(db_error)?;

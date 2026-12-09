@@ -563,9 +563,15 @@ pub(crate) fn tick(ob: &Ob, started_at: i64, now: i64) {
 fn has_live_run(db: &Connection, routine: &Routine) -> Result<bool, String> {
     db.query_row(
         "SELECT EXISTS (
-            SELECT 1 FROM channel_routine_runs AS run JOIN channel_routine_jobs AS job ON job.run_id = run.id
+            SELECT 1 FROM channel_routine_runs AS run
             WHERE run.channel_id = ?1 AND run.routine_id = ?2
-              AND json_extract(run.document, '$.status') IN ('queued', 'running')
+              AND (
+                (json_extract(run.document, '$.status') IN ('queued', 'running')
+                 AND EXISTS (SELECT 1 FROM channel_routine_jobs WHERE run_id = run.id))
+                OR
+                (json_extract(run.document, '$.status') = 'needs-attention'
+                 AND EXISTS (SELECT 1 FROM channel_routine_tasks WHERE run_id = run.id AND channel_id = ?1))
+              )
         )",
         params![routine.channel_id, routine.id],
         |row| row.get(0),
@@ -922,6 +928,200 @@ mod tests {
 
     fn status(store: &Store, channel: &str, routine: &str) -> Value {
         list_runs(store, channel, routine, 1).unwrap()[0]["status"].clone()
+    }
+
+    fn task_action(kind: &str, operation: &str, task: &Value, recipient: Option<&str>) -> Value {
+        json!({
+            "type":kind, "operationId":operation, "channelId":"alpha",
+            "taskId":task, "recipientAgentId":recipient,
+        })
+    }
+
+    #[test]
+    fn stopping_a_running_task_rejects_stale_output_and_reassigns_the_same_task() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("channel-task-controls.sqlite");
+        let store = Store::open(&path).unwrap();
+        seed_agents(&store);
+        save_channel(
+            &store,
+            "alpha",
+            "create-alpha",
+            &["worker", "other"],
+            Some("worker"),
+        );
+        save_channel(&store, "beta", "create-beta", &["worker"], None);
+        let routine = seed_routine(&store, "alpha");
+        let beta_routine = seed_routine(&store, "beta");
+        let (run, _) = test_run(&store, "alpha", &routine, 1_000).unwrap();
+        test_run(&store, "beta", &beta_routine, 1_000).unwrap();
+        let alpha = json!({"channelId":"alpha"});
+        let beta = json!({"channelId":"beta"});
+        let task = page(&store, &alpha).unwrap()["tasks"][0]["id"].clone();
+        let beta_before = page(&store, &beta).unwrap();
+        let mut cross_channel = task_action("stop", "wrong-channel", &task, None);
+        cross_channel["channelId"] = json!("beta");
+        assert!(command(&store, &cross_channel).is_err());
+        assert!(command(&store, &task_action("cancel", "too-early", &task, None)).is_err());
+
+        let old_lane = turns::threads(&store.db(), "alpha").unwrap()[0]["threadId"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let old_item = turns::claim(&store, &old_lane).unwrap().unwrap();
+        let stop = task_action("stop", "stop-alpha", &task, None);
+        let stopped = turns::run(
+            &store,
+            &old_item,
+            &Cancel::default(),
+            |_| {},
+            |input, emit, _| {
+                assert!(input.mcp_exe.is_some());
+                emit(Ev::Session("superseded-provider-session".into()));
+                let (_, _, interrupted) = super::super::apply_command(&store, &stop).unwrap();
+                let interrupted = interrupted.unwrap();
+                assert_eq!(
+                    (interrupted.lane, interrupted.item),
+                    (old_lane.clone(), old_item.id)
+                );
+                assert!(!super::super::history_tool::available(
+                    &store,
+                    "worker",
+                    &old_lane,
+                    &format!("turn-{}", old_item.id)
+                ));
+                Ok("Stale provider reply".into())
+            },
+        )
+        .unwrap();
+        assert!(stopped.is_none());
+        let paused = page(&store, &alpha).unwrap();
+        assert_eq!(paused["tasks"][0]["state"], "paused");
+        assert_eq!(paused["tasks"][0]["assignmentCount"], 1);
+        assert_eq!(paused["messages"].as_array().unwrap().len(), 1);
+        assert_eq!(status(&store, "alpha", &routine), "needs-attention");
+        assert!(
+            history::delete_message(
+                &store,
+                &json!({
+                    "channelId":"alpha", "messageId":run["requestMessageId"]
+                })
+            )
+            .is_err()
+        );
+        assert_eq!(page(&store, &beta).unwrap(), beta_before);
+        let stored_routine = get(&store.db(), "alpha", &routine).unwrap();
+        assert!(has_live_run(&store.db(), &stored_routine).unwrap());
+        drop(store);
+
+        let store = Store::open(&path).unwrap();
+        store.recover_queue();
+        let replayed = command(&store, &stop).unwrap().1;
+        assert_eq!(replayed["revision"], paused["channel"]["revision"]);
+        assert!(store.queue(&old_lane).is_empty());
+        assert!(
+            command(
+                &store,
+                &task_action("reassign", "bad-owner", &task, Some("missing"))
+            )
+            .is_err()
+        );
+        assert_eq!(page(&store, &alpha).unwrap(), paused);
+        save_channel(&store, "alpha", "remove-worker", &["other"], None);
+        assert!(command(&store, &task_action("resume", "removed-owner", &task, None)).is_err());
+        let reassign = task_action("reassign", "new-owner", &task, Some("other"));
+        command(&store, &reassign).unwrap();
+        command(&store, &reassign).unwrap();
+        let reassigned = page(&store, &alpha).unwrap();
+        assert_eq!(reassigned["tasks"][0]["id"], task);
+        assert_eq!(reassigned["tasks"][0]["state"], "queued");
+        assert_eq!(reassigned["tasks"][0]["ownerAgentId"], "other");
+        assert_eq!(reassigned["tasks"][0]["assignmentCount"], 0);
+        let other_lane = turns::ready_lanes(&store, "other").unwrap().remove(0);
+        assert_eq!(store.queue(&other_lane).len(), 1);
+        let item = turns::claim(&store, &other_lane).unwrap().unwrap();
+        turns::run(
+            &store,
+            &item,
+            &Cancel::default(),
+            |(channel, _)| assert_eq!(channel, "alpha"),
+            |input, _, _| {
+                assert_eq!(input.agent.id, "other");
+                assert!(input.agent.session_id.is_none());
+                assert!(input.mcp_exe.is_some());
+                Ok("Reassigned result".into())
+            },
+        )
+        .unwrap()
+        .unwrap();
+        let completed = page(&store, &alpha).unwrap();
+        assert_eq!(completed["tasks"][0]["state"], "completed");
+        assert_eq!(completed["tasks"][0]["assignmentCount"], 1);
+        assert_eq!(completed["messages"][1]["taskId"], task);
+        assert_eq!(completed["messages"][1]["author"]["id"], "other");
+        assert_eq!(
+            completed["messages"][1]["message"]["text"],
+            "Reassigned result"
+        );
+        assert!(
+            command(
+                &store,
+                &task_action("resume", "after-complete", &task, None)
+            )
+            .is_err()
+        );
+        assert_eq!(page(&store, &beta).unwrap(), beta_before);
+    }
+
+    #[test]
+    fn paused_routine_task_resumes_once_and_can_be_cancelled_or_cleared() {
+        let store = fixture();
+        save_channel(&store, "alpha", "create-alpha", &["worker"], None);
+        let routine = seed_routine(&store, "alpha");
+        test_run(&store, "alpha", &routine, 1_000).unwrap();
+        let alpha = json!({"channelId":"alpha"});
+        let task = page(&store, &alpha).unwrap()["tasks"][0]["id"].clone();
+        command(&store, &task_action("stop", "pause", &task, None)).unwrap();
+        assert!(turns::ready_lanes(&store, "worker").unwrap().is_empty());
+        history::clear_context(&store, "alpha").unwrap().unwrap();
+        assert_eq!(page(&store, &alpha).unwrap()["tasks"][0]["state"], "paused");
+        let resume = task_action("resume", "resume", &task, None);
+        command(&store, &resume).unwrap();
+        command(&store, &resume).unwrap();
+        let lane = turns::ready_lanes(&store, "worker").unwrap().remove(0);
+        assert_eq!(store.queue(&lane).len(), 1);
+        assert!(history::delete_history(&store, "alpha").is_err());
+        command(&store, &task_action("stop", "pause-again", &task, None)).unwrap();
+        command(&store, &task_action("cancel", "cancel", &task, None)).unwrap();
+        assert!(store.queue(&lane).is_empty());
+        assert_eq!(
+            page(&store, &alpha).unwrap()["tasks"][0]["state"],
+            "cancelled"
+        );
+        let stored_routine = get(&store.db(), "alpha", &routine).unwrap();
+        assert!(!has_live_run(&store.db(), &stored_routine).unwrap());
+
+        test_run(&store, "alpha", &routine, 2_000).unwrap();
+        let current = page(&store, &alpha).unwrap()["tasks"][1]["id"].clone();
+        command(
+            &store,
+            &task_action("stop", "pause-before-delete", &current, None),
+        )
+        .unwrap();
+        history::delete_history(&store, "alpha").unwrap().unwrap();
+        assert_eq!(page(&store, &alpha).unwrap()["tasks"], json!([]));
+        assert_eq!(
+            list_runs(&store, "alpha", &routine, 10).unwrap()[0]["status"],
+            "cancelled"
+        );
+        assert!(
+            command(
+                &store,
+                &task_action("resume", "deleted-task", &current, None)
+            )
+            .is_err()
+        );
+        assert!(store.queue(&lane).is_empty());
     }
 
     #[test]

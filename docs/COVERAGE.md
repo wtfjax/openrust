@@ -224,10 +224,10 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `agent:get-analytics` · parcial: atividade do chat principal local; sem registros históricos de tokens, custos ou modelos.
 - `agent:channels:list` · parcial: lista histórico, sessões e tarefas de rotinas locais; faltam outras tarefas e remoto
 - `agent:channels:read` · parcial: pagina histórico, menções e tarefas de rotinas locais; faltam outras tarefas e remoto
-- `agent:channels:command` · parcial: executa menções e vincula tentativas de rotinas locais; faltam demais comandos de tarefas, anexos e roteamento automático
-- `agent:channels:delete-message` · parcial: opera no histórico local; faltam cópias de tarefas e servidores remotos
-- `agent:channels:clear-context` · parcial: marca o novo contexto e desvincula sessões locais; faltam tarefas e servidores remotos
-- `agent:channels:delete-history` · parcial: apaga o histórico e desvincula sessões locais; faltam tarefas e servidores remotos
+- `agent:channels:command` · parcial: executa menções e controla tarefas de rotinas locais; faltam outras tarefas, anexos, roteamento automático e remoto
+- `agent:channels:delete-message` · parcial: protege os registros de tarefas de rotinas locais; faltam outras tarefas e servidores remotos
+- `agent:channels:clear-context` · parcial: marca o novo contexto e desvincula sessões de menções e rotinas locais; faltam outras tarefas e remoto
+- `agent:channels:delete-history` · parcial: apaga o histórico, encerra tarefas de rotinas locais e desvincula sessões; faltam outras tarefas e remoto
 - `agent:channels:compact-context` · parcial: compacta sessões locais de menções; faltam sessões isoladas, de tarefas e remotas
 - `agent:channels:compact-availability` · parcial: detecta membros locais compatíveis; falta consultar servidores remotos
 - `agent:generate-profile` · parcial: sessão local isolada, com protocolo ACP v1 validado e proteção da sessão principal. Pendem servidores remotos e contenção de ferramentas internas dos clientes ACP.
