@@ -731,9 +731,9 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 
 ### notifications
 
-- `notifications:test` · parcial: o teste chega ao adaptador, cuja entrega nativa está pendente.
-- `notifications:opened-event` · parcial: o clique simulado entrega o alvo ao renderer. Falta ativação nativa.
-- `notifications:workflow-opened-event` · parcial: o clique simulado entrega o fluxo ao renderer. Falta ativação nativa.
+- `notifications:test` · parcial: adaptador nativo Windows ligado. Exibição real ainda não verificada.
+- `notifications:opened-event` · parcial: callback Windows ligado. Clique real com o app aberto ainda não verificado.
+- `notifications:workflow-opened-event` · parcial: callback Windows ligado. Clique real com o app aberto ainda não verificado.
 
 ### workflows
 
