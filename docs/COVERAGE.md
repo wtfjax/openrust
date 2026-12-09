@@ -3,7 +3,7 @@
 Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 (`packages/contracts/src/ipc-endpoints.ts`) que o backend em Rust responde. A contagem é estática e exclui os canais marcados como parciais no código.
 
-**435 de 1004 canais (43%).**
+**436 de 1004 canais (43%).**
 
 | Área | Em Rust | Faltam |
 |---|---:|---:|
@@ -51,12 +51,12 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 | `skills` | 14 | 2 |
 | `marketplace-agents` | 5 | 2 |
 | `shared` | 0 | 2 |
-| `storage` | 11 | 2 |
 | `maintenance` | 1 | 1 |
 | `browser-dock` | 6 | 1 |
 | `mac-automation` | 0 | 1 |
 | `provider-detection` | 4 | 1 |
 | `referral` | 0 | 1 |
+| `storage` | 12 | 1 |
 | `plugins` | 1 | 1 |
 | `marketplace` | 1 | 1 |
 | `terminal` | 5 | 0 |
@@ -190,8 +190,8 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `provider-admin:submit-account-code-login`
 - `provider-admin:account-code-login-status`
 - `provider-admin:cancel-account-code-login`
-- `provider-admin:host-default-provider`
-- `provider-admin:set-host-default-provider`
+- `provider-admin:host-default-provider` · parcial: consulta do servidor local; falta a administração de servidores remotos.
+- `provider-admin:set-host-default-provider` · parcial: preferência do servidor local; falta a administração de servidores remotos.
 - `provider-admin:rename-account`
 - `provider-admin:remove-account`
 - `provider-admin:set-account-pool`
@@ -616,13 +616,13 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 
 ### provider-runtimes
 
-- `provider-runtimes:get-status` · parcial: catálogo fixado e estado consultivo, sem runtimes gerenciados.
-- `provider-runtimes:download` · parcial: operação indisponível, sem simulação pelo renderer.
-- `provider-runtimes:cancel` · parcial: operação indisponível, sem simulação pelo renderer.
+- `provider-runtimes:get-status` · parcial: catálogo e estado do arquivo do Codex, sem instalação.
+- `provider-runtimes:download` · parcial: guarda o arquivo verificado do Codex no Windows x64.
+- `provider-runtimes:cancel` · parcial: cancela e limpa a transferência do Codex no Windows x64.
 - `provider-runtimes:measure-download` · parcial: mede versões removíveis no armazenamento local do OpenRust.
 - `provider-runtimes:remove-download` · parcial: operação indisponível, sem simulação pelo renderer.
 - `provider-runtimes:check-for-updates` · parcial: confere apenas os metadados do Codex.
-- `provider-runtimes:event` · parcial: publica atualizações do catálogo, sem transferências.
+- `provider-runtimes:event` · parcial: publica mudanças do catálogo e transferências do Codex.
 
 ### computer-use
 
@@ -757,11 +757,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `shared:list-tables`
 - `shared:delete-table`
 
-### storage
-
-- `storage:get-removable-runtimes`
-- `storage:remove-removable-runtimes`
-
 ### maintenance
 
 - `maintenance:export-diagnostics` · parcial: sem histórico do Electron, atualizador ou sessões de controle
@@ -781,6 +776,10 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 ### referral
 
 - `referral:get-state`
+
+### storage
+
+- `storage:remove-removable-runtimes`
 
 ### plugins
 
