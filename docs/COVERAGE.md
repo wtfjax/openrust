@@ -557,7 +557,7 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 
 - `update:get-status` · parcial: estado da consulta de versões, sem fluxo de instalação.
 - `update:check` · parcial: consulta a versão estável publicada no GitHub, sem instalador integrado.
-- `update:download` · parcial: informa o impedimento a partir dos metadados, sem transferir arquivos.
+- `update:download` · parcial: devolve o estado atual enquanto falta uma fonte confiável para baixar a atualização.
 - `update:install`
 - `update:cancel-scheduled-restart` · parcial: preserva o estado quando não há instalação agendada.
 - `update:restart-when-idle` · parcial: reabre o OpenRust em repouso, sem instalar versões publicadas.

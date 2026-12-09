@@ -163,22 +163,9 @@ impl Updates {
         self.check_with(LATEST_RELEASE, CURRENT_VERSION, emit)
     }
 
-    pub fn download(&self) -> Result<Value, String> {
-        let state = self.lock();
-        let reason = if state.restarting {
-            crate::idle_restart::ALREADY_RESTARTING
-        } else if state.release["phase"] == "checking" {
-            "Wait for the OpenRust release check to finish."
-        } else if state.release["latestReleaseVersion"].is_string() {
-            state.release["message"]
-                .as_str()
-                .unwrap_or("This OpenRust release has no downloadable update.")
-        } else if state.release["checkedAt"].is_null() || state.release["phase"] == "error" {
-            "Check for OpenRust releases before downloading an update."
-        } else {
-            "No newer stable OpenRust release is available."
-        };
-        Err(reason.into())
+    pub fn download(&self) -> Value {
+        // Release metadata alone does not mark an update as available for download.
+        self.status()
     }
 
     fn check_with(&self, endpoint: &str, current: &str, emit: impl Fn(Value)) -> Value {
@@ -475,8 +462,9 @@ mod tests {
             json!({ "at": next["checkedAt"], "phase": "idle", "errorCode": null })
         );
         assert!(diagnostics.get("latestReleaseVersion").is_none());
+        assert_eq!(updates.download(), next);
         assert_eq!(
-            updates.download().unwrap_err(),
+            next["message"],
             "This OpenRust release has no uploaded artifacts."
         );
     }
@@ -554,10 +542,10 @@ mod tests {
     fn artifact_fixture() -> Value {
         let fake_file = b"OpenRust fixture only";
         json!({
-            "name": "fixture.txt",
+            "name": "fixture.exe",
             "state": "uploaded",
             "size": fake_file.len(),
-            "browser_download_url": format!("{RELEASE_DOWNLOADS}v2.0.0/fixture.txt"),
+            "browser_download_url": format!("{RELEASE_DOWNLOADS}v2.0.0/fixture.exe"),
             "digest": format!("sha256:{:x}", Sha256::digest(fake_file)),
         })
     }
@@ -569,20 +557,19 @@ mod tests {
             .schedule_relaunch(&json!("relaunch"), |_| {})
             .unwrap();
         let checked = checked_artifacts(&updates, vec![artifact_fixture()]);
+        let history = updates.diagnostics()["history"].clone();
+        assert_eq!(updates.download(), checked);
         assert_eq!(
-            updates.download().unwrap_err(),
+            checked["message"],
             "OpenRust has no trusted updater configured for this release."
         );
-        assert_eq!(updates.status(), checked);
+        assert_eq!(updates.diagnostics()["history"], history);
         assert_eq!(checked["idleRestart"]["target"], "relaunch");
 
         let (url, server) = fixture(404, "{}");
-        updates.check_with(&url, "1.0.0", |_| {});
+        let checked = updates.check_with(&url, "1.0.0", |_| {});
         server.join().unwrap();
-        assert_eq!(
-            updates.download().unwrap_err(),
-            "No newer stable OpenRust release is available."
-        );
+        assert_eq!(updates.download(), checked);
     }
 
     #[test]
@@ -591,14 +578,15 @@ mod tests {
         let mut no_checksum = artifact_fixture();
         no_checksum["digest"] = Value::Null;
         let checked = checked_artifacts(&updates, vec![no_checksum]);
+        assert_eq!(updates.download(), checked);
         assert_eq!(
-            updates.download().unwrap_err(),
+            checked["message"],
             "This OpenRust release provides no SHA-256 checksum for its artifacts."
         );
-        assert_eq!(updates.status(), checked);
-        checked_artifacts(&updates, vec![json!({"state":"starter"})]);
+        let checked = checked_artifacts(&updates, vec![json!({"state":"starter"})]);
+        assert_eq!(updates.download(), checked);
         assert_eq!(
-            updates.download().unwrap_err(),
+            checked["message"],
             "This OpenRust release has no uploaded artifacts."
         );
     }
@@ -610,28 +598,29 @@ mod tests {
             ("digest", json!("sha256:badhash")),
             ("digest", json!(42)),
             ("size", json!(0)),
-            ("name", json!("../fixture.txt")),
+            ("name", json!("../fixture.exe")),
             (
                 "browser_download_url",
-                json!("https://example.invalid/fixture.txt"),
+                json!("https://example.invalid/fixture.exe"),
             ),
             (
                 "browser_download_url",
-                json!(format!("{RELEASE_DOWNLOADS}v9.0.0/fixture.txt")),
+                json!(format!("{RELEASE_DOWNLOADS}v9.0.0/fixture.exe")),
             ),
         ] {
             let mut asset = artifact_fixture();
             asset[field] = value;
             let checked = checked_artifacts(&updates, vec![asset]);
+            assert_eq!(updates.download(), checked);
             assert_eq!(
-                updates.download().unwrap_err(),
+                checked["message"],
                 "This OpenRust release contains invalid artifact metadata."
             );
-            assert_eq!(updates.status(), checked);
         }
-        checked_artifacts(&updates, vec![artifact_fixture(), artifact_fixture()]);
+        let checked = checked_artifacts(&updates, vec![artifact_fixture(), artifact_fixture()]);
+        assert_eq!(updates.download(), checked);
         assert_eq!(
-            updates.download().unwrap_err(),
+            checked["message"],
             "This OpenRust release contains invalid artifact metadata."
         );
     }
@@ -649,8 +638,10 @@ mod tests {
             ),
         ] {
             let (url, server) = fixture(code, body);
-            let status = Updates::default().check_with(&url, "1.9.9+build.1", |_| {});
+            let updates = Updates::default();
+            let status = updates.check_with(&url, "1.9.9+build.1", |_| {});
             server.join().unwrap();
+            assert_eq!(updates.download(), status);
             assert_eq!(status["phase"], "up-to-date");
             assert_eq!(status["availableVersion"], Value::Null);
             assert_eq!(status["latestReleaseVersion"], Value::Null);
@@ -660,6 +651,7 @@ mod tests {
     #[test]
     fn errors_do_not_advertise_a_release_and_a_later_check_can_recover() {
         let updates = Updates::default();
+        assert_eq!(updates.download(), updates.status());
         for (code, body) in [
             (403, "{}"),
             (500, "{}"),
@@ -676,6 +668,7 @@ mod tests {
             let (url, server) = fixture(code, body);
             let status = updates.check_with(&url, "1.9.9", |_| {});
             server.join().unwrap();
+            assert_eq!(updates.download(), status);
             assert_eq!(status["phase"], "error");
             assert_eq!(status["errorCode"], "check_failed");
             assert_eq!(status["latestReleaseVersion"], Value::Null);
