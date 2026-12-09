@@ -13,7 +13,7 @@ use windows_sys::Win32::{
     },
 };
 
-pub(crate) struct WindowsInput<'a>(pub(crate) &'a WebviewWindow);
+pub(crate) struct WindowsInput<'a>(pub(crate) &'a WebviewWindow, pub(crate) f64);
 
 impl WindowsInput<'_> {
     fn hwnd(&self) -> Result<HWND, String> {
@@ -27,7 +27,7 @@ impl WindowsInput<'_> {
 impl Transport for WindowsInput<'_> {
     fn viewport(&self) -> Result<Viewport, String> {
         let size = self.0.inner_size().map_err(|error| error.to_string())?;
-        let scale = self.0.scale_factor().map_err(|error| error.to_string())?;
+        let scale = self.0.scale_factor().map_err(|error| error.to_string())? * self.1;
         Ok(Viewport {
             scale,
             width: i32::try_from(size.width).map_err(|error| error.to_string())?,

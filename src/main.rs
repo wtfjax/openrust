@@ -9,7 +9,11 @@ mod acp_registry;
 mod agent_admin;
 mod agent_analytics;
 #[cfg(windows)]
+mod agent_dock;
+#[cfg(windows)]
 mod agent_dock_displays;
+#[cfg(windows)]
+mod agent_dock_layout;
 mod agent_duplicate;
 mod agent_folders;
 mod agent_import;
@@ -365,6 +369,9 @@ fn main() {
             if load.event() == tauri::webview::PageLoadEvent::Started {
                 if webview.label() == "main" {
                     browser_runtime::main_page_loading(webview.app_handle());
+                    agent_dock::main_loading(webview.app_handle());
+                } else if webview.label().starts_with(agent_dock::PREFIX) {
+                    agent_dock::refresh_input(webview.app_handle(), webview.label(), true);
                 } else if webview
                     .label()
                     .starts_with(dynamic_island_presentation::OVERLAY_PREFIX)
@@ -379,6 +386,21 @@ fn main() {
             #[cfg(windows)]
             browser_runtime::on_window_event(window, event);
             #[cfg(windows)]
+            if window.label().starts_with(agent_dock::PREFIX)
+                && matches!(event, tauri::WindowEvent::ScaleFactorChanged { .. })
+            {
+                agent_dock::refresh_input(window.app_handle(), window.label(), false);
+            }
+            #[cfg(windows)]
+            if window.label() == "main"
+                && matches!(
+                    event,
+                    tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)
+                )
+            {
+                agent_dock::follow_main(window.app_handle());
+            }
+            #[cfg(windows)]
             if window
                 .label()
                 .starts_with(dynamic_island_presentation::OVERLAY_PREFIX)
@@ -389,6 +411,8 @@ fn main() {
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 let app = window.app_handle();
                 if let Some(backend) = app.try_state::<Arc<ipc::Backend>>() {
+                    #[cfg(windows)]
+                    backend.agent_dock.destroyed(app, window.label());
                     #[cfg(windows)]
                     backend.dynamic_island.destroyed(app, window.label());
                     backend.secondary_windows.destroyed(app, window.label());

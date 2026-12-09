@@ -152,6 +152,22 @@ impl Registry {
     }
 }
 
+fn renderer_base(app: &AppHandle) -> Url {
+    app.config()
+        .build
+        .dev_url
+        .clone()
+        .filter(|_| tauri::is_dev())
+        .unwrap_or_else(|| {
+            Url::parse(if cfg!(windows) {
+                "http://tauri.localhost/"
+            } else {
+                "tauri://localhost/"
+            })
+            .expect("valid Tauri app URL")
+        })
+}
+
 pub fn handle(backend: &Backend, channel: &str, payload: &Value) -> Option<Result<Value, String>> {
     let target = match channel {
         "app:open-chat-window" => Target::chat(payload),
@@ -192,6 +208,22 @@ pub fn is_secondary(label: &str) -> bool {
 }
 
 impl SecondaryWindows {
+    #[cfg(windows)]
+    pub(crate) fn matches_chat(
+        &self,
+        app: &AppHandle,
+        label: &str,
+        url: &Url,
+        agent: &str,
+    ) -> bool {
+        let target = Target {
+            server_id: LOCAL_SERVER.into(),
+            page: Page::Chat(agent.into()),
+        };
+        self.registry.lock().unwrap().label(&target) == Some(label)
+            && &url[..Position::AfterQuery] == target.renderer_url(renderer_base(app)).as_str()
+    }
+
     fn open(&self, app: &AppHandle, target: Target) -> Result<(), String> {
         let _opening = self.opening.lock().unwrap();
         let existing = {
@@ -227,21 +259,7 @@ impl SecondaryWindows {
         } else {
             (1180.0, 780.0, 900.0)
         };
-        let base = app
-            .config()
-            .build
-            .dev_url
-            .clone()
-            .filter(|_| tauri::is_dev())
-            .unwrap_or_else(|| {
-                Url::parse(if cfg!(windows) {
-                    "http://tauri.localhost/"
-                } else {
-                    "tauri://localhost/"
-                })
-                .expect("valid Tauri app URL")
-            });
-        let url = target.renderer_url(base);
+        let url = target.renderer_url(renderer_base(app));
         // WebView2 can deadlock if a synchronous IPC handler creates the window on the UI thread.
         let window = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url.clone()))
             .title(app.config().product_name.as_deref().unwrap_or("OpenRust"))

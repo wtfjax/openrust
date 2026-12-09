@@ -155,6 +155,7 @@ export default defineConfig({
       { find: /^@openbot-preload$/, replacement: resolve(__dirname, "src/preload/index.ts") },
       { find: /^@openrust-browser-pip-style$/, replacement: resolve(ui, "browser-pip.css") },
       { find: /^@openbot-browser-dock-contract$/, replacement: resolve(__dirname, "packages/contracts/src/ipc-browser-dock.ts") },
+      { find: /^@openbot-agent-dock-contract$/, replacement: resolve(__dirname, "packages/contracts/src/ipc-agent-dock.ts") },
       { find: /^@openbot-mock$/, replacement: resolve(__dirname, "src/renderer/src/preview/mock-openbot.ts") },
       { find: /^@openbot-renderer$/, replacement: resolve(__dirname, "src/renderer/src/index.tsx") },
       // No analytics: OpenBot's OpenPanel client is replaced by a no-op.

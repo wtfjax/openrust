@@ -33,6 +33,8 @@ pub struct Backend {
     instance_transfer: crate::instance_transfer::Session,
     pub quit: crate::app_quit::QuitState,
     #[cfg(windows)]
+    pub(crate) agent_dock: crate::agent_dock::AgentDock,
+    #[cfg(windows)]
     pub(crate) dynamic_island: crate::dynamic_island::DynamicIsland,
     #[cfg(windows)]
     pub(crate) keep_awake: crate::keep_awake::KeepAwake,
@@ -118,6 +120,8 @@ impl Backend {
             agent_import: crate::agent_import::PreviewSession::default(),
             instance_transfer: crate::instance_transfer::Session::default(),
             quit: crate::app_quit::QuitState::default(),
+            #[cfg(windows)]
+            agent_dock: Default::default(),
             #[cfg(windows)]
             dynamic_island: Default::default(),
             #[cfg(windows)]
@@ -521,13 +525,19 @@ pub async fn openbot_ipc(
         return Err("Browser teaching IPC is unavailable in this window.".into());
     }
     #[cfg(windows)]
-    if channel == crate::agent_dock_displays::LIST {
+    if matches!(
+        channel.as_str(),
+        crate::agent_dock_displays::LIST | "agent-dock:set-xwayland"
+    ) {
         let allowed = webview.url().is_ok_and(|url| {
             main_webview_url_allowed(&webview, &url)
                 && crate::agent_dock_displays::is_main_document(&url)
         });
         if !allowed {
-            return Err("Rejected Agent Dock display request outside the main window.".into());
+            return Err("Rejected Agent Dock request outside the main window.".into());
+        }
+        if channel == "agent-dock:set-xwayland" {
+            return crate::dynamic_island_input::set_xwayland(args.first().unwrap_or(&Value::Null));
         }
         return tauri::async_runtime::spawn_blocking(move || {
             crate::agent_dock_displays::list(&webview)
@@ -538,6 +548,10 @@ pub async fn openbot_ipc(
     if crate::provider_admin::account_mutation_channel(&channel) && !main_webview_allowed(&webview)
     {
         return Err("Provider accounts can only be changed in the main window.".into());
+    }
+    #[cfg(windows)]
+    if crate::agent_dock::owns_ipc(&channel, webview.label()) {
+        return crate::agent_dock::invoke(backend, webview, channel, args).await;
     }
     if crate::terminal::is_request(&channel) {
         if !main_webview_allowed(&webview) {

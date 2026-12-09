@@ -854,6 +854,16 @@ fn main_dock_tab() -> Option<String> {
     }
 }
 
+// Used by native window controllers on the UI thread.
+pub(crate) fn has_agent_tab(agent: &str, id: &str) -> bool {
+    BROWSER.with_borrow(|browser| {
+        browser
+            .tabs
+            .iter()
+            .any(|tab| tab.id == id && tab.agent.as_deref() == Some(agent) && !tab.closed.get())
+    })
+}
+
 fn can_pick_elements(tab: &Tab) -> bool {
     tab.visible.get()
         && tab.host.get() == NativeHost::Main

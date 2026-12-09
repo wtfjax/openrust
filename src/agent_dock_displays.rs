@@ -1,9 +1,9 @@
 mod model;
 
-use model::{Monitor, Target, list_displays};
+use model::{Display, Monitor, Target, resolve_displays};
 use serde_json::Value;
 use std::{collections::HashMap, mem::size_of, ptr};
-use tauri::{Webview, window::Monitor as TauriMonitor};
+use tauri::{Webview, Window, window::Monitor as TauriMonitor};
 use windows_sys::Win32::{
     Devices::Display::{
         DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
@@ -21,19 +21,48 @@ use windows_sys::Win32::{
 pub(crate) const LIST: &str = "agent-dock:list-displays";
 pub(crate) use model::is_main_document;
 
+pub(crate) struct DesktopDisplay {
+    info: Display,
+    pub(crate) monitor: TauriMonitor,
+}
+
+impl DesktopDisplay {
+    pub(crate) fn id(&self) -> u64 {
+        self.info.id
+    }
+
+    pub(crate) fn primary(&self) -> bool {
+        self.info.primary
+    }
+}
+
 pub(crate) fn list(webview: &Webview) -> Result<Value, String> {
-    let window = webview.window();
+    Ok(Value::Array(
+        snapshot(&webview.window())?
+            .iter()
+            .map(|display| display.info.info())
+            .collect(),
+    ))
+}
+
+pub(crate) fn snapshot(window: &Window) -> Result<Vec<DesktopDisplay>, String> {
     let monitors = window
         .available_monitors()
         .map_err(|error| error.to_string())?;
     let primary = window
         .primary_monitor()
         .map_err(|error| error.to_string())?;
-    Ok(list_displays(
+    Ok(resolve_displays(
         monitors.iter().map(monitor).collect(),
         primary.as_ref().map(monitor),
         &display_targets(),
-    ))
+    )
+    .into_iter()
+    .map(|info| DesktopDisplay {
+        monitor: monitors[info.index].clone(),
+        info,
+    })
+    .collect())
 }
 
 fn monitor(monitor: &TauriMonitor) -> Monitor {

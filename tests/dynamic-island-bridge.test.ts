@@ -13,12 +13,13 @@ test("the private overlay receives its event and keeps it over an older initial 
     isBrowserDockFrame: () => false,
     isBrowserDockPresentation: () => false,
   }));
+  mock.module("@openbot-agent-dock-contract", () => ({ isAgentDockPresentation: () => false }));
 
   const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
   const window = new EventTarget();
   Object.defineProperty(globalThis, "window", { value: window, configurable: true });
   try {
-    const { dynamicIslandEventAllowed, ipcRenderer, orderedIpcQueue } = await import("../ui/electron-shim");
+    const { agentDockEventAllowed, dynamicIslandEventAllowed, ipcRenderer, orderedIpcQueue } = await import("../ui/electron-shim");
     const initial = ipcRenderer.invoke("dynamic-island:get-presentation");
     const notices = mock(() => {});
     ipcRenderer.on("dynamic-island:presentation", notices);
@@ -54,6 +55,14 @@ test("the private overlay receives its event and keeps it over an older initial 
     expect(orderedIpcQueue("dynamic-island:set-interactive", false)).toBe("dynamic-island:set-interactive");
     expect(orderedIpcQueue("dynamic-island:set-interactive", true)).toBe("dynamic-island:set-input-region");
     expect(orderedIpcQueue("dynamic-island:set-preference", false)).toBe("dynamic-island:publish-presentation");
+    expect(orderedIpcQueue("agent-dock:set-interactive", false, true)).toBe("agent-dock:set-input-region");
+    expect(agentDockEventAllowed("agent-dock-fixture", "agent-dock:presentation", "private")).toBe(true);
+    expect(agentDockEventAllowed("agent-dock-fixture", "agent-dock:presentation", "public")).toBe(false);
+    expect(agentDockEventAllowed("dynamic-island-fixture", "agent-dock:presentation", "private")).toBe(false);
+    expect(agentDockEventAllowed("agent-dock-fixture", "agent-dock:close-chat", "private")).toBe(true);
+    expect(agentDockEventAllowed("agent-dock-fixture", "agent-dock:action", "private")).toBe(false);
+    expect(agentDockEventAllowed("main", "agent-dock:action", "private")).toBe(true);
+    expect(agentDockEventAllowed("main", "agent-dock:action", "public")).toBe(false);
 
     const started = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();

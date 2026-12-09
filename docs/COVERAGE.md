@@ -3,7 +3,7 @@
 Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 (`packages/contracts/src/ipc-endpoints.ts`) que o backend em Rust responde. A contagem é estática e exclui os canais marcados como parciais no código.
 
-**455 de 1004 canais (45%).**
+**464 de 1004 canais (46%).**
 
 | Área | Em Rust | Faltam |
 |---|---:|---:|
@@ -21,7 +21,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 | `near-wallet` | 1 | 15 |
 | `github-connector` | 1 | 14 |
 | `browser` | 27 | 12 |
-| `agent-dock` | 2 | 11 |
 | `onepassword-connector` | 1 | 11 |
 | `password-managers` | 1 | 10 |
 | `hosted-servers` | 1 | 9 |
@@ -35,12 +34,13 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 | `remote-desktop` | 1 | 7 |
 | `acp-registry` | 0 | 6 |
 | `bitwarden-connector` | 1 | 6 |
-| `dynamic-island` | 10 | 5 |
 | `link-account` | 0 | 5 |
 | `hosted-sites` | 0 | 5 |
 | `license` | 0 | 5 |
+| `agent-dock` | 9 | 4 |
 | `agent-templates` | 3 | 4 |
 | `routine-results` | 1 | 4 |
+| `dynamic-island` | 12 | 3 |
 | `custom-providers` | 1 | 3 |
 | `custom-agents` | 2 | 3 |
 | `credits` | 3 | 3 |
@@ -482,20 +482,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `browser:local-sign-in-finish`
 - `browser:http-sign-in-answer`
 
-### agent-dock
-
-- `agent-dock:get-presentation`
-- `agent-dock:presentation`
-- `agent-dock:perform-action`
-- `agent-dock:action`
-- `agent-dock:set-interactive`
-- `agent-dock:set-input-region`
-- `agent-dock:set-extent`
-- `agent-dock:set-xwayland`
-- `agent-dock:close-chat`
-- `agent-dock:drag`
-- `agent-dock:moved`
-
 ### onepassword-connector
 
 - `onepassword-connector:check-setup`
@@ -636,14 +622,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `bitwarden-connector:host-connect`
 - `bitwarden-connector:host-disconnect`
 
-### dynamic-island
-
-- `dynamic-island:perform-action` · parcial: navegação local; faltam ações críticas e transferência do navegador.
-- `dynamic-island:perform-haptic`
-- `dynamic-island:action` · parcial: emite apenas as ações locais de navegação para a janela principal.
-- `dynamic-island:open-browser-takeover`
-- `dynamic-island:set-xwayland`
-
 ### link-account
 
 - `link-account:status`
@@ -668,6 +646,13 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `license:change-plan`
 - `license:set-renewal`
 
+### agent-dock
+
+- `agent-dock:perform-action` · parcial: navegação local; faltam edição de assentos, mensagens e ações críticas.
+- `agent-dock:action` · parcial: emite navegação local para a janela principal.
+- `agent-dock:drag`
+- `agent-dock:moved`
+
 ### agent-templates
 
 - `agent-templates:publish`
@@ -681,6 +666,12 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `routine-results:destination` · parcial: lê escolhas locais de Discord e Telegram, sem relay.
 - `routine-results:set-destination` · parcial: grava canais Discord e chats Telegram verificados; somente Discord entrega resultados.
 - `routine-results:resend` · parcial: repete apenas envios do Discord com falha confirmada, preservando as partes já aceitas.
+
+### dynamic-island
+
+- `dynamic-island:perform-action` · parcial: navegação local e aba do navegador; faltam ações críticas.
+- `dynamic-island:action` · parcial: navegação local e aba do navegador; faltam eventos de ações críticas.
+- `dynamic-island:open-browser-takeover` · parcial: abre abas locais vinculadas ao agente; faltam abas remotas.
 
 ### custom-providers
 

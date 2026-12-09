@@ -1,10 +1,12 @@
 use crate::dynamic_island_presentation::{Sender, short, valid_request_id};
 use serde_json::{Value, json};
 
-// coverage-partial: dynamic-island:perform-action — navegação local; faltam ações críticas e transferência do navegador.
+// coverage-partial: dynamic-island:perform-action — navegação local e aba do navegador; faltam ações críticas.
 pub(crate) const PERFORM: &str = "dynamic-island:perform-action";
-// coverage-partial: dynamic-island:action — emite apenas as ações locais de navegação para a janela principal.
+// coverage-partial: dynamic-island:action — navegação local e aba do navegador; faltam eventos de ações críticas.
 pub(crate) const ACTION: &str = "dynamic-island:action";
+// coverage-partial: dynamic-island:open-browser-takeover — abre abas locais vinculadas ao agente; faltam abas remotas.
+pub(crate) const OPEN_BROWSER: &str = "dynamic-island:open-browser-takeover";
 const INVALID: &str = "Dynamic Island action is invalid.";
 const UNAVAILABLE: &str = "This Dynamic Island action is unavailable.";
 const STALE: &str = "The Dynamic Island target is no longer available.";
@@ -15,6 +17,22 @@ pub(crate) struct LocalAction {
 }
 
 impl LocalAction {
+    pub(crate) fn validate_browser_tab(
+        &self,
+        exists: impl FnOnce(&str, &str) -> bool,
+    ) -> Result<(), String> {
+        if let Some(event) = self.event.as_ref()
+            && event["type"] == "open-browser-takeover"
+            && !event["agentId"]
+                .as_str()
+                .zip(event["tabId"].as_str())
+                .is_some_and(|(agent, tab)| exists(agent, tab))
+        {
+            return Err(STALE.into());
+        }
+        Ok(())
+    }
+
     pub(crate) fn dispatch(
         self,
         show_main: impl FnOnce(),
@@ -28,6 +46,31 @@ impl LocalAction {
         }
         Ok(Value::Null)
     }
+}
+
+pub(crate) fn browser_takeover(
+    input: &Value,
+    may_open_tab: impl FnOnce(&str, &str) -> bool,
+) -> Result<LocalAction, String> {
+    let field = |key| {
+        input[key]
+            .as_str()
+            .filter(|text| !text.is_empty() && text.encode_utf16().count() <= 160)
+            .ok_or(INVALID)
+    };
+    let (server, agent, tab) = (field("serverId")?, field("agentId")?, field("tabId")?);
+    if server != "local" || !may_open_tab(agent, tab) {
+        return Err(STALE.into());
+    }
+    Ok(LocalAction {
+        reveal_main: true,
+        event: Some(json!({
+            "type": "open-browser-takeover",
+            "serverId": server,
+            "agentId": agent,
+            "tabId": tab,
+        })),
+    })
 }
 
 pub(crate) fn plan(
@@ -57,6 +100,11 @@ pub(crate) fn plan(
     let mode = presentation["mode"].as_str().unwrap_or("");
     let item = &presentation["item"];
     let matches_agent = |row: &Value| row["agent"]["id"] == agent;
+    if kind == "open-browser-takeover" {
+        return browser_takeover(input, |agent, _| {
+            mode == "takeover" && matches_agent(item) && local_agent_exists(agent)
+        });
+    }
     let target_field = match kind {
         "open-agent" => {
             if mode != "working"
@@ -231,6 +279,54 @@ mod tests {
             unsupported["type"] = json!(kind);
             assert!(plan(Sender::Overlay, &unsupported, &shown, |_| true).is_err());
         }
+    }
+
+    #[test]
+    fn takeover_dispatches_only_the_verified_chat_tab_to_main() {
+        let mut request = json!({
+            "serverId":"local", "agentId":"a-1", "tabId":"tab-5", "unused":"discard"
+        });
+        let action =
+            browser_takeover(&request, |agent, tab| (agent, tab) == ("a-1", "tab-5")).unwrap();
+        assert!(action.validate_browser_tab(|_, _| false).is_err());
+        assert!(
+            action
+                .validate_browser_tab(|agent, tab| (agent, tab) == ("a-1", "tab-5"))
+                .is_ok()
+        );
+        let shown = std::cell::Cell::new(false);
+        action.dispatch(
+            || shown.set(true),
+            |event| {
+                assert!(shown.get());
+                assert_eq!(event, &json!({
+                    "type":"open-browser-takeover","serverId":"local","agentId":"a-1","tabId":"tab-5"
+                }));
+                Ok(())
+            },
+        ).unwrap();
+        assert!(browser_takeover(&request, |_, _| false).is_err());
+        request["serverId"] = json!("remote");
+        assert!(browser_takeover(&request, |_, _| panic!("remote lookup")).is_err());
+        request["serverId"] = json!("local");
+        request["tabId"] = json!("🙂".repeat(81));
+        assert!(browser_takeover(&request, |_, _| panic!("invalid lookup")).is_err());
+    }
+
+    #[test]
+    fn the_overlay_can_reveal_only_the_agent_in_its_current_takeover() {
+        let request = json!({
+            "type":"open-browser-takeover","serverId":"local","agentId":"a","tabId":"tab-5"
+        });
+        let mut shown = json!({"serverId":"local","mode":"takeover","item":{"agent":{"id":"a"}}});
+        assert!(plan(Sender::Overlay, &request, &shown, |agent| agent == "a").is_ok());
+        shown["item"]["agent"]["id"] = json!("different");
+        assert!(
+            plan(Sender::Overlay, &request, &shown, |_| panic!(
+                "stale lookup"
+            ))
+            .is_err()
+        );
     }
 
     #[test]

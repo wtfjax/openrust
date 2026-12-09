@@ -1,6 +1,6 @@
 use crate::{
-    dynamic_island_actions::{self, ACTION, PERFORM},
-    dynamic_island_input::{Change, INPUT_REGION, INTERACTIVE},
+    dynamic_island_actions::{self, ACTION, OPEN_BROWSER, PERFORM},
+    dynamic_island_input::{self, Change, INPUT_REGION, INTERACTIVE},
     dynamic_island_presentation::*,
     dynamic_island_windows_input::WindowsInput,
     ipc::Backend,
@@ -14,6 +14,8 @@ use tauri::{
 
 const REJECTED: &str = "Rejected Dynamic Island IPC request from this window.";
 const CLOSED: &str = "The main window is closed.";
+const HAPTIC: &str = "dynamic-island:perform-haptic";
+const XWAYLAND: &str = "dynamic-island:set-xwayland";
 
 #[derive(Default)]
 pub(crate) struct DynamicIsland {
@@ -87,6 +89,26 @@ pub(crate) async fn invoke(
         })
         .await
         .map_err(|error| error.to_string())?,
+        (Sender::Other, OPEN_BROWSER) if webview.window().label() == webview.label() => {
+            let label = webview.label().to_owned();
+            tauri::async_runtime::spawn_blocking(move || {
+                crate::secondary_windows::on_ui(&app, move |app| {
+                    let chat = app.get_webview_window(&label).ok_or(REJECTED)?;
+                    let current = chat.url().map_err(|_| REJECTED)?;
+                    let action = dynamic_island_actions::browser_takeover(&input, |agent, _| {
+                        backend
+                            .secondary_windows
+                            .matches_chat(&app, &label, &current, agent)
+                    })?;
+                    dispatch_to_main(&app, action)
+                })
+            })
+            .await
+            .map_err(|error| error.to_string())?
+        }
+        // Haptic feedback uses the macOS alignment API in upstream.
+        (Sender::Overlay, HAPTIC) => Ok(Value::Null),
+        (Sender::Main, XWAYLAND) => dynamic_island_input::set_xwayland(&input),
         (Sender::Main | Sender::Overlay, GET_PREFERENCE) => Ok(preference(&backend)),
         (Sender::Main, "dynamic-island:get-built-in-display-geometry") => {
             Ok(windows_notch_geometry())
@@ -113,6 +135,22 @@ pub(crate) async fn invoke(
         }
         _ => Err(REJECTED.into()),
     }
+}
+
+fn dispatch_to_main(
+    app: &AppHandle,
+    action: dynamic_island_actions::LocalAction,
+) -> Result<Value, String> {
+    action.validate_browser_tab(crate::browser_runtime::has_agent_tab)?;
+    let main = app.get_webview_window("main").ok_or(CLOSED)?;
+    let main_url = main.url().map_err(|_| REJECTED)?;
+    if !trusted_main_route(main.as_ref(), &main_url) {
+        return Err(REJECTED.into());
+    }
+    action.dispatch(
+        || crate::tray::show_window(app),
+        |payload| emit(main.as_ref(), ACTION, payload),
+    )
 }
 
 fn trusted_main_route(webview: &Webview, url: &url::Url) -> bool {
@@ -214,7 +252,7 @@ impl DynamicIsland {
         if generation.is_some_and(|generation| generation != current) {
             return Err(REJECTED.into());
         }
-        let result = input.update(change, &mut WindowsInput(window));
+        let result = input.update(change, &mut WindowsInput(window, 1.0));
         let retire = input.needs_clear();
         {
             let mut state = self.state.lock().unwrap();
@@ -266,15 +304,7 @@ impl DynamicIsland {
             if !overlay.url().is_ok_and(|current| current.as_str() == url) {
                 return Err(REJECTED.into());
             }
-            let main = app.get_webview_window("main").ok_or(CLOSED)?;
-            let main_url = main.url().map_err(|_| REJECTED)?;
-            if !trusted_main_route(main.as_ref(), &main_url) {
-                return Err(REJECTED.into());
-            }
-            action.dispatch(
-                || crate::tray::show_window(&app),
-                |payload| emit(main.as_ref(), ACTION, payload),
-            )
+            dispatch_to_main(&app, action)
         })
     }
 
@@ -475,7 +505,7 @@ fn destroy_overlay(app: &AppHandle, mut overlay: Overlay) -> Result<(), String> 
     };
     let _ = overlay
         .input
-        .update(Change::Reset, &mut WindowsInput(&window));
+        .update(Change::Reset, &mut WindowsInput(&window, 1.0));
     let _ = window.hide();
     window.destroy().map_err(|error| error.to_string())
 }

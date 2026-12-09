@@ -51,60 +51,76 @@ pub(crate) fn is_main_document(url: &url::Url) -> bool {
             .any(|(key, _)| key == "window" || key == "surface")
 }
 
-pub(super) fn list_displays(
+pub(super) struct Display {
+    pub index: usize,
+    pub id: u64,
+    pub label: String,
+    pub primary: bool,
+    pub internal: bool,
+}
+
+impl Display {
+    pub(super) fn info(&self) -> Value {
+        json!({
+            "id": self.id, "label": self.label, "primary": self.primary, "internal": self.internal,
+        })
+    }
+}
+
+pub(super) fn resolve_displays(
     monitors: Vec<Monitor>,
     primary: Option<Monitor>,
     targets: &HashMap<String, Target>,
-) -> Value {
+) -> Vec<Display> {
     let mut monitors: Vec<_> = monitors
         .into_iter()
-        .filter(|monitor| monitor.width > 0 && monitor.height > 0)
-        .map(|monitor| {
+        .enumerate()
+        .filter(|(_, monitor)| monitor.width > 0 && monitor.height > 0)
+        .map(|(index, monitor)| {
             let primary = primary
                 .as_ref()
                 .is_some_and(|primary| monitor.matches(primary));
-            (monitor, primary)
+            (index, monitor, primary)
         })
         .collect();
-    monitors.sort_by_key(|(monitor, primary)| (!primary, monitor.x, monitor.y));
+    monitors.sort_by_key(|(_, monitor, primary)| (!primary, monitor.x, monitor.y));
 
     let mut sources = HashSet::new();
     let mut ids = HashSet::new();
-    Value::Array(
-        monitors
-            .into_iter()
-            .filter_map(|(monitor, primary)| {
-                let fallback = monitor.fallback_identity();
-                if !sources.insert(fallback.clone()) {
-                    return None;
-                }
-                let target = monitor
-                    .source
-                    .as_ref()
-                    .and_then(|source| targets.get(source));
-                let device = target
-                    .filter(|target| !target.device_path.is_empty())
-                    .map(|target| format!("device:{}", target.device_path.to_ascii_uppercase()));
-                let id = device
-                    .into_iter()
-                    .chain([fallback])
-                    .map(|identity| display_id(&identity))
-                    .find(|id| ids.insert(*id))?;
-                let label = target
-                    .map(|target| target.label.trim())
-                    .filter(|label| !label.is_empty())
-                    .or(monitor.source.as_deref())
-                    .unwrap_or_default();
-                Some(json!({
-                    "id": id,
-                    "label": truncate_label(label),
-                    "primary": primary,
-                    "internal": target.is_some_and(|target| target.internal),
-                }))
+    monitors
+        .into_iter()
+        .filter_map(|(index, monitor, primary)| {
+            let fallback = monitor.fallback_identity();
+            if !sources.insert(fallback.clone()) {
+                return None;
+            }
+            let target = monitor
+                .source
+                .as_ref()
+                .and_then(|source| targets.get(source));
+            let device = target
+                .filter(|target| !target.device_path.is_empty())
+                .map(|target| format!("device:{}", target.device_path.to_ascii_uppercase()));
+            let id = device
+                .into_iter()
+                .chain([fallback])
+                .map(|identity| display_id(&identity))
+                .find(|id| ids.insert(*id))?;
+            let label = target
+                .map(|target| target.label.trim())
+                .filter(|label| !label.is_empty())
+                .or(monitor.source.as_deref())
+                .unwrap_or_default();
+            Some(Display {
+                index,
+                id,
+                label: truncate_label(label).into(),
+                primary,
+                internal: target.is_some_and(|target| target.internal),
             })
-            .take(MAX_DISPLAYS)
-            .collect(),
-    )
+        })
+        .take(MAX_DISPLAYS)
+        .collect()
 }
 
 fn display_id(identity: &str) -> u64 {
@@ -126,6 +142,19 @@ fn truncate_label(label: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn list_displays(
+        monitors: Vec<Monitor>,
+        primary: Option<Monitor>,
+        targets: &HashMap<String, Target>,
+    ) -> Value {
+        Value::Array(
+            resolve_displays(monitors, primary, targets)
+                .iter()
+                .map(Display::info)
+                .collect(),
+        )
+    }
 
     fn monitor(source: Option<&str>, x: i32, y: i32, width: u32, height: u32) -> Monitor {
         Monitor {

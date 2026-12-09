@@ -6,6 +6,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { isBrowserDockAction, isBrowserDockFrame, isBrowserDockPresentation } from "@openbot-browser-dock-contract";
+import { isAgentDockPresentation } from "@openbot-agent-dock-contract";
 import { installQuitShortcut } from "./quit-shortcut";
 
 type Handler = (event: unknown, value: unknown) => void;
@@ -23,15 +24,20 @@ const ordered = new Map([
   "browser:picture-in-picture",
   "dynamic-island:publish-presentation",
   "dynamic-island:set-input-region",
+  "agent-dock:publish-presentation",
+  "agent-dock:set-input-region",
 ].map((channel) => [channel, Promise.resolve()] as const));
 
-export function orderedIpcQueue(channel: string, islandHelper: boolean): string {
+export function orderedIpcQueue(channel: string, islandHelper: boolean, agentDockHelper = false): string {
   if (channel === "browser:picture-in-picture-open" || channel === "browser:picture-in-picture-close") {
     return "browser:picture-in-picture";
   }
   if (channel === "dynamic-island:set-preference") return "dynamic-island:publish-presentation";
   if (islandHelper && (channel === "dynamic-island:set-interactive" || channel === "dynamic-island:perform-action")) {
     return "dynamic-island:set-input-region";
+  }
+  if (agentDockHelper && (channel === "agent-dock:set-interactive" || channel === "agent-dock:set-extent" || channel === "agent-dock:perform-action")) {
+    return "agent-dock:set-input-region";
   }
   return channel;
 }
@@ -53,6 +59,7 @@ function deliver({ payload }: { payload: BackendEvent }) {
 const webview = getCurrentWebview();
 const browserHelper = /^(browser-window|browser-dock|browser-pip)-/.test(webview.label);
 const islandHelper = webview.label.startsWith("dynamic-island-");
+const agentDockHelper = webview.label.startsWith("agent-dock-");
 if (/^(chat|email|dashboard)-/.test(webview.label)) {
   // WebView2 can close the child view without closing its native window.
   window.close = () => {
@@ -85,8 +92,23 @@ if (islandHelper || webview.label === "main") {
     deliver({ payload });
   });
 }
-const eventBridge = browserHelper || islandHelper ? Promise.resolve() : webview.listen<BackendEvent>("openbot-ipc", (event) => {
-  if (dynamicIslandEventAllowed(webview.label, event.payload.channel, "public")) deliver(event);
+let dockSnapshot: BackendEvent | undefined;
+export function agentDockEventAllowed(renderer: string, channel: string, source: "private" | "public"): boolean {
+  if (source === "public") return !channel.startsWith("agent-dock:");
+  if (channel === "agent-dock:action") return renderer === "main";
+  return renderer.startsWith("agent-dock-") && (channel === "agent-dock:presentation" || channel === "agent-dock:close-chat");
+}
+if (agentDockHelper || webview.label === "main") {
+  window.addEventListener("openrust-agent-dock-event", (event) => {
+    const payload: BackendEvent = (event as CustomEvent).detail;
+    if (!agentDockEventAllowed(webview.label, payload.channel, "private")) return;
+    if (payload.channel === "agent-dock:presentation") dockSnapshot = payload;
+    deliver({ payload });
+  });
+}
+const eventBridge = browserHelper || islandHelper || agentDockHelper ? Promise.resolve() : webview.listen<BackendEvent>("openbot-ipc", (event) => {
+  const channel = event.payload.channel;
+  if (dynamicIslandEventAllowed(webview.label, channel, "public") && agentDockEventAllowed(webview.label, channel, "public")) deliver(event);
 });
 const terminalEvents = webview.label === "main"
   ? webview.listen<BackendEvent>("openrust-terminal", deliver)
@@ -149,9 +171,11 @@ function invokeBackend(channel: string, args: unknown[]): Promise<unknown> {
       throw new Error("Invalid browser dock action.");
     if (channel === "browser-dock:set-frame" && !isBrowserDockFrame(args[0]))
       throw new Error("Invalid browser dock frame.");
+    if (channel === "agent-dock:publish-presentation" && args[0] !== null && !isAgentDockPresentation(args[0]))
+      throw new Error("Invalid agent dock presentation.");
     return invoke("openbot_ipc", { channel, args: args.map(encodeBytes) });
   };
-  const queue = orderedIpcQueue(channel, islandHelper);
+  const queue = orderedIpcQueue(channel, islandHelper, agentDockHelper);
   const previous = ordered.get(queue);
   if (previous) {
     const request = previous.then(send);
@@ -173,12 +197,14 @@ function invokeBackend(channel: string, args: unknown[]): Promise<unknown> {
 export const ipcRenderer = {
   invoke(channel: string, ...args: unknown[]): Promise<unknown> {
     const snapshotChannel = islandHelper ? islandSnapshotEvents.get(channel) : undefined;
-    const before = snapshotChannel ? islandSnapshots.get(snapshotChannel) : undefined;
+    const dockRead = agentDockHelper && channel === "agent-dock:get-presentation";
+    const snapshot = () => dockRead ? dockSnapshot : snapshotChannel ? islandSnapshots.get(snapshotChannel) : undefined;
+    const before = snapshot();
     const call = () => invokeBackend(channel, args);
     const waitsForEvents = channel === "app:get-chat-windows" || channel === "agent-templates:take-pending-link";
     const request = waitsForEvents ? eventBridge.then(call) : call();
     return request.then((value) => {
-      const after = snapshotChannel ? islandSnapshots.get(snapshotChannel) : undefined;
+      const after = snapshot();
       return after && after !== before ? after.value : decodeBytes(value);
     }, (error: unknown) => {
       if (debug()) console.warn(`[openrust] ${channel} failed:`, error);

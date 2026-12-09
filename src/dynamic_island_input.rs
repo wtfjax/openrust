@@ -7,6 +7,14 @@ const MAX_EXTENT: i32 = 100_000;
 const INVALID_REGION: &str = "Dynamic Island input region is invalid.";
 const INVALID_INTERACTION: &str = "Dynamic Island interaction state is required.";
 
+pub(crate) fn set_xwayland(input: &Value) -> Result<Value, String> {
+    if !input["enabled"].is_boolean() {
+        return Err("XWayland state is required.".into());
+    }
+    // Upstream accepts this preference without applying it outside Linux.
+    Ok(Value::Null)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Rect {
     pub left: i32,
@@ -37,14 +45,20 @@ pub(crate) enum Change {
 }
 
 impl Change {
+    pub(crate) fn keyboard(input: &Value, require_pointer: bool) -> Result<Self, String> {
+        let interactive = input["interactive"].as_bool().ok_or(INVALID_INTERACTION)?;
+        let keyboard = match input.get("keyboard") {
+            Some(value) => value.as_bool().ok_or(INVALID_INTERACTION)?,
+            None => false,
+        };
+        Ok(Self::Keyboard(
+            keyboard && (interactive || !require_pointer),
+        ))
+    }
+
     pub(crate) fn parse(channel: &str, input: &Value) -> Result<Self, String> {
         if channel == INTERACTIVE {
-            let interactive = input["interactive"].as_bool().ok_or(INVALID_INTERACTION)?;
-            let keyboard = match input.get("keyboard") {
-                Some(value) => value.as_bool().ok_or(INVALID_INTERACTION)?,
-                None => false,
-            };
-            return Ok(Self::Keyboard(interactive && keyboard));
+            return Self::keyboard(input, true);
         }
         let rows = input
             .as_array()
@@ -316,6 +330,24 @@ mod tests {
         let rect = json!({"x":0,"y":0,"width":1,"height":1});
         assert!(Change::parse(INPUT_REGION, &json!(vec![rect.clone(); 8])).is_ok());
         assert!(Change::parse(INPUT_REGION, &json!(vec![rect; 9])).is_err());
+    }
+
+    #[test]
+    fn windows_xwayland_matches_the_validated_upstream_noop() {
+        for state in [true, false] {
+            assert_eq!(set_xwayland(&json!({ "enabled": state })), Ok(Value::Null));
+        }
+        assert!(set_xwayland(&json!({ "enabled": "true" })).is_err());
+        assert!(set_xwayland(&json!({})).is_err());
+        let keyboard = json!({"interactive": false, "keyboard": true});
+        assert!(matches!(
+            Change::keyboard(&keyboard, false),
+            Ok(Change::Keyboard(true))
+        ));
+        assert!(matches!(
+            Change::keyboard(&keyboard, true),
+            Ok(Change::Keyboard(false))
+        ));
     }
 
     fn region() -> Change {
