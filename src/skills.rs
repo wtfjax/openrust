@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use tauri::Manager;
 
 const MANAGED_FOLDERS: [&str; 2] = [".agents/skills", ".claude/skills"];
 /// OpenBot's INPUT_LIMITS.agentSkills.
@@ -945,6 +946,32 @@ fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn choose_package(backend: &crate::ipc::Backend) -> Result<Value, String> {
+    let pt = crate::tray::portuguese_in(&backend.store);
+    let mut dialog = rfd::FileDialog::new()
+        .set_title(if pt {
+            "Escolha um ZIP de habilidade"
+        } else {
+            "Choose a skill ZIP"
+        })
+        .add_filter(
+            if pt {
+                "Pacotes de habilidades"
+            } else {
+                "Skill packages"
+            },
+            &["zip"],
+        );
+    if let Some(window) = backend
+        .app
+        .get()
+        .and_then(|app| app.get_webview_window("main"))
+    {
+        dialog = dialog.set_parent(&window);
+    }
+    local::preview_package(dialog.pick_file().as_deref())
+}
+
 pub fn handle(b: &crate::ipc::Backend, channel: &str, p: &Value) -> Option<Result<Value, String>> {
     let agent_of = |id: Option<&str>| {
         b.store
@@ -981,6 +1008,8 @@ pub fn handle(b: &crate::ipc::Backend, channel: &str, p: &Value) -> Option<Resul
                     p["enabled"].as_bool() == Some(true),
                 )
             }),
+        // coverage-partial: skills:choose-package — prévia local de ZIP; seleção de pasta e publicação no catálogo pendentes
+        "skills:choose-package" => choose_package(b),
         "skills:local-create" | "skills:local-revise" | "skills:local-install" => {
             local::request(b, channel, p)
         }

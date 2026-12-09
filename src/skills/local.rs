@@ -261,6 +261,41 @@ pub(super) fn unpack(bytes: &[u8]) -> Result<Files, String> {
     Ok(files)
 }
 
+pub(super) fn preview_package(selected: Option<&Path>) -> Result<Value, String> {
+    let Some(path) = selected else {
+        return Ok(Value::Null);
+    };
+    const UNREADABLE: &str = "The selected skill ZIP could not be read.";
+    let metadata = fs::symlink_metadata(path).map_err(|_| UNREADABLE)?;
+    if !metadata.is_file() || symlink(&metadata) {
+        return Err("Choose a regular skill ZIP file.".into());
+    }
+    if metadata.len() > MAX_BYTES {
+        return Err(TOO_LARGE.into());
+    }
+    let mut bytes = Vec::new();
+    let file = File::open(path).map_err(|_| UNREADABLE)?;
+    if !file.metadata().map_err(|_| UNREADABLE)?.is_file() {
+        return Err("Choose a regular skill ZIP file.".into());
+    }
+    file.take(MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| UNREADABLE)?;
+    let files = unpack(&bytes)?;
+    let document = document(&files)?;
+    let mut names: Vec<_> = files.keys().collect();
+    names.sort_unstable_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+    // The catalog submit channel is pending. Keep only the preview in this response.
+    Ok(serde_json::json!({
+        "draftId": uuid::Uuid::new_v4().to_string(),
+        "name": document.name,
+        "description": document.description,
+        "slug": library::slugify(&document.name),
+        "files": names,
+        "size": bytes.len(),
+    }))
+}
+
 fn pack(root: &Path) -> Result<Vec<u8>, String> {
     fn visit(dir: &Path, root: &Path, files: &mut Files, total: &mut u64) -> Result<(), String> {
         for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
@@ -541,6 +576,90 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn previews_a_wrapped_zip_and_returns_null_on_cancel() {
+        let fixture = Fixture::new();
+        let path = fixture.0.join("skill.zip");
+        let mut zip = ZipWriter::new(File::create_new(&path).unwrap());
+        for (name, content) in [
+            ("package/z.txt", "Synthetic asset"),
+            (
+                "package/SKILL.md",
+                "---\nname: Café Tools\ndescription: \"  Synthetic skill  \"\n---\nFixture instructions\n",
+            ),
+            ("package/notes/a.txt", "Synthetic notes"),
+        ] {
+            zip.start_file(name, SimpleFileOptions::default()).unwrap();
+            zip.write_all(content.as_bytes()).unwrap();
+        }
+        let size = zip.finish().unwrap().metadata().unwrap().len();
+        assert_eq!(preview_package(None).unwrap(), Value::Null);
+        let preview = preview_package(Some(&path)).unwrap();
+        assert!(uuid::Uuid::parse_str(preview["draftId"].as_str().unwrap()).is_ok());
+        assert_eq!(
+            preview,
+            serde_json::json!({
+                "draftId": preview["draftId"],
+                "name": "Café Tools",
+                "description": "Synthetic skill",
+                "slug": "cafe-tools",
+                "files": ["SKILL.md", "notes/a.txt", "z.txt"],
+                "size": size,
+            })
+        );
+        assert!(!fixture.library().exists());
+    }
+
+    #[test]
+    fn rejects_over_limit_or_invalid_previews() {
+        let fixture = Fixture::new();
+        assert!(preview_package(Some(&fixture.0)).is_err());
+        let path = fixture.0.join("selected.zip");
+        File::create_new(&path)
+            .unwrap()
+            .set_len(MAX_BYTES + 1)
+            .unwrap();
+        assert_eq!(preview_package(Some(&path)).unwrap_err(), TOO_LARGE);
+        fs::write(&path, b"not a ZIP").unwrap();
+        assert!(preview_package(Some(&path)).is_err());
+
+        let mut zip = ZipWriter::new(File::create(&path).unwrap());
+        zip.start_file("SKILL.md", SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(b"---\nname: Test\ndescription: Fixture\n---\n")
+            .unwrap();
+        for index in 0..MAX_FILES {
+            zip.start_file(format!("asset-{index}.txt"), SimpleFileOptions::default())
+                .unwrap();
+        }
+        drop(zip.finish().unwrap());
+        assert!(
+            preview_package(Some(&path))
+                .unwrap_err()
+                .contains("200 entries")
+        );
+
+        let mut zip = ZipWriter::new(File::create(&path).unwrap());
+        zip.start_file(
+            "SKILL.md",
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated),
+        )
+        .unwrap();
+        let block = [0; 64 * 1024];
+        for _ in 0..=MAX_BYTES / block.len() as u64 {
+            zip.write_all(&block).unwrap();
+        }
+        let compressed = zip.finish().unwrap().metadata().unwrap().len();
+        assert!(compressed < MAX_BYTES);
+        assert_eq!(preview_package(Some(&path)).unwrap_err(), TOO_LARGE);
+
+        let mut zip = ZipWriter::new(File::create(&path).unwrap());
+        zip.start_file("package/../SKILL.md", SimpleFileOptions::default())
+            .unwrap();
+        drop(zip.finish().unwrap());
+        assert_eq!(preview_package(Some(&path)).unwrap_err(), UNSAFE);
     }
 
     #[test]
