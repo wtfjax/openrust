@@ -717,8 +717,8 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 
 ### shared
 
-- `shared:list-tables`
-- `shared:delete-table`
+- `shared:list-tables` · parcial: lista tabelas, responsáveis e contagens locais no banco do OpenBot; falta consultar servidores remotos com a capacidade de tabelas compartilhadas.
+- `shared:delete-table` · parcial: remove uma tabela local e seu registro de propriedade na mesma transação; falta a operação nos servidores remotos.
 
 ### maintenance
 

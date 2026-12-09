@@ -286,6 +286,11 @@ impl Backend {
         if let Some(result) = self.agent_import.dispatch(self, channel, &arg) {
             return result;
         }
+        if let Some(result) =
+            crate::shared_tables::handle(crate::paths::shared, channel, &payload, server)
+        {
+            return result;
+        }
         if channel == "marketplace-agents:install" {
             return crate::marketplace::install(&self.ob, &payload);
         }

@@ -105,6 +105,7 @@ mod schedule;
 mod secondary_windows;
 mod secret;
 mod server_admin;
+mod shared_tables;
 mod sidebar;
 mod sidebar_layout;
 mod skills;
