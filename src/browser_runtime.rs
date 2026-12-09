@@ -2,6 +2,8 @@
 
 #[path = "browser_dock.rs"]
 mod dock;
+#[path = "browser_element_notes.rs"]
+mod element_notes;
 #[path = "browser_pip.rs"]
 mod pip;
 #[path = "browser_window.rs"]
@@ -24,7 +26,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, EventTarget, Manager};
 use url::Url;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
@@ -90,6 +92,7 @@ struct Tab {
     ob: Arc<Ob>,
     app: AppHandle,
     page: RefCell<Page>,
+    notes: RefCell<element_notes::State>,
     size: Cell<(i32, i32)>,
     visible: Cell<bool>,
     focused: Cell<bool>,
@@ -170,6 +173,8 @@ enum Request {
         delete: bool,
     },
     Display,
+    ChangeElementNotes(String, element_notes::Change),
+    TakeElementNotes(String),
     Pip(pip::Request),
     Dock(dock::Request),
     Window(window::Request),
@@ -409,6 +414,9 @@ fn parse(channel: &str, payload: &Value) -> Option<Result<Request, String>> {
             delete: true,
         }),
         "browser:get-display-state" => Ok(Request::Display),
+        "browser:element-notes-change" => element_notes::parse_change(payload)
+            .map(|(tab, change)| Request::ChangeElementNotes(tab, change)),
+        "browser:element-notes-take" => id(payload).map(Request::TakeElementNotes),
         "browser:set-visible" => (|| {
             let visible = payload["visible"]
                 .as_bool()
@@ -511,7 +519,12 @@ fn dispatch(app: AppHandle, ob: Arc<Ob>, request: Request, reply: Reply, rendere
         Request::ChangeData { payload, delete } => {
             return clear_data(app, ob, &payload, delete, reply);
         }
+        Request::Display if pip::owns(renderer) => Ok(display_without_notes(display())),
         Request::Display => Ok(display()),
+        Request::ChangeElementNotes(id, change) => {
+            find(&id).and_then(|tab| element_notes::change(&tab, change))
+        }
+        Request::TakeElementNotes(id) => find(&id).map(|tab| element_notes::take(&tab)),
         Request::Visible {
             visible,
             bounds,
@@ -713,8 +726,46 @@ fn display() -> Value {
 
 fn emit(ob: &Ob) {
     let state = display();
-    pip::emit_renderer(DISPLAY_EVENT, &state);
+    if pip::is_open() {
+        pip::emit_renderer(DISPLAY_EVENT, &display_without_notes(state.clone()));
+    }
     ob.emit_channel(DISPLAY_EVENT, state);
+}
+
+fn display_without_notes(mut state: Value) -> Value {
+    if let Some(tabs) = state["tabs"].as_array_mut() {
+        for tab in tabs.iter_mut().filter_map(Value::as_object_mut) {
+            tab.remove("elementNotes");
+        }
+    }
+    state
+}
+
+pub fn emit_desktop_note_state(app: &AppHandle, channel: &str, state: &Value) -> bool {
+    if channel != DISPLAY_EVENT
+        || !state["tabs"]
+            .as_array()
+            .is_some_and(|tabs| tabs.iter().any(|tab| tab.get("elementNotes").is_some()))
+    {
+        return false;
+    }
+    let _ = app.emit_to(
+        EventTarget::labeled("main"),
+        "openbot-ipc",
+        json!({"channel": channel, "value": state}),
+    );
+    let _ = app.emit_filter(
+        "openbot-ipc",
+        json!({"channel": channel, "value": display_without_notes(state.clone())}),
+        |target| match target {
+            EventTarget::AnyLabel { label }
+            | EventTarget::Webview { label }
+            | EventTarget::WebviewWindow { label }
+            | EventTarget::Window { label } => label != "main",
+            _ => false,
+        },
+    );
+    true
 }
 
 fn focus_main_renderer(app: &AppHandle) {
@@ -845,6 +896,7 @@ fn forget_destroyed_views(host: NativeHost) {
         tab.focused.set(false);
         tab.host.set(NativeHost::Main);
         tab.pending_restore.set(true);
+        element_notes::view_discarded(tab);
         drop(tab.view.take());
     }
 }
@@ -1122,6 +1174,7 @@ impl Tab {
             ob,
             app,
             page: RefCell::default(),
+            notes: RefCell::default(),
             size: Cell::new(INITIAL_VIEWPORT),
             visible: Cell::new(false),
             focused: Cell::new(false),
@@ -1253,7 +1306,7 @@ impl Tab {
         let page = self.page.borrow();
         let loading = page.current.is_some() || !page.loading.is_empty();
         drop(page);
-        json!({
+        let mut details = json!({
             "id": self.id, "title": if title.is_empty() { "New tab" } else { &title },
             "url": self.url().as_str(),
             "loading": loading, "ownerThreadId": self.thread, "ownerAgentId": self.agent,
@@ -1262,7 +1315,11 @@ impl Tab {
             "recording": false, "diagnosticErrorCount": 0,
             "canGoBack": view.as_ref().is_some_and(|view| read_bool(|value| unsafe { view.CanGoBack(value) })),
             "canGoForward": view.as_ref().is_some_and(|view| read_bool(|value| unsafe { view.CanGoForward(value) }))
-        })
+        });
+        if let Some(notes) = self.notes.borrow().snapshot() {
+            details["elementNotes"] = notes;
+        }
+        details
     }
 
     fn enqueue(self: &Rc<Self>, action: Action, reply: Reply) {
@@ -1515,6 +1572,7 @@ impl Tab {
     fn bind_events(self: &Rc<Self>, view: &WebView) -> windows_core::Result<()> {
         let controller = view.controller();
         let view = view.webview();
+        element_notes::bind_context_events(self, &view);
         let mut token = 0;
         unsafe {
             let weak = Rc::downgrade(self);
@@ -1601,6 +1659,7 @@ impl Tab {
                             }
                         });
                     }
+                    element_notes::document_loaded(&tab);
                     Ok(())
                 })),
                 &mut token,
@@ -1609,15 +1668,18 @@ impl Tab {
             view.add_SourceChanged(
                 &SourceChangedEventHandler::create(Box::new(move |_, args| {
                     if let (Some(tab), Some(args)) = (weak.upgrade(), args) {
+                        let new_document = read_bool(|value| args.IsNewDocument(value));
                         let mut page = tab.page.borrow_mut();
                         page.generation = page.generation.wrapping_add(1);
                         let waiting = page.current.as_ref().is_some_and(|nav| nav.id.is_none());
                         drop(page);
+                        element_notes::document_changed(&tab, new_document);
                         if let Err(error) = persist(&tab.ob) {
                             eprintln!("{error}");
                         }
-                        if waiting && !read_bool(|value| args.IsNewDocument(value)) {
+                        if waiting && !new_document {
                             tab.finish(Ok(()));
+                            element_notes::document_loaded(&tab);
                         } else {
                             emit(&tab.ob);
                         }

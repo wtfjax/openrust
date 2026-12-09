@@ -281,6 +281,10 @@ fn main() {
                 Arc::new(move |channel: &str, value: serde_json::Value| {
                     #[cfg(windows)]
                     browser_runtime::dock_preference_changed(&emitter, channel, &value);
+                    #[cfg(windows)]
+                    if browser_runtime::emit_desktop_note_state(&emitter, channel, &value) {
+                        return;
+                    }
                     let payload = serde_json::json!({ "channel": channel, "value": value });
                     if channel.starts_with("terminal:") {
                         let _ = emitter.emit_to(

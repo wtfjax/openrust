@@ -39,6 +39,13 @@ const server = http.createServer((request, response) => {
       const viewport = () => fetch('/viewport?width=' + innerWidth + '&height=' + innerHeight + '&document=' + documentId + '&cookie=' + encodeURIComponent(document.cookie), { cache: 'no-store' });
       addEventListener('resize', viewport);
       viewport();
+      let pickerAttached = false;
+      new MutationObserver(() => {
+        const picker = document.querySelector('openbot-element-picker');
+        if (Boolean(picker) === pickerAttached) return;
+        pickerAttached = Boolean(picker);
+        fetch('/picker?attached=' + pickerAttached + '&global=' + typeof globalThis.__openbotPicker + '&closed=' + (picker?.shadowRoot === null), { cache: 'no-store' });
+      }).observe(document.documentElement, { childList: true });
     }
   </script>`);
 });
@@ -211,7 +218,27 @@ try {
   const isolated = await browser("open", { url: `${origin}/isolated`, ownerAgentId: agent.id });
   assert.equal(hits.find(({ pathname }) => pathname === "/isolated").headers.cookie, undefined);
   assert.deepEqual(await ipc("agent:admin:list-browser-tab-profiles", { serverId: "local", payload: null }), [{ tabId: isolated.id, name: profile.name, hue: profile.hue }]);
+  const noteLabels = { placeholder: "Fixture note", add: "Add", save: "Save", remove: "Remove", close: "Close", parent: "Parent", openNote: "Open note" };
+  await assert.rejects(browser("element-notes-change", { tabId: first.id, kind: "start", labels: {} }), /Invalid browser element notes/);
+  await assert.rejects(ipc("browser:element-notes-change", { serverId: "remote-fixture", payload: { tabId: first.id, kind: "stop" } }), /local server/);
+  await browser("activate", first.id);
+  await browser("set-visible", { visible: true, target: "main", bounds: { x: 2, y: 70, width: 900, height: 600 } });
+  await browser("element-notes-change", { tabId: first.id, kind: "start", labels: noteLabels });
+  await until(() => hits.find(({ url }) => url === "/picker?attached=true&global=undefined&closed=true"), "the isolated picker on the local fixture");
+  const pickingTab = (await browser("list-tabs")).find(({ id }) => id === first.id);
+  assert.deepEqual(pickingTab.elementNotes, { picking: true, notes: [] });
+  assert.equal(pickingTab.ownerAgentId, "agent");
+  assert.equal(pickingTab.ownerThreadId, "thread");
+  assert.deepEqual(await browser("element-notes-take", isolated.id), []);
+  assert.equal((await browser("list-tabs")).find(({ id }) => id === first.id).elementNotes.picking, true);
+  assert.deepEqual(await browser("element-notes-take", first.id), []);
+  await until(() => hits.find(({ url }) => url === "/picker?attached=false&global=undefined&closed=false"), "the picker removed by take");
+  assert.deepEqual(await browser("element-notes-take", first.id), []);
+  await browser("element-notes-change", { tabId: first.id, kind: "stop" });
+  await browser("element-notes-change", { tabId: first.id, kind: "remove", noteId: "unknown" });
+  await browser("element-notes-change", { tabId: first.id, kind: "open", noteId: "unknown" });
   await browser("close", isolated.id);
+  await assert.rejects(browser("element-notes-take", isolated.id), /Browser tab not found/);
   await browser("activate", first.id);
   const getFirst = async () => (await browser("list-tabs")).find(({ id }) => id === first.id);
   assert.equal((await browser("get-display-state")).activeTabId, first.id);
@@ -283,6 +310,7 @@ try {
   await detached("window.windowModels = []; window.openbot.browser.onWindowModel(model => window.windowModels.push(model)); true");
   await assert.rejects(invokeIn(detached, "browser:window-close"), /unavailable/);
   await assert.rejects(invokeIn(detached, "browser-dock:get-presentation"), /unavailable/);
+  await assert.rejects(invokeIn(detached, "browser:element-notes-take", first.id), /unavailable/);
   await assert.rejects(invokeIn(detached, "browser:set-visible", { visible: true, target: "main", bounds: sidebar }), /unavailable/);
   await assert.rejects(invokeIn(detached, "agent:list", { serverId: "local", payload: null }), /unavailable/);
   const model = {
@@ -292,6 +320,7 @@ try {
   await browser("window-model-publish", model);
   await until(() => detached(`window.windowModels.some(model => model.activeTabId === ${JSON.stringify(first.id)})`), "the window-scoped model event");
   assert.equal(await detached("window.openbot.browser.getWindowModel().then(model => model.activeTabId)"), first.id);
+  assert(await detached("window.openbot.browser.getWindowModel().then(model => model.tabs.every(tab => tab.elementNotes === undefined))"));
   const detachedPage = await until(async () => {
     const { width, height } = (await getFirst()).environment.viewport;
     return width !== sidebar.width && viewportHit(beforeDetach, width, height);
@@ -330,6 +359,7 @@ try {
   const pip = await connectTarget(isPip, "the floating browser renderer");
   await until(() => pip("Boolean(window.openbot?.browser?.getDisplayState) && document.querySelectorAll('.browser-pip-hover-controls button').length === 2"), "the floating browser controls");
   assert.equal(await pip("window.openbot.browser.getDisplayState().then(state => state.activeTabId)"), first.id);
+  assert(await pip("window.openbot.browser.getDisplayState().then(state => state.tabs.every(tab => tab.elementNotes === undefined))"));
   await assert.rejects(invokeIn(pip, "browser:set-visible", { visible: true, target: "main", bounds: sidebar }), /unavailable/);
   await assert.rejects(invokeIn(pip, "browser:window-model-get"), /unavailable/);
   await assert.rejects(invokeIn(pip, "browser-dock:get-presentation"), /unavailable/);

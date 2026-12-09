@@ -49,6 +49,13 @@ export function browserPanelLayout() {
           '      inlineNativeDock={full() && !props.runtime && props.server?.kind === "local"}',
         );
         code = replace(code, 'canEnterPip={browserCanDetach()}', 'canEnterPip={props.server?.kind === "local" && navigator.userAgent.includes("Windows") && browserCanDetach()}');
+        code = replace(
+          code,
+          'full() && !teach() && serverSupportsCapability(props.server, "browser-element-notes") ? pickElements : undefined;',
+          'full() && !teach() && (serverSupportsCapability(props.server, "browser-element-notes") ||\n' +
+          '      (!props.runtime && props.server?.kind === "local" && navigator.userAgent.includes("Windows")))\n' +
+          '      ? pickElements : undefined;',
+        );
         return { code, map: null };
       }
       if (path.endsWith("/src/renderer/src/features/browser/browser-pip.tsx")) {

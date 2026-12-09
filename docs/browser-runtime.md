@@ -14,6 +14,8 @@ As páginas usam diretórios WebView2 separados da interface em `OPENRUST_HOME/.
 
 `browser:capture-preview` captura o conteúdo da aba local e devolve a prévia JPEG de 960 × 600 usada pela interface. A captura preserva a aba ativa e é refeita uma vez se a página mudar durante a operação.
 
+No painel expandido, o seletor permite associar notas aos elementos da página. `browser:element-notes-change` inicia ou encerra o seletor e abre ou remove uma nota. `browser:element-notes-take` devolve as notas na ordem em que foram criadas, encerra o seletor e esvazia a fila numa única operação. Cada fila fica em memória na aba com seu agente, conversa e sessão WebView2. O seletor roda num contexto isolado da página e as notas completas ficam no renderer principal. A integração remota dessas notas continua pendente.
+
 No Windows, `agent:admin:clear-browser-data` fecha as abas da sessão indicada e espera a limpeza de dados dessa sessão pelo WebView2. `agent:admin:delete-browser-profile` usa a mesma limpeza e depois remove o perfil, remove seu vínculo com o proxy e devolve seus agentes à sessão compartilhada. O WebView2 mantém seu diretório de infraestrutura. [API ClearBrowsingDataAll](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/clear-browsing-data).
 
 Ficam para os próximos lotes o uso de proxies configurados, a suspensão por inatividade, pop-ups de sites, imagem sobreposta, transmissão, automação e tomada de controle, permissões, autenticação, downloads e diagnósticos do navegador. Os detalhes de falhas de carregamento provêm do WebView2.
@@ -24,6 +26,7 @@ Antes do teste, rode `bun ui/build.mjs build` para gerar o bundle da interface c
 
 ```powershell
 bun tests/browser-panel-layout.mjs
+bun ui/gen-browser-element-picker.ts --check
 $env:TAURI_CONFIG = '{"identifier":"org.openrust.browserruntime.smoke","app":{"windows":[{"label":"main","title":"OpenRust Browser Runtime Test","visible":true,"width":1280,"height":820,"dragDropEnabled":false}]}}'
 cargo build --locked
 node tests/browser-runtime-smoke.mjs target/debug/openrust.exe
@@ -31,6 +34,6 @@ cargo test --locked
 Remove-Item Env:TAURI_CONFIG
 ```
 
-O teste em Bun confere a adaptação do renderer fixado no repositório. O teste de integração usa Node.js com `WebSocket` nativo, um servidor HTTP local, uma home temporária e o depurador do WebView2 em uma porta local. Verifica painel lateral, expandido, janela destacada, sobreposição e janela flutuante, inclusive o escopo dos IPCs por janela e a continuidade do documento e dos cookies nas transições de janela. Também verifica a navegação por fragmento, a recarga sem cache, as prévias JPEG, a restauração de abas e a limpeza e exclusão de perfis isolados. Use um build sem `TAURI_CONFIG` para distribuir.
+O teste em Bun confere a adaptação do renderer fixado no repositório. O teste de integração usa Node.js com `WebSocket` nativo, um servidor HTTP local, uma home temporária e o depurador do WebView2 em uma porta local. Verifica painel lateral, expandido, janela destacada, sobreposição e janela flutuante, inclusive o escopo dos IPCs por janela e a continuidade do documento e dos cookies nas transições de janela. Também verifica o isolamento do seletor, a navegação por fragmento, as prévias JPEG, a restauração de abas e a limpeza e exclusão de perfis isolados. Use um build sem `TAURI_CONFIG` para distribuir.
 
 Após mudanças nos canais, atualize [a cobertura](COVERAGE.md) com `bun ui/coverage.ts` e registre as lacunas no [roadmap](ROADMAP.md).
