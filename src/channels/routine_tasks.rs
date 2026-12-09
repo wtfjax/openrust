@@ -110,16 +110,17 @@ pub(super) fn for_page(
     db: &Connection,
     channel: &str,
     messages: &mut [Value],
+    include_open: bool,
 ) -> Result<Vec<Value>, String> {
     let requests = messages.iter().filter_map(request_id).collect::<Vec<_>>();
     let mut statement = db.prepare(&format!(
         "SELECT task.id, task.request_id, task.agent_id, task.revision, task.assignment_count,
                 {STATUS}, json_extract(run.document, '$.error'), json_extract(run.document, '$.instruction')
          {TASKS}
-         AND ({STATUS} NOT IN ('succeeded', 'cancelled') OR task.request_id IN (SELECT value FROM json_each(?2)))
+         AND ((?3 AND {STATUS} NOT IN ('succeeded', 'cancelled')) OR task.request_id IN (SELECT value FROM json_each(?2)))
          ORDER BY run.created_at, task.id"
     )).map_err(db_error)?;
-    let rows = statement.query_map(params![channel, json!(requests).to_string()], |row| {
+    let rows = statement.query_map(params![channel, json!(requests).to_string(), include_open], |row| {
         let id: String = row.get(0)?;
         let request: String = row.get(1)?;
         let status: String = row.get(5)?;

@@ -613,7 +613,12 @@ fn configurations(store: &Store, agent: &crate::store::Agent) -> Result<Vec<Conf
 }
 
 fn for_agent(input: &crate::providers::TurnInput) -> Vec<Config> {
-    if input.mcp_exe.is_none() {
+    if input.mcp_exe.is_none()
+        || input
+            .lane
+            .as_deref()
+            .is_some_and(crate::channels::turns::is_thread_id)
+    {
         return Vec::new();
     }
     input

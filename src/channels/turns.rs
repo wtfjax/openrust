@@ -11,10 +11,15 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 pub(crate) const KIND: &str = "channel-mention";
+const THREAD_PREFIX: &str = "channel-";
 const UNAVAILABLE: &str = "A channel member is unavailable.";
 const ISOLATED: &str = "Agent replies in isolated channels are not yet available in OpenRust.";
 const STREAM_INTERVAL: Duration = Duration::from_millis(120);
 pub(crate) type ChannelUpdate = (String, u64);
+
+pub(crate) fn is_thread_id(id: &str) -> bool {
+    id.starts_with(THREAD_PREFIX)
+}
 
 pub(super) fn members(channel: &Map<String, Value>) -> &Value {
     channel.get("members").unwrap_or(&Value::Null)
@@ -65,7 +70,7 @@ pub(super) fn enqueue(
     let thread: String = db.query_row(
         "INSERT INTO channel_threads (id, channel_id, agent_id) VALUES (?1, ?2, ?3)
          ON CONFLICT (channel_id, agent_id) DO UPDATE SET agent_id = excluded.agent_id RETURNING id",
-        params![format!("channel-{}", uuid::Uuid::new_v4()), channel, agent],
+        params![format!("{THREAD_PREFIX}{}", uuid::Uuid::new_v4()), channel, agent],
         |row| row.get(0),
     ).map_err(db_error)?;
     // The request text lives in channel_messages. The queue holds only a reference to it.
@@ -348,15 +353,20 @@ pub(crate) fn run(
     }
     let mut session = delivery.agent.session_id.clone();
     let mut limit = None;
+    let turn_id = format!("turn-{}", item.id);
+    let mcp_exe =
+        super::history_tool::available(store, &delivery.agent.id, &item.agent_id, &turn_id)
+            .then(std::env::current_exe)
+            .and_then(Result::ok);
     let input = TurnInput {
         agent: &delivery.agent,
         store: Some(store),
         prompt,
         history,
-        mcp_exe: None,
+        mcp_exe,
         attachments: Vec::new(),
         lane: Some(item.agent_id.clone()),
-        turn_id: format!("turn-{}", item.id),
+        turn_id,
         compact: false,
         text_only: false,
     };

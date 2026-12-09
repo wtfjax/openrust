@@ -13,7 +13,7 @@ fn decode(document: String) -> Result<Value, String> {
     serde_json::from_str(&document).map_err(|_| "Invalid stored channel message.".into())
 }
 
-fn last_visible_sequence(db: &Connection, id: &str) -> Result<i64, String> {
+pub(super) fn last_visible_sequence(db: &Connection, id: &str) -> Result<i64, String> {
     db.query_row(
         "SELECT COALESCE(MAX(sequence), 0) FROM channel_messages WHERE channel_id = ?1",
         [id],
@@ -22,21 +22,21 @@ fn last_visible_sequence(db: &Connection, id: &str) -> Result<i64, String> {
     .map_err(db_error)
 }
 
-pub(super) fn page(
+pub(super) fn window(
     db: &Connection,
     id: &str,
-    channel: Map<String, Value>,
     before: Option<i64>,
-) -> Result<Value, String> {
+    after: i64,
+) -> Result<(Vec<Value>, bool), String> {
     let mut statement = db
         .prepare(
             "SELECT document FROM channel_messages WHERE channel_id = ?1 AND sequence < ?2
-             ORDER BY sequence DESC LIMIT ?3",
+             AND sequence > ?3 ORDER BY sequence DESC LIMIT ?4",
         )
         .map_err(db_error)?;
     let mut messages = statement
         .query_map(
-            params![id, before.unwrap_or(i64::MAX), PAGE_SIZE as i64 + 1],
+            params![id, before.unwrap_or(i64::MAX), after, PAGE_SIZE as i64 + 1],
             |row| row.get(0),
         )
         .map_err(db_error)?
@@ -47,6 +47,16 @@ pub(super) fn page(
         messages.pop();
     }
     messages.reverse();
+    Ok((messages, has_older))
+}
+
+pub(super) fn page(
+    db: &Connection,
+    id: &str,
+    channel: Map<String, Value>,
+    before: Option<i64>,
+) -> Result<Value, String> {
+    let (mut messages, has_older) = window(db, id, before, 0)?;
     if messages
         .iter()
         .any(|entry| entry["message"]["delivery"]["status"] == "queued")
@@ -62,7 +72,7 @@ pub(super) fn page(
             }
         }
     }
-    let tasks = super::routine_tasks::for_page(db, id, &mut messages)?;
+    let tasks = super::routine_tasks::for_page(db, id, &mut messages, true)?;
     let mut page = json!({
         "channel": channel,
         "messages": messages,

@@ -976,7 +976,7 @@ mod tests {
                     Some("test-channel-session")
                 );
                 assert_eq!(input.prompt, "Simulated instruction");
-                assert!(input.mcp_exe.is_none());
+                assert!(input.mcp_exe.is_some());
                 Ok("Simulated reply".into())
             },
         )
@@ -1107,7 +1107,7 @@ mod tests {
             |input, _, _| {
                 assert_eq!(input.agent.id, "worker");
                 assert_eq!(input.prompt, "Simulated instruction");
-                assert!(input.mcp_exe.is_none());
+                assert!(input.mcp_exe.is_some());
                 Ok("Simulated scheduled reply".into())
             },
         )
@@ -1314,7 +1314,7 @@ mod tests {
                 assert_eq!(input.agent.id, "worker");
                 assert_eq!(input.prompt, "Simulated instruction");
                 assert_eq!(input.lane.as_deref(), Some(lane.as_str()));
-                assert!(input.mcp_exe.is_none());
+                assert!(input.mcp_exe.is_some());
                 emit(Ev::Text("Simulated".into()));
                 Ok("Simulated task result".into())
             },
@@ -1397,5 +1397,265 @@ mod tests {
         assert_eq!(page["tasks"].as_array().unwrap().len(), 1);
         assert_eq!(page["tasks"][0]["ownerAgentId"], "worker");
         assert_eq!(page["messages"][0]["taskId"], page["tasks"][0]["id"]);
+    }
+
+    #[test]
+    fn routine_task_history_pages_match_desktop_ids_and_stay_in_the_members_channel() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("routine-history.sqlite");
+        let store = Store::open(&path).unwrap();
+        seed_agents(&store);
+        save_channel(
+            &store,
+            "alpha",
+            "save-alpha",
+            &["worker", "other"],
+            Some("worker"),
+        );
+        save_channel(&store, "beta", "save-beta", &["worker"], None);
+        let routine = seed_routine(&store, "alpha");
+        let beta_routine = seed_routine(&store, "beta");
+        let (older_run, _) = test_run(&store, "alpha", &routine, 1_000).unwrap();
+        let alpha_lane = turns::threads(&store.db(), "alpha").unwrap()[0]["threadId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let older_item = turns::claim(&store, &alpha_lane).unwrap().unwrap();
+        turns::run(
+            &store,
+            &older_item,
+            &Cancel::default(),
+            |_| {},
+            |_, _, _| Ok("Earlier fixture result".into()),
+        )
+        .unwrap();
+        for index in 0..100 {
+            command(&store, &json!({"type":"send", "channelId":"alpha", "operationId":format!("filler-{index}"),
+                "text":format!("Fixture message {index}"), "recipientAgentId":null, "replyToMessageId":null,
+                "attachmentDraftIds":[]})).unwrap();
+        }
+        let (beta_run, _) = test_run(&store, "beta", &beta_routine, 2_000).unwrap();
+        let beta_lane = turns::threads(&store.db(), "beta").unwrap()[0]["threadId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let beta_item = turns::claim(&store, &beta_lane).unwrap().unwrap();
+        let beta_turn = format!("turn-{}", beta_item.id);
+        let (recent_run, _) = test_run(&store, "alpha", &routine, 3_000).unwrap();
+        drop(store);
+
+        let store = Store::open(&path).unwrap();
+        let alpha_item = turns::claim(&store, &alpha_lane).unwrap().unwrap();
+        turns::run(
+            &store,
+            &alpha_item,
+            &Cancel::default(),
+            |_| {},
+            |input, _, _| {
+                let mcp = |agent, lane, turn, method, params: Value| {
+                    crate::mcp::handle_turn(&store, agent, Some(lane), turn, method, &params)
+                        .unwrap()
+                };
+                let alpha_call = |args| {
+                    mcp(
+                        "worker",
+                        &alpha_lane,
+                        &input.turn_id,
+                        "tools/call",
+                        json!({"name":"channel_history", "arguments":args}),
+                    )
+                };
+                let list = mcp(
+                    "worker",
+                    &alpha_lane,
+                    &input.turn_id,
+                    "tools/list",
+                    json!({}),
+                );
+                assert_eq!(list["tools"].as_array().unwrap().len(), 1);
+                assert_eq!(list["tools"][0]["name"], "channel_history");
+                assert_eq!(crate::mcp_servers::for_codex(input).len(), 1);
+                let newest = page(&store, &json!({"channelId":"alpha"})).unwrap();
+                assert_eq!(newest["messages"].as_array().unwrap().len(), 100);
+                assert_eq!(
+                    newest["tasks"][0]["requestMessageId"],
+                    recent_run["requestMessageId"]
+                );
+                let desktop_older = page(
+                    &store,
+                    &json!({"channelId":"alpha", "beforeSequence":newest["olderCursor"]}),
+                )
+                .unwrap();
+                let previous = desktop_older["tasks"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|task| task["requestMessageId"] == older_run["requestMessageId"])
+                    .unwrap();
+                let current = mcp(
+                    "worker",
+                    &alpha_lane,
+                    &input.turn_id,
+                    "tools/call",
+                    json!({"name":"channel_history"}),
+                );
+                assert_eq!(current["isError"], false);
+                let current: Value =
+                    serde_json::from_str(current["content"][0]["text"].as_str().unwrap()).unwrap();
+                assert_eq!(current["tasks"][0]["id"], newest["tasks"][0]["id"]);
+                let older = alpha_call(json!({"beforeSequence":current["olderCursor"]}));
+                assert_eq!(older["isError"], false);
+                let older: Value =
+                    serde_json::from_str(older["content"][0]["text"].as_str().unwrap()).unwrap();
+                assert_eq!(older["olderCursor"], Value::Null);
+                assert_eq!(older["throughSequence"], newest["throughSequence"]);
+                assert_eq!(older["messages"][0]["taskId"], previous["id"]);
+                assert_eq!(older["messages"][1]["taskId"], previous["id"]);
+                assert_eq!(older["tasks"][0]["id"], previous["id"]);
+                assert_eq!(
+                    older["messages"].as_array().unwrap().last().unwrap()["sequence"]
+                        .as_i64()
+                        .unwrap()
+                        + 1,
+                    current["olderCursor"].as_i64().unwrap()
+                );
+                assert_eq!(
+                    alpha_call(json!({"messageId": beta_run["requestMessageId"]}))["isError"],
+                    true
+                );
+                assert_eq!(alpha_call(json!({"channelId":"beta"}))["isError"], true);
+                assert_eq!(
+                    mcp(
+                        "worker",
+                        &beta_lane,
+                        &input.turn_id,
+                        "tools/list",
+                        json!({})
+                    )["tools"],
+                    json!([])
+                );
+                assert_eq!(
+                    mcp(
+                        "worker",
+                        &beta_lane,
+                        &beta_turn,
+                        "tools/list",
+                        json!({})
+                    )["tools"][0]["name"],
+                    "channel_history"
+                );
+                assert_eq!(
+                    mcp(
+                        "other",
+                        &alpha_lane,
+                        &input.turn_id,
+                        "tools/list",
+                        json!({})
+                    )["tools"],
+                    json!([])
+                );
+                assert_eq!(
+                    mcp(
+                        "worker",
+                        &alpha_lane,
+                        &input.turn_id,
+                        "tools/call",
+                        json!({"name":"send_message"})
+                    )["isError"],
+                    true
+                );
+                Ok("Recent fixture result".into())
+            },
+        )
+        .unwrap();
+        let scope = crate::mcp::handle_turn(
+            &store,
+            "worker",
+            Some(&alpha_lane),
+            &format!("turn-{}", alpha_item.id),
+            "tools/list",
+            &json!({}),
+        )
+        .unwrap();
+        assert_eq!(scope["tools"], json!([]));
+    }
+
+    #[test]
+    fn routine_task_history_honors_context_reset_and_rechecks_removed_members() {
+        let store = fixture();
+        save_channel(
+            &store,
+            "alpha",
+            "save-alpha",
+            &["worker", "other"],
+            Some("worker"),
+        );
+        let alpha = json!({"channelId":"alpha"});
+        let send = |id: &str, text: &str| {
+            command(
+                &store,
+                &json!({"type":"send", "channelId":"alpha",
+            "operationId":id, "text":text, "recipientAgentId":null, "replyToMessageId":null,
+            "attachmentDraftIds":[]}),
+            )
+            .unwrap()
+        };
+        send("before-reset", "Old context");
+        let hidden = page(&store, &alpha).unwrap()["messages"][0]["id"].clone();
+        history::clear_context(&store, "alpha").unwrap();
+        let long = format!("{}🌿{}", "a".repeat(15_999), "b".repeat(12_000));
+        send("after-reset", &long);
+        let message = page(&store, &alpha).unwrap()["messages"][2]["id"].clone();
+        let routine = seed_routine(&store, "alpha");
+        test_run(&store, "alpha", &routine, 1_000).unwrap();
+        let lane = turns::ready_lanes(&store, "worker").unwrap().remove(0);
+        let item = turns::claim(&store, &lane).unwrap().unwrap();
+        turns::run(
+            &store,
+            &item,
+            &Cancel::default(),
+            |_| {},
+            |input, _, _| {
+                let call = |args| {
+                    crate::mcp::handle_turn(
+                        &store,
+                        "worker",
+                        Some(&lane),
+                        &input.turn_id,
+                        "tools/call",
+                        &json!({"name":"channel_history", "arguments":args}),
+                    )
+                    .unwrap()
+                };
+                assert_eq!(call(json!({"messageId":hidden}))["isError"], true);
+                let reply = call(json!({}));
+                let history: Value =
+                    serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap();
+                assert_eq!(history["messages"][0]["id"], message);
+                assert_eq!(history["olderCursor"], Value::Null);
+                assert_eq!(history["cutMessages"][0]["totalCharacters"], 28_001);
+                let reply = call(json!({"messageId":message}));
+                let part: Value =
+                    serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap();
+                assert_eq!(part["nextOffset"], 15_999);
+                let reply = call(json!({"messageId":message, "offset":part["nextOffset"]}));
+                let tail: Value =
+                    serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap();
+                assert_eq!(tail["nextOffset"], Value::Null);
+                assert_eq!(
+                    format!(
+                        "{}{}",
+                        part["text"].as_str().unwrap(),
+                        tail["text"].as_str().unwrap()
+                    ),
+                    long
+                );
+                save_channel(&store, "alpha", "remove-worker", &["other"], None);
+                assert_eq!(call(json!({}))["isError"], true);
+                Ok("Discarded result".into())
+            },
+        )
+        .unwrap();
+        assert_eq!(page(&store, &alpha).unwrap()["messages"][0]["id"], hidden);
     }
 }

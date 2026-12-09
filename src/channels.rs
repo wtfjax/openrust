@@ -22,6 +22,7 @@ use uuid::Uuid;
 
 mod compaction;
 mod history;
+pub(crate) mod history_tool;
 mod routine_tasks;
 pub(crate) mod routines;
 pub(crate) mod turns;

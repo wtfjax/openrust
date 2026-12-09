@@ -55,6 +55,11 @@ pub fn handle_turn(
     method: &str,
     params: &Value,
 ) -> Result<Value, String> {
+    if let Some(lane) = lane.filter(|id| crate::channels::turns::is_thread_id(id))
+        && matches!(method, "tools/list" | "tools/call")
+    {
+        return crate::channels::history_tool::handle(store, me, lane, turn, method, params);
+    }
     match method {
         "initialize" => Ok(json!({
             "protocolVersion": params["protocolVersion"].as_str().unwrap_or("2025-06-18"),
