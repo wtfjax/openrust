@@ -4,7 +4,7 @@ mod archive;
 mod cleanup;
 mod install;
 
-pub use cleanup::{removable, remove_removable};
+pub use cleanup::{measure, removable, remove, remove_removable};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -143,8 +143,15 @@ struct State {
 
 struct Transfer {
     cancel: Arc<AtomicBool>,
+    completion: Arc<OnceLock<Result<(), String>>>,
     percent: u64,
     finishing: bool,
+}
+
+#[derive(Debug)]
+struct ArchiveDownload {
+    snapshot: Value,
+    completion: Option<Arc<OnceLock<Result<(), String>>>>,
 }
 
 impl Runtimes {
@@ -180,21 +187,16 @@ impl Runtimes {
         self.check_at(target, CODEX_RELEASE, TIMEOUT, emit)
     }
 
-    pub fn download(
-        self: &Arc<Self>,
-        input: &Value,
-        emit: impl Fn(Value) + Send + Sync + 'static,
-    ) -> Result<Value, String> {
-        supported_download(input, target())?;
-        let pinned = catalog()?;
-        let entry = pinned_codex(pinned)?;
-        let request = archive::Request::pinned(entry)?;
-        self.start_archive(crate::paths::root(), pinned, request, emit)
-    }
-
     pub fn cancel(&self, input: &Value) -> Result<Value, String> {
-        supported_download(input, target())?;
-        Ok(self.cancel_archive(catalog()?))
+        let runtime = input
+            .as_str()
+            .filter(|runtime| PROVIDERS.contains(runtime) || *runtime == "hermes")
+            .ok_or("Invalid downloadable provider.")?;
+        if (runtime, target()) == ("codex", Some(archive::TARGET)) {
+            Ok(self.cancel_archive(catalog()?))
+        } else {
+            self.status()
+        }
     }
 
     fn cancel_archive(&self, pinned: &Catalog) -> Value {
@@ -221,21 +223,31 @@ impl Runtimes {
         pinned: &'static Catalog,
         request: archive::Request,
         emit: impl Fn(Value) + Send + Sync + 'static,
-    ) -> Result<Value, String> {
+    ) -> Result<ArchiveDownload, String> {
         let _access = self
             .archive_access
             .try_lock()
             .map_err(|_| "The Codex archive is being inspected for removal.")?;
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if state.transfer.is_some()
-            || (state.installed_version.as_deref() == Some(request.entry.version.as_str())
-                && install::is_installed(&root, &request.entry))
+        if let Some(transfer) = &state.transfer {
+            return Ok(ArchiveDownload {
+                snapshot: snapshot(pinned, Some(archive::TARGET), &state),
+                completion: Some(transfer.completion.clone()),
+            });
+        }
+        if state.installed_version.as_deref() == Some(request.entry.version.as_str())
+            && install::is_installed(&root, &request.entry)
         {
-            return Ok(snapshot(pinned, Some(archive::TARGET), &state));
+            return Ok(ArchiveDownload {
+                snapshot: snapshot(pinned, Some(archive::TARGET), &state),
+                completion: None,
+            });
         }
         state.installed_version = None;
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = cancel.clone();
+        let completion = Arc::new(OnceLock::new());
+        let worker_completion = completion.clone();
         let runtimes = self.clone();
         let emit = Arc::new(emit);
         let worker_emit = emit.clone();
@@ -270,9 +282,14 @@ impl Runtimes {
                 });
                 let mut state = runtimes.state.lock().unwrap_or_else(|e| e.into_inner());
                 let result = prepared.and_then(|staged| staged.promote(&worker_cancel));
-                match result {
-                    Ok(()) => state.installed_version = Some(entry.version),
-                    Err(archive::Failure::Cancelled) => {}
+                let completed = match result {
+                    Ok(()) => {
+                        state.installed_version = Some(entry.version);
+                        Ok(())
+                    }
+                    Err(archive::Failure::Cancelled) => {
+                        Err("The Codex download was cancelled.".into())
+                    }
                     Err(archive::Failure::Failed(message)) => {
                         if !state
                             .transfer
@@ -281,9 +298,11 @@ impl Runtimes {
                         {
                             state.cached_archive = None;
                         }
-                        state.archive_error = Some(message);
+                        state.archive_error = Some(message.clone());
+                        Err(message)
                     }
-                }
+                };
+                let _ = worker_completion.set(completed);
                 state.transfer = None;
                 state.revision += 1;
                 runtimes.finished.notify_all();
@@ -293,13 +312,32 @@ impl Runtimes {
         state.archive_error = None;
         state.transfer = Some(Transfer {
             cancel,
+            completion: completion.clone(),
             percent: 0,
             finishing: false,
         });
         state.revision += 1;
         let view = snapshot(pinned, Some(archive::TARGET), &state);
         emit(view.clone());
-        Ok(view)
+        Ok(ArchiveDownload {
+            snapshot: view,
+            completion: Some(completion),
+        })
+    }
+
+    fn wait_for_archive(&self, download: &ArchiveDownload) -> Result<(), String> {
+        let Some(completion) = &download.completion else {
+            return Ok(());
+        };
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let _state = self
+            .finished
+            .wait_while(state, |_| completion.get().is_none())
+            .unwrap_or_else(|e| e.into_inner());
+        completion
+            .get()
+            .expect("archive completion was recorded")
+            .clone()
     }
 
     fn archive_is_downloading(&self) -> bool {
@@ -396,6 +434,35 @@ impl Runtimes {
     }
 }
 
+fn start_download(backend: &crate::ipc::Backend, input: &Value) -> Result<ArchiveDownload, String> {
+    supported_download(input, target())?;
+    let pinned = catalog()?;
+    let request = archive::Request::pinned(pinned_codex(pinned)?)?;
+    let _selection = crate::installed_cli::hold_selection()?;
+    if crate::installed_cli::saved_path(&backend.store, "codex").is_some() {
+        return Err("Codex is using a configured CLI path.".into());
+    }
+    let ob = backend.ob.clone();
+    backend
+        .provider_runtimes
+        .start_archive(crate::paths::root(), pinned, request, move |view| {
+            ob.emit_channel("provider-runtimes:event", view)
+        })
+}
+
+pub fn download(backend: &crate::ipc::Backend, input: &Value) -> Result<Value, String> {
+    Ok(start_download(backend, input)?.snapshot)
+}
+
+pub fn update_provider_cli(backend: &crate::ipc::Backend, input: &Value) -> Result<Value, String> {
+    let download = start_download(backend, input)?;
+    backend.provider_runtimes.wait_for_archive(&download)?;
+    Ok(crate::provider_admin::status(
+        &backend.store,
+        &backend.detected,
+    ))
+}
+
 fn supported_download(input: &Value, target: Option<&str>) -> Result<(), String> {
     if input.as_str() == Some("codex") && target == Some(archive::TARGET) {
         Ok(())
@@ -440,7 +507,7 @@ fn snapshot(pinned: &Catalog, target: Option<&str>, state: &State) -> Value {
                 ("download-error", None, error.as_str())
             } else if state.installed_version.is_some() {
                 (
-                    "not-downloaded",
+                    "ready",
                     None,
                     "Codex was installed locally. OpenRust continues to use the selected CLI.",
                 )
@@ -459,7 +526,7 @@ fn snapshot(pinned: &Catalog, target: Option<&str>, state: &State) -> Value {
             };
             return json!({
                 "phase": phase, "availableVersion": null, "progress": progress,
-                "version": null, "message": message
+                "version": state.installed_version, "message": message
             });
         }
         let message = if entries.contains_key(runtime) {
@@ -590,24 +657,6 @@ fn fetch_codex(
     Ok(entry)
 }
 
-pub fn measure(backend: &crate::ipc::Backend, input: &Value) -> Result<Value, String> {
-    let provider = input
-        .as_str()
-        .filter(|provider| PROVIDERS.contains(provider))
-        .ok_or("Invalid managed provider.")?;
-    if (provider, target()) != ("codex", Some(archive::TARGET)) {
-        return Ok(json!({ "bytes": 0, "versions": 0 }));
-    }
-    let bytes = cleanup::cached_archive(
-        backend,
-        &crate::paths::root(),
-        catalog()?,
-        SystemTime::now(),
-        false,
-    )?;
-    Ok(json!({ "bytes": bytes.unwrap_or(0), "versions": usize::from(bytes.is_some()) }))
-}
-
 #[derive(Clone, Copy)]
 enum DownloadPolicy {
     Remove,
@@ -659,32 +708,6 @@ fn removable_at(
         }
     }
     Ok(json!({ "bytes": meter.bytes, "providers": providers }))
-}
-
-pub fn remove(backend: &crate::ipc::Backend, input: &Value) -> Result<Value, String> {
-    supported_download(input, target())?;
-    let _selection = crate::installed_cli::hold_selection()?;
-    let pinned = catalog()?;
-    let entry = pinned_codex(pinned)?;
-    archive::pinned_url(entry)?;
-    let data = crate::paths::root();
-    {
-        let active = backend.store.provider_activity();
-        check_codex_removal(backend, &data, entry, active.contains_key("codex"))?;
-    }
-    backend.provider_runtimes.remove_at(
-        &data,
-        pinned,
-        entry,
-        SystemTime::now(),
-        |archive| {
-            // Recheck after hashing while holding admission for new provider work.
-            let active = backend.store.provider_activity();
-            check_codex_removal(backend, &data, entry, active.contains_key("codex"))?;
-            archive.delete()
-        },
-        |view| backend.ob.emit_channel("provider-runtimes:event", view),
-    )
 }
 
 fn check_codex_removal(
@@ -1164,7 +1187,7 @@ mod tests {
         let data = install::fixture_package("1.0.0", None);
         let (url, server) = response_bytes(200, data.clone(), Duration::ZERO);
         let (send, events) = std::sync::mpsc::channel();
-        let begin = runtime
+        let download = runtime
             .start_archive(
                 scratch.0.clone(),
                 pinned,
@@ -1174,6 +1197,8 @@ mod tests {
                 },
             )
             .unwrap();
+        runtime.wait_for_archive(&download).unwrap();
+        let begin = download.snapshot;
         assert_eq!(begin["providers"]["codex"]["phase"], "downloading");
         let mut event = events.recv_timeout(TIMEOUT).unwrap();
         assert_eq!(event, begin);
@@ -1191,8 +1216,8 @@ mod tests {
             }
             event = next;
         };
-        assert_eq!(done["providers"]["codex"]["phase"], "not-downloaded");
-        assert!(done["providers"]["codex"]["version"].is_null());
+        assert_eq!(done["providers"]["codex"]["phase"], "ready");
+        assert_eq!(done["providers"]["codex"]["version"], "1.0.0");
         assert_eq!(done["catalog"]["cachedArchive"]["version"], "1.0.0");
         assert_eq!(done["catalog"]["installedVersion"], "1.0.0");
         let installed = scratch.install_root().join("1.0.0");
@@ -1264,8 +1289,10 @@ mod tests {
                 panic!("a complete installation should not start another download");
             })
             .unwrap();
-        assert_eq!(unchanged["catalog"]["installedVersion"], "1.0.0");
-        assert!(unchanged["providers"]["codex"]["version"].is_null());
+        assert_eq!(unchanged.snapshot["catalog"]["installedVersion"], "1.0.0");
+        assert_eq!(unchanged.snapshot["providers"]["codex"]["phase"], "ready");
+        assert_eq!(unchanged.snapshot["providers"]["codex"]["version"], "1.0.0");
+        restarted.wait_for_archive(&unchanged).unwrap();
         fs::remove_file(installed.join("bin/codex.exe")).unwrap();
         let incomplete = Runtimes::with_pinned_install(&scratch.0, &entry);
         assert!(incomplete.state.lock().unwrap().installed_version.is_none());
@@ -1278,7 +1305,7 @@ mod tests {
         let data = install::fixture_package("2.0.0", None);
         let (url, server) = response_bytes(200, data.clone(), Duration::ZERO);
         let (send, events) = std::sync::mpsc::channel();
-        runtime
+        let download = runtime
             .start_archive(
                 scratch.0.clone(),
                 catalog().unwrap(),
@@ -1288,6 +1315,12 @@ mod tests {
                 },
             )
             .unwrap();
+        assert!(
+            runtime
+                .wait_for_archive(&download)
+                .unwrap_err()
+                .contains("manifest")
+        );
         let mut phase = None;
         loop {
             let event = events.recv_timeout(TIMEOUT).unwrap();
@@ -1462,7 +1495,12 @@ mod tests {
                 |_| panic!("duplicate download started"),
             )
             .unwrap();
-        assert_eq!(duplicate, progress);
+        assert_eq!(duplicate.snapshot, progress);
+        let waiter = runtime.clone();
+        let completion = thread::spawn(move || waiter.wait_for_archive(&duplicate));
+        assert_eq!(runtime.cancel(&json!("claude")).unwrap(), progress);
+        assert_eq!(runtime.cancel(&json!("hermes")).unwrap(), progress);
+        assert!(runtime.cancel(&json!("unknown")).is_err());
         let remove = runtime.remove_at(
             &scratch.0,
             pinned,
@@ -1473,6 +1511,13 @@ mod tests {
         );
         assert!(remove.unwrap_err().contains("download"));
         let done = runtime.cancel_archive(pinned);
+        assert!(
+            completion
+                .join()
+                .unwrap()
+                .unwrap_err()
+                .contains("cancelled")
+        );
         assert_eq!(done, events.recv_timeout(TIMEOUT).unwrap());
         assert_ne!(done["revision"], begin["revision"]);
         assert_eq!(done["providers"]["codex"]["phase"], "not-downloaded");
@@ -1855,6 +1900,7 @@ mod tests {
         );
         runtime.state.lock().unwrap().transfer = Some(Transfer {
             cancel: Arc::new(AtomicBool::new(false)),
+            completion: Arc::new(OnceLock::new()),
             percent: 0,
             finishing: true,
         });

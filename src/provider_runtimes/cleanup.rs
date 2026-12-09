@@ -17,6 +17,113 @@ use std::time::{Instant, SystemTime};
 
 const INSTALL_RECORD: &str = "openbot-install.json";
 
+fn managed_provider(input: &Value) -> Result<&str, String> {
+    input
+        .as_str()
+        .filter(|runtime| PROVIDERS.contains(runtime))
+        .ok_or_else(|| "Invalid managed provider.".into())
+}
+
+pub fn measure(backend: &Backend, input: &Value) -> Result<Value, String> {
+    let runtime = managed_provider(input)?;
+    let Some(target) = target() else {
+        return Ok(json!({ "bytes": 0, "versions": 0 }));
+    };
+    let _cleanup = backend
+        .provider_runtimes
+        .cleanup_access
+        .try_lock()
+        .map_err(|_| "Provider runtime cleanup is already in progress.")?;
+    let pinned = catalog()?;
+    let data = crate::paths::root();
+    let now = SystemTime::now();
+    let (mut bytes, mut count) =
+        provider_installations(backend, &data, runtime, target, now, false)?;
+    if (runtime, target) == ("codex", archive::TARGET) {
+        if let Some(cached) = cached_archive(backend, &data, pinned, now, false)? {
+            bytes = bytes
+                .checked_add(cached)
+                .filter(|bytes| *bytes <= super::MAX_JS_INTEGER)
+                .ok_or("Provider runtime size is out of range.")?;
+            count += 1;
+        }
+    }
+    Ok(json!({ "bytes": bytes, "versions": count }))
+}
+
+pub fn remove(backend: &Backend, input: &Value) -> Result<Value, String> {
+    let runtime = managed_provider(input)?;
+    let target = target().ok_or("Provider runtimes are not supported on this platform.")?;
+    let _cleanup = backend
+        .provider_runtimes
+        .cleanup_access
+        .try_lock()
+        .map_err(|_| "Provider runtime cleanup is already in progress.")?;
+    let _selection = crate::installed_cli::hold_selection()?;
+    let data = crate::paths::root();
+    let now = SystemTime::now();
+    provider_installations(backend, &data, runtime, target, now, true)?;
+    if (runtime, target) == ("codex", archive::TARGET) {
+        cached_archive(backend, &data, catalog()?, now, true)?;
+    }
+    backend.provider_runtimes.status()
+}
+
+fn provider_installations(
+    backend: &Backend,
+    data: &Path,
+    runtime: &str,
+    target: &str,
+    now: SystemTime,
+    delete: bool,
+) -> Result<(u64, usize), String> {
+    let _archive_access;
+    if (runtime, target) == ("codex", archive::TARGET) {
+        let access = backend.provider_runtimes.archive_access.try_lock();
+        if access.is_err() || backend.provider_runtimes.archive_is_downloading() {
+            return if delete {
+                Err("Wait for the Codex download or cleanup to finish.".into())
+            } else {
+                Ok((0, 0))
+            };
+        }
+        _archive_access = access;
+    }
+    let activity = backend.store.provider_activity();
+    let active = activity.contains_key(runtime);
+    let _activity = delete.then_some(activity);
+    if !matches!(
+        policy(backend, data, runtime, active),
+        DownloadPolicy::Remove
+    ) {
+        return if delete {
+            Err("The provider runtime is in use or has a configured CLI.".into())
+        } else {
+            Ok((0, 0))
+        };
+    }
+    let protected = protected_cli_paths(backend);
+    let mut meter = Meter::new(Instant::now() + TIMEOUT);
+    let count = versions(
+        data,
+        runtime,
+        target,
+        None,
+        &mut meter,
+        now,
+        delete,
+        |path| {
+            !protected.iter().any(|cli| cli.starts_with(path))
+                && matches!(
+                    policy(backend, data, runtime, active),
+                    DownloadPolicy::Remove
+                )
+        },
+    )
+    .map_err(|error| format!("Could not inspect {runtime} runtimes: {error}"))?;
+    Ok((meter.bytes, count))
+}
+
 pub fn removable(backend: &Backend) -> Result<Value, String> {
     let Some(target) = target() else {
         return Ok(json!({ "bytes": 0, "providers": [] }));

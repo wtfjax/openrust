@@ -307,7 +307,7 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `app:restart-provider`
 - `app:cancel-provider-restart`
 - `app:choose-installed-cli` · parcial: seleciona CLIs locais compatíveis; não distribui versões gerenciadas.
-- `app:update-provider-cli`
+- `app:update-provider-cli` · parcial: aguarda a instalação isolada do Codex fixado no Windows x64 e devolve AgentStatus.
 - `app:set-provider-api-key` · parcial: usa o mesmo armazenamento local de chaves do servidor.
 - `app:clear-provider-api-key` · parcial: remove a credencial do OpenRust; a conta global da CLI permanece intacta.
 - `app:start-provider-code-login`
@@ -584,8 +584,8 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `provider-runtimes:get-status` · parcial: catálogo e estado da instalação isolada do Codex.
 - `provider-runtimes:download` · parcial: instala o Codex verificado em um diretório isolado no Windows x64.
 - `provider-runtimes:cancel` · parcial: cancela a transferência ou a preparação da instalação do Codex no Windows x64.
-- `provider-runtimes:measure-download` · parcial: mede apenas o cache verificado que a remoção por provedor aceita no Windows x64.
-- `provider-runtimes:remove-download` · parcial: remove o arquivo reconhecido e expirado do Codex no Windows x64.
+- `provider-runtimes:measure-download` · parcial: mede cópias com recibo verificável e o cache fixado do Codex.
+- `provider-runtimes:remove-download` · parcial: remove cópias expiradas com recibo verificável e o cache fixado do Codex.
 - `provider-runtimes:check-for-updates` · parcial: confere apenas os metadados do Codex.
 - `provider-runtimes:event` · parcial: publica mudanças do catálogo e da instalação do Codex.
 

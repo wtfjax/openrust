@@ -38,6 +38,7 @@ pub fn handle(
         | "provider-admin:check-runtime-updates"
         | "provider-admin:download-runtime"
         | "provider-admin:cancel-runtime" => server.is_some_and(local),
+        "app:update-provider-cli" => server.is_none_or(local),
         _ if channel.starts_with("provider-runtimes:") => server.is_none_or(local),
         _ => true,
     };
@@ -87,7 +88,7 @@ pub fn handle(
         "provider-runtimes:get-status" | "provider-admin:get-runtimes" => {
             b.provider_runtimes.status()
         }
-        // coverage-partial: provider-runtimes:measure-download — mede apenas o cache verificado que a remoção por provedor aceita no Windows x64.
+        // coverage-partial: provider-runtimes:measure-download — mede cópias com recibo verificável e o cache fixado do Codex.
         "provider-runtimes:measure-download" => crate::provider_runtimes::measure(b, p),
         // coverage-partial: provider-runtimes:check-for-updates — confere apenas os metadados do Codex.
         // coverage-partial: provider-runtimes:event — publica mudanças do catálogo e da instalação do Codex.
@@ -98,17 +99,16 @@ pub fn handle(
         // coverage-partial: provider-runtimes:download — instala o Codex verificado em um diretório isolado no Windows x64.
         // coverage-partial: provider-admin:download-runtime — prepara a instalação isolada do Codex no servidor local Windows x64.
         "provider-runtimes:download" | "provider-admin:download-runtime" => {
-            let ob = b.ob.clone();
-            b.provider_runtimes.download(p, move |snapshot| {
-                ob.emit_channel("provider-runtimes:event", snapshot)
-            })
+            crate::provider_runtimes::download(b, p)
         }
+        // coverage-partial: app:update-provider-cli — aguarda a instalação isolada do Codex fixado no Windows x64 e devolve AgentStatus.
+        "app:update-provider-cli" => crate::provider_runtimes::update_provider_cli(b, p),
         // coverage-partial: provider-runtimes:cancel — cancela a transferência ou a preparação da instalação do Codex no Windows x64.
         // coverage-partial: provider-admin:cancel-runtime — cancela a operação local do Codex no Windows x64.
         "provider-runtimes:cancel" | "provider-admin:cancel-runtime" => {
             b.provider_runtimes.cancel(p)
         }
-        // coverage-partial: provider-runtimes:remove-download — remove o arquivo reconhecido e expirado do Codex no Windows x64.
+        // coverage-partial: provider-runtimes:remove-download — remove cópias expiradas com recibo verificável e o cache fixado do Codex.
         "provider-runtimes:remove-download" => crate::provider_runtimes::remove(b, p),
         "agent:get-status" => Ok(crate::provider_admin::status(&b.store, &b.detected)),
         "agent:list-models" => Ok(Value::Array(crate::model_visibility::picker(
