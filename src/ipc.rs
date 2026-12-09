@@ -450,6 +450,21 @@ pub async fn openbot_ipc(
     if channel == "browser:answer-permission" && !main_webview_allowed(&webview) {
         return Err("Browser permission IPC is unavailable in this window.".into());
     }
+    #[cfg(windows)]
+    if channel == crate::agent_dock_displays::LIST {
+        let allowed = webview.url().is_ok_and(|url| {
+            main_webview_url_allowed(&webview, &url)
+                && crate::agent_dock_displays::is_main_document(&url)
+        });
+        if !allowed {
+            return Err("Rejected Agent Dock display request outside the main window.".into());
+        }
+        return tauri::async_runtime::spawn_blocking(move || {
+            crate::agent_dock_displays::list(&webview)
+        })
+        .await
+        .map_err(|error| error.to_string())?;
+    }
     if crate::terminal::is_request(&channel) {
         if !main_webview_allowed(&webview) {
             return Err("Rejected terminal IPC request outside the main window.".into());

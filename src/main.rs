@@ -8,6 +8,8 @@
 mod acp_registry;
 mod agent_admin;
 mod agent_analytics;
+#[cfg(windows)]
+mod agent_dock_displays;
 mod agent_duplicate;
 mod agent_folders;
 mod agent_import;
