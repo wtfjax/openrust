@@ -2,7 +2,7 @@
 //! and cancel whole process trees.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -78,7 +78,24 @@ pub fn kill_tree(pid: u32) {
 #[derive(Clone, Default)]
 pub struct Cancel {
     flag: Arc<AtomicBool>,
-    pid: Arc<Mutex<Option<u32>>>,
+    process: Arc<Mutex<Option<CancelTarget>>>,
+}
+
+struct CancelTarget {
+    pid: u32,
+    #[cfg(windows)]
+    job: Option<Arc<crate::background_processes::Job>>,
+}
+
+impl CancelTarget {
+    fn stop(&self) {
+        #[cfg(windows)]
+        if let Some(job) = &self.job {
+            let _ = job.terminate();
+            return;
+        }
+        kill_tree(self.pid);
+    }
 }
 
 impl Cancel {
@@ -87,24 +104,98 @@ impl Cancel {
     }
 
     pub fn attach(&self, pid: u32) {
-        *self.pid.lock().unwrap_or_else(|e| e.into_inner()) = Some(pid);
+        self.attach_target(CancelTarget {
+            pid,
+            #[cfg(windows)]
+            job: None,
+        });
+    }
+
+    fn attach_target(&self, target: CancelTarget) {
+        let mut process = self.process.lock().unwrap_or_else(|e| e.into_inner());
         if self.is_cancelled() {
-            kill_tree(pid);
+            target.stop();
         }
+        *process = Some(target);
     }
 
     pub fn detach(&self, pid: u32) {
-        let mut attached = self.pid.lock().unwrap_or_else(|e| e.into_inner());
-        if *attached == Some(pid) {
+        let mut attached = self.process.lock().unwrap_or_else(|e| e.into_inner());
+        if attached.as_ref().is_some_and(|target| target.pid == pid) {
             *attached = None;
         }
     }
 
     pub fn cancel(&self) {
         self.flag.store(true, Ordering::SeqCst);
-        if let Some(pid) = *self.pid.lock().unwrap_or_else(|e| e.into_inner()) {
-            kill_tree(pid);
+        if let Some(target) = self
+            .process
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
+            target.stop();
         }
+    }
+}
+
+pub(crate) struct AgentProcess {
+    pub(crate) child: Child,
+    cancel: Cancel,
+    #[cfg(windows)]
+    tracking: Option<crate::background_processes::Tracking>,
+}
+
+impl AgentProcess {
+    pub(crate) fn spawn(
+        mut command: Command,
+        owner: Option<&str>,
+        cancel: &Cancel,
+    ) -> std::io::Result<Self> {
+        #[cfg(windows)]
+        let (child, tracking) = match owner {
+            Some(agent) => {
+                let (child, tracking) = crate::background_processes::spawn(command, agent)?;
+                (child, Some(tracking))
+            }
+            None => (command.spawn()?, None),
+        };
+        #[cfg(not(windows))]
+        let child = {
+            let _ = owner;
+            command.spawn()?
+        };
+        cancel.attach_target(CancelTarget {
+            pid: child.id(),
+            #[cfg(windows)]
+            job: tracking.as_ref().map(|tracking| tracking.job().clone()),
+        });
+        Ok(Self {
+            child,
+            cancel: cancel.clone(),
+            #[cfg(windows)]
+            tracking,
+        })
+    }
+
+    /// A completed turn may leave programs running. Other managed jobs are closed here.
+    pub(crate) fn finish(&mut self, leave_background: bool) -> bool {
+        self.cancel.detach(self.child.id());
+        #[cfg(windows)]
+        if let Some(tracking) = self.tracking.take() {
+            if leave_background && !self.cancel.is_cancelled() {
+                return tracking.release();
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = leave_background;
+        false
+    }
+}
+
+impl Drop for AgentProcess {
+    fn drop(&mut self) {
+        self.cancel.detach(self.child.id());
     }
 }
 

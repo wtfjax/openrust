@@ -256,6 +256,11 @@ impl Backend {
         if let Some(result) = crate::maintenance::handle(self, channel) {
             return result;
         }
+        if let Some(result) =
+            crate::background_processes::handle(channel, &arg, |id| self.store.agent(id).is_some())
+        {
+            return result;
+        }
         if let Some(result) = self
             .instance_transfer
             .handle(self, channel, &payload, server)

@@ -159,10 +159,10 @@ fn attempt(
     } else {
         crate::mcp_servers::for_claude(input, &mut cmd)?
     };
-    let mut child = proc::piped(cmd)
-        .spawn()
+    let owner = (!input.text_only && !input.compact).then_some(agent.id.as_str());
+    let mut process = proc::AgentProcess::spawn(proc::piped(cmd), owner, cancel)
         .map_err(|e| format!("Falha ao iniciar o Claude Code: {e}"))?;
-    cancel.attach(child.id());
+    let child = &mut process.child;
     let mut stdin = child.stdin.take();
     if let Some(pipe) = stdin.as_mut() {
         let message = if input.compact {
@@ -323,8 +323,9 @@ fn attempt(
     });
     // The turn is over: closing the input lets Claude exit.
     drop(stdin);
-    let _ = child.wait();
-    let tail = err_tail.join().unwrap_or_default();
+    let reaped = child.wait().is_ok();
+    let background = process.finish(reaped && result.is_some());
+    let tail = super::provider_stderr(err_tail, background);
 
     if cancel.is_cancelled() {
         return Err("Cancelado.".into());

@@ -344,6 +344,7 @@ pub fn run(
         &agent.workspace,
         d.label,
         input.text_only,
+        (!input.text_only).then_some(agent.id.as_str()),
         cancel,
         |conn| {
             conn.protected_sessions
@@ -380,14 +381,14 @@ fn with_connection<T>(
     cwd: &str,
     label: &str,
     restricted: bool,
+    owner: Option<&str>,
     cancel: &Cancel,
     call: impl FnOnce(&mut Conn<std::process::ChildStdin>) -> Result<T, String>,
 ) -> Result<T, String> {
     cmd.current_dir(cwd);
-    let mut child = proc::piped(cmd)
-        .spawn()
+    let mut process = proc::AgentProcess::spawn(proc::piped(cmd), owner, cancel)
         .map_err(|e| format!("Falha ao iniciar {label}: {e}"))?;
-    cancel.attach(child.id());
+    let child = &mut process.child;
     let err_tail = drain_stderr(child.stderr.take().unwrap());
     let stdout = child.stdout.take().unwrap();
     let (tx, rx) = mpsc::channel();
@@ -419,11 +420,9 @@ fn with_connection<T>(
         proc::kill_tree(child.id());
     }
     let _ = child.kill();
-    let _ = child.wait();
-    if restricted {
-        cancel.detach(child.id());
-    }
-    let tail = err_tail.join().unwrap_or_default();
+    let reaped = child.wait().is_ok();
+    let background = process.finish(reaped);
+    let tail = super::provider_stderr(err_tail, background);
     match outcome {
         Err(e) if e.is_empty() => Err(if tail.is_empty() {
             format!("{label} encerrou inesperadamente.")
@@ -781,6 +780,7 @@ fn private_call<T>(
         &directory.0.to_string_lossy(),
         "ACP",
         true,
+        None,
         &cancel,
         |conn| call(conn, &cancel),
     )

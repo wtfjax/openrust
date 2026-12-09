@@ -30,6 +30,7 @@ mod app_local;
 mod app_quit;
 mod attachments;
 mod attention;
+mod background_processes;
 mod browser_profiles;
 #[cfg(windows)]
 mod browser_runtime;

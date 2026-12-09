@@ -528,12 +528,27 @@ pub fn for_each_json_line(
 pub fn drain_stderr(stderr: std::process::ChildStderr) -> std::thread::JoinHandle<String> {
     std::thread::spawn(move || {
         use std::io::Read;
-        let mut buf = String::new();
+        const TAIL_BYTES: usize = 64 * 1024;
+        let mut buf = Vec::with_capacity(TAIL_BYTES);
         let mut r = std::io::BufReader::new(stderr);
-        let _ = r.read_to_string(&mut buf);
-        let tail: Vec<&str> = buf.lines().rev().take(12).collect();
+        let mut chunk = [0; 4096];
+        while let Ok(n @ 1..) = r.read(&mut chunk) {
+            let excess = (buf.len() + n).saturating_sub(TAIL_BYTES);
+            buf.drain(..excess);
+            buf.extend_from_slice(&chunk[..n]);
+        }
+        let text = String::from_utf8_lossy(&buf);
+        let tail: Vec<&str> = text.lines().rev().take(12).collect();
         tail.into_iter().rev().collect::<Vec<_>>().join("\n")
     })
+}
+
+fn provider_stderr(stderr: std::thread::JoinHandle<String>, background: bool) -> String {
+    // A surviving program can inherit the write end of the runtime's stderr.
+    if background && !stderr.is_finished() {
+        return String::new();
+    }
+    stderr.join().unwrap_or_default()
 }
 
 pub fn short(s: &str, max: usize) -> String {
