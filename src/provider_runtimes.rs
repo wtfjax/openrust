@@ -329,6 +329,86 @@ pub fn measure(backend: &crate::ipc::Backend, input: &Value) -> Result<Value, St
     Ok(json!({ "bytes": bytes, "versions": versions }))
 }
 
+pub fn removable(backend: &crate::ipc::Backend) -> Result<Value, String> {
+    let Some(target) = target() else {
+        return Ok(json!({ "bytes": 0, "providers": [] }));
+    };
+    let Some(entries) = catalog()?.entries.get(target) else {
+        return Ok(json!({ "bytes": 0, "providers": [] }));
+    };
+    let detected = backend.detected.snapshot().unwrap_or_default();
+    let off = crate::provider_use::off_providers(&backend.store);
+    removable_at(
+        &crate::paths::root(),
+        target,
+        entries,
+        SystemTime::now(),
+        Instant::now() + TIMEOUT,
+        |provider| {
+            if crate::installed_cli::saved_path(&backend.store, provider).is_some() {
+                return DownloadPolicy::KeepAll;
+            }
+            if provider == "pi"
+                && ["inception", "deepseek", "openrouter"]
+                    .iter()
+                    .any(|id| !off.contains(*id))
+            {
+                return DownloadPolicy::KeepCurrent;
+            }
+            let system = detected
+                .iter()
+                .any(|item| item.id == provider && item.available && item.version.is_some());
+            if off.contains(provider) || system {
+                DownloadPolicy::Remove
+            } else {
+                DownloadPolicy::KeepCurrent
+            }
+        },
+    )
+    .map_err(|error| format!("Could not measure local provider runtimes: {error}"))
+}
+
+#[derive(Clone, Copy)]
+enum DownloadPolicy {
+    Remove,
+    KeepCurrent,
+    KeepAll,
+}
+
+fn removable_at(
+    data: &Path,
+    target: &str,
+    entries: &BTreeMap<String, CatalogEntry>,
+    now: SystemTime,
+    deadline: Instant,
+    policy: impl Fn(&str) -> DownloadPolicy,
+) -> std::io::Result<Value> {
+    let mut meter = Meter::new(deadline);
+    let mut providers = Vec::new();
+    for runtime in PROVIDERS.iter().copied().chain(["bun"]) {
+        let Some(entry) = entries.get(runtime) else {
+            continue;
+        };
+        let policy = if runtime == "bun" {
+            DownloadPolicy::KeepCurrent
+        } else {
+            policy(runtime)
+        };
+        match policy {
+            DownloadPolicy::Remove => {
+                if meter.versions(data, runtime, target, now, None)? > 0 {
+                    providers.push(runtime);
+                }
+            }
+            DownloadPolicy::KeepCurrent => {
+                meter.versions(data, runtime, target, now, Some(&entry.version))?;
+            }
+            DownloadPolicy::KeepAll => {}
+        }
+    }
+    Ok(json!({ "bytes": meter.bytes, "providers": providers }))
+}
+
 fn measure_at(
     data: &Path,
     provider: &str,
@@ -336,16 +416,26 @@ fn measure_at(
     now: SystemTime,
     deadline: Instant,
 ) -> std::io::Result<(u64, usize)> {
+    let mut meter = Meter::new(deadline);
+    let versions = meter.versions(data, provider, target, now, None)?;
+    Ok((meter.bytes, versions))
+}
+
+fn runtime_root(
+    data: &Path,
+    runtime: &str,
+    target: &str,
+) -> std::io::Result<Option<std::path::PathBuf>> {
     let Some(mut root) = metadata_if_exists(data)?
         .filter(|meta| meta.is_dir() && real_entry(meta))
         .map(|_| data.to_path_buf())
     else {
-        return Ok((0, 0));
+        return Ok(None);
     };
-    for segment in [".openrust", "provider-runtimes", provider, target] {
+    for segment in [".openrust", "provider-runtimes", runtime, target] {
         root.push(segment);
         let Some(meta) = metadata_if_exists(&root)? else {
-            return Ok((0, 0));
+            return Ok(None);
         };
         if !meta.is_dir() || !real_entry(&meta) {
             return Err(std::io::Error::other(
@@ -353,31 +443,18 @@ fn measure_at(
             ));
         }
     }
-    let mut meter = Meter {
-        deadline,
-        entries: 0,
-        bytes: 0,
-    };
-    let mut versions = 0;
-    for entry in fs::read_dir(root)? {
-        let entry = entry?;
-        meter.visit()?;
-        let path = entry.path();
-        let meta = fs::symlink_metadata(&path)?;
-        if !entry.file_name().to_string_lossy().starts_with('.')
-            && meta.is_dir()
-            && real_entry(&meta)
-            && meta
-                .modified()
-                .ok()
-                .and_then(|at| now.duration_since(at).ok())
-                .is_some_and(|age| age >= RETENTION)
-        {
-            versions += 1;
-            meter.tree(&path)?;
-        }
-    }
-    Ok((meter.bytes, versions))
+    Ok(Some(root))
+}
+
+fn release_number(name: &str) -> Option<[u64; 3]> {
+    let base = name.split('-').next()?;
+    let mut parts = base.split('.');
+    let release = [
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+    ];
+    parts.next().is_none().then_some(release)
 }
 
 fn metadata_if_exists(path: &Path) -> std::io::Result<Option<Metadata>> {
@@ -406,6 +483,65 @@ struct Meter {
 }
 
 impl Meter {
+    fn new(deadline: Instant) -> Self {
+        Self {
+            deadline,
+            entries: 0,
+            bytes: 0,
+        }
+    }
+
+    fn versions(
+        &mut self,
+        data: &Path,
+        runtime: &str,
+        target: &str,
+        now: SystemTime,
+        pinned: Option<&str>,
+    ) -> std::io::Result<usize> {
+        let Some(root) = runtime_root(data, runtime, target)? else {
+            return Ok(0);
+        };
+        let mut expired = Vec::new();
+        let mut latest = None;
+        for entry in fs::read_dir(root)? {
+            let entry = entry?;
+            self.visit()?;
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with('.') {
+                continue;
+            }
+            let path = entry.path();
+            let meta = fs::symlink_metadata(&path)?;
+            if !meta.is_dir() || !real_entry(&meta) {
+                continue;
+            }
+            let release = pinned.and_then(|_| release_number(&name));
+            latest = latest.max(release);
+            if pinned != Some(name.as_ref())
+                && meta
+                    .modified()
+                    .ok()
+                    .and_then(|at| now.duration_since(at).ok())
+                    .is_some_and(|age| age >= RETENTION)
+            {
+                expired.push((path, release));
+            }
+        }
+        let mut versions = 0;
+        for (path, release) in expired {
+            // OpenRust has no active managed version. Keep the pinned and newest copies
+            // for providers still in use, including ties and unknown version formats.
+            if pinned.is_some() && (release.is_none() || release == latest) {
+                continue;
+            }
+            self.tree(&path)?;
+            versions += 1;
+        }
+        Ok(versions)
+    }
+
     fn visit(&mut self) -> std::io::Result<()> {
         if Instant::now() >= self.deadline {
             return Err(std::io::Error::new(
@@ -588,14 +724,18 @@ mod tests {
         }
     }
 
-    #[test]
-    fn measures_only_regular_files_in_local_removable_versions() {
+    fn scratch() -> Scratch {
         let path = std::env::temp_dir()
             .canonicalize()
             .unwrap()
             .join(format!("openrust-runtime-{}", crate::store::new_id()));
         fs::create_dir(&path).unwrap();
-        let scratch = Scratch(path);
+        Scratch(path)
+    }
+
+    #[test]
+    fn measures_only_regular_files_in_local_removable_versions() {
+        let scratch = scratch();
         let base = scratch
             .0
             .join(".openrust/provider-runtimes/codex/win32-x64");
@@ -626,6 +766,88 @@ mod tests {
                 .unwrap_err()
                 .kind(),
             ErrorKind::TimedOut
+        );
+    }
+
+    #[test]
+    fn removable_runtimes_counts_stale_versions_once_and_keeps_local_downloads_in_use() {
+        let scratch = scratch();
+        let root = scratch.0.join(".openrust/provider-runtimes");
+        let entries = &catalog().unwrap().entries["win32-x64"];
+        for (runtime, target, version, bytes) in [
+            ("codex", "win32-x64", "0.1.0", 5),
+            ("codex", "win32-x64", entries["codex"].version.as_str(), 13),
+            ("codex", "win32-x64", ".staging-new", 220),
+            ("codex", "linux-x64", "0.1.0", 230),
+            ("claude", "win32-x64", "1.0.0", 7),
+            (
+                "claude",
+                "win32-x64",
+                entries["claude"].version.as_str(),
+                29,
+            ),
+            ("claude", "win32-x64", "9.0.0", 31),
+            ("claude", "win32-x64", "10.0.0", 240),
+            ("claude", "win32-x64", "unknown-version", 250),
+            ("cursor", "win32-x64", "1.0.0", 260),
+            ("bun", "win32-x64", "1.0.0", 11),
+            ("bun", "win32-x64", entries["bun"].version.as_str(), 270),
+            ("unknown-provider", "win32-x64", "1.0.0", 280),
+        ] {
+            let path = root.join(runtime).join(target).join(version).join("bin");
+            fs::create_dir_all(&path).unwrap();
+            fs::write(path.join("fixture.txt"), vec![0; bytes]).unwrap();
+        }
+        fs::create_dir_all(root.join("grok/win32-x64/1.0.0")).unwrap();
+        let measure = |now, deadline| {
+            removable_at(
+                &scratch.0,
+                "win32-x64",
+                entries,
+                now,
+                deadline,
+                |id| match id {
+                    "codex" | "grok" => DownloadPolicy::Remove,
+                    "cursor" => DownloadPolicy::KeepAll,
+                    _ => DownloadPolicy::KeepCurrent,
+                },
+            )
+        };
+        let now = SystemTime::now();
+        assert_eq!(
+            measure(now, Instant::now() + TIMEOUT).unwrap(),
+            json!({ "bytes": 0, "providers": [] })
+        );
+        assert_eq!(
+            measure(now + RETENTION * 2, Instant::now() + TIMEOUT).unwrap(),
+            json!({ "bytes": 67, "providers": ["codex", "grok"] })
+        );
+        assert_eq!(
+            measure(now + RETENTION * 2, Instant::now())
+                .unwrap_err()
+                .kind(),
+            ErrorKind::TimedOut
+        );
+        assert!(root.join("codex/win32-x64/0.1.0/bin/fixture.txt").is_file());
+    }
+
+    #[test]
+    fn removable_runtimes_rejects_an_unexpected_runtime_root() {
+        let scratch = scratch();
+        let root = scratch.0.join(".openrust/provider-runtimes");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("codex"), b"not a directory").unwrap();
+        let result = removable_at(
+            &scratch.0,
+            "win32-x64",
+            &catalog().unwrap().entries["win32-x64"],
+            SystemTime::now() + RETENTION,
+            Instant::now() + TIMEOUT,
+            |_| DownloadPolicy::Remove,
+        );
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "runtime path is not a local directory"
         );
     }
 }

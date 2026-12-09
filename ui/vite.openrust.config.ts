@@ -7,6 +7,7 @@ import { defineConfig } from "vite";
 import { lazyLanguageCatalogs } from "./packages/i18n/src/vite-plugin";
 import { browserPanelLayout } from "../ui/browser-panel-layout";
 import { addInstalledCliLabels, patchInstalledCliSettings } from "../ui/installed-cli-settings";
+import { patchRemovableRuntimes } from "../ui/removable-runtimes";
 
 const ui = resolve(__dirname, "../ui");
 
@@ -16,6 +17,15 @@ const installedCliSettings = {
   transform(code: string, id: string) {
     if (!id.replaceAll("\\", "/").endsWith("/features/settings/ProviderSettingsPage.tsx")) return null;
     return { code: patchInstalledCliSettings(code), map: null };
+  },
+};
+
+const removableRuntimes = {
+  name: "openrust-removable-runtimes",
+  enforce: "pre" as const,
+  transform(code: string, id: string) {
+    if (!id.replaceAll("\\", "/").endsWith("/features/files/ServerStoragePanel.tsx")) return null;
+    return { code: patchRemovableRuntimes(code), map: null };
   },
 };
 
@@ -138,6 +148,7 @@ export default defineConfig({
     localServerIdentity(),
     browserPanelLayout(),
     installedCliSettings,
+    removableRuntimes,
     solidPlugin({ performanceTracks: false, observe: false }),
     tailwindcss({ optimize: false }),
     lazyLanguageCatalogs(),

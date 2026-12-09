@@ -635,6 +635,14 @@ pub fn handle(
     Some(match channel {
         "storage:get-usage" => parse_input(p).and_then(|input| usage(&b.store, &input)),
         "storage:get-disk" => Ok(disk(&roots().data)),
+        "storage:get-removable-runtimes" => {
+            if !p.is_null() || server.is_some_and(|id| id.as_str() != Some(crate::ob::LOCAL_SERVER))
+            {
+                Err(invalid("removable runtimes request"))
+            } else {
+                crate::provider_runtimes::removable(b)
+            }
+        }
         "storage:get-machine-metrics" => match server.and_then(Value::as_str) {
             Some(crate::ob::LOCAL_SERVER) => Ok(crate::machine_metrics::read(&roots().data)),
             Some(_) => Ok(Value::Null),
