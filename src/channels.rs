@@ -801,6 +801,12 @@ pub fn handle(
             if matches!(payload["type"].as_str(), Some("send" | "restore")) {
                 b.ob.rt.notify();
             }
+            if matches!(
+                payload["type"].as_str(),
+                Some("save" | "archive" | "restore")
+            ) {
+                crate::routines::arm();
+            }
             Value::Object(channel)
         }),
         "agent:channels:delete-message" => {

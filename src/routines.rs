@@ -19,7 +19,7 @@ const NAME_LIMIT: usize = 80;
 const INSTRUCTION_LIMIT: usize = 100_000;
 const RUNS_PAGE: i64 = 100;
 const CALENDAR_DAYS: i64 = 44;
-const MISSED_WALK_LIMIT: i64 = 999 + 1;
+pub(crate) const MISSED_WALK_LIMIT: i64 = 999 + 1;
 const HOUR_MS: i64 = 3_600_000;
 
 const GONE: &str = "This routine no longer exists.";
@@ -30,7 +30,7 @@ const INSTRUCTION_TOO_LONG: &str = "The routine instruction is too long.";
 const CHECK_SCRIPT_INVALID: &str =
     "The check script must be the name of a file in the agent's scripts folder.";
 const FAILED_NO_REASON: &str = "The run stopped with an error, but no reason came with it. Open the run to see what the agent did.";
-const SKIPPED_RUN_OPEN: &str = "Skipped: the last run had not finished";
+pub(crate) const SKIPPED_RUN_OPEN: &str = "Skipped: the last run had not finished";
 
 const EVENT_ROLE: &str = "event";
 pub const ROUTINE_ROLE: &str = "routine";
@@ -395,17 +395,22 @@ fn record_missed(
     }
 }
 
-struct Missed {
-    count: i64,
-    truncated: bool,
-    last: i64,
-    previous: Option<i64>,
-    next: i64,
+pub(crate) struct Missed {
+    pub count: i64,
+    pub truncated: bool,
+    pub last: i64,
+    pub previous: Option<i64>,
+    pub next: i64,
 }
 
 /// `missedOccurrences`: how many occurrences from `first` up to `now`.
-fn missed_occurrences(r: &Routine, first: i64, now: i64) -> Result<Missed, String> {
-    let (s, tz) = schedule::validate_stored(&r.schedule, &r.timezone)?;
+pub(crate) fn missed_occurrences(
+    schedule: &Value,
+    timezone: &str,
+    first: i64,
+    now: i64,
+) -> Result<Missed, String> {
+    let (s, tz) = schedule::validate_stored(schedule, timezone)?;
     let step = |after: i64| schedule::next_valid(&s, tz, after);
     let (mut previous, mut last, mut count) = (None, first, 1);
     let mut next = step(last)?;
@@ -463,7 +468,7 @@ fn skip_occurrences(
     next: i64,
     reason: &str,
 ) {
-    let Ok(missed) = missed_occurrences(r, due, scheduled_for) else {
+    let Ok(missed) = missed_occurrences(&r.schedule, &r.timezone, due, scheduled_for) else {
         return;
     };
     let count = missed.count;
@@ -540,7 +545,7 @@ fn skip_missed(store: &Store, now: i64) {
             advance_trigger(store, &r.id, &iso(first));
             continue;
         }
-        let Ok(m) = missed_occurrences(&r, first, now) else {
+        let Ok(m) = missed_occurrences(&r.schedule, &r.timezone, first, now) else {
             continue;
         };
         if r.missed_policy == "run-once" {
@@ -567,7 +572,8 @@ pub fn start(ob: Arc<Ob>) {
     std::thread::Builder::new()
         .name("routines".into())
         .spawn(move || {
-            skip_missed(&ob.store, now_ms());
+            let started_at = now_ms();
+            skip_missed(&ob.store, started_at);
             // Runs that were queued but never reached the agent's queue.
             for run in runs_where(
                 &ob.store,
@@ -577,7 +583,9 @@ pub fn start(ob: Arc<Ob>) {
                 enqueue_run(&ob, &run);
             }
             loop {
-                process_due(&ob, now_ms());
+                let now = now_ms();
+                process_due(&ob, now);
+                crate::channels::routines::tick(&ob, started_at, now);
                 let next = ob
                     .store
                     .db()
@@ -589,9 +597,12 @@ pub fn start(ob: Arc<Ob>) {
                     .ok()
                     .flatten()
                     .and_then(|s| parse_instant(&s));
-                let wait = next
-                    .map(|at| (at - now_ms()).clamp(0, 60_000))
-                    .unwrap_or(60_000) as u64;
+                let now = now_ms();
+                let wait = next.map(|at| (at - now).clamp(0, 60_000)).unwrap_or(60_000);
+                let channel_wait = crate::channels::routines::next_due_at(&ob.store)
+                    .map(|at| (at - now).clamp(2_000, 60_000))
+                    .unwrap_or(60_000);
+                let wait = wait.min(channel_wait) as u64;
                 let mut woke = WAKE.0.lock().unwrap_or_else(|e| e.into_inner());
                 if !*woke {
                     woke = WAKE

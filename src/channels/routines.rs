@@ -1,12 +1,14 @@
 //! Persistent routine settings and run history for local shared channels.
-// coverage-partial: agent:channel-routines:create — salva o agendamento, sem disparo automático no canal.
-// coverage-partial: agent:channel-routines:update — altera o agendamento, sem disparo automático no canal.
+// coverage-partial: agent:channel-routines:create — agenda rotinas locais; faltam roteamento por tarefas, canais isolados e remoto.
+// coverage-partial: agent:channel-routines:update — reagenda rotinas locais; faltam roteamento por tarefas, canais isolados e remoto.
 // coverage-partial: agent:channel-routines:test — executa testes locais pelo responsável ou único membro; faltam roteamento por tarefas e remoto.
 
 use super::{
     ARCHIVED, db_error, history, require, require_exists, required, revision, turns, write,
 };
 use crate::ipc::Backend;
+use crate::ob::Ob;
+use crate::routines::{MISSED_WALK_LIMIT, SKIPPED_RUN_OPEN, missed_occurrences};
 use crate::schedule::{self, Schedule};
 use crate::store::{Store, now_ms};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -16,6 +18,13 @@ use serde_json::{Map, Value, json};
 const GONE: &str = "This routine no longer exists.";
 const MAX_ROUTINES: i64 = 64;
 const MAX_RUNS: i64 = 100;
+const SKIPPED_USAGE_LIMIT: &str = "Skipped: usage limit reached";
+const SCHEDULED_CHANNELS: &str = "
+    FROM channel_routines AS routine JOIN channels AS channel ON channel.id = routine.channel_id
+    WHERE json_extract(routine.document, '$.active') = 1
+      AND json_extract(channel.document, '$.archived') IS NOT 1
+      AND json_extract(channel.document, '$.isolated') IS NOT 1";
+const NEXT_RUN_AT: &str = "json_extract(routine.document, '$.trigger.nextRunAt')";
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -344,22 +353,22 @@ fn delete(store: &Store, channel_id: &str, id: &str) -> Result<u64, String> {
     Ok(revision(&channel))
 }
 
-enum TestTarget {
+enum Target {
     Queue(String),
     Skip,
     Refuse(&'static str),
 }
 
-fn test_target(
+fn target(
     db: &Connection,
     channel: &Map<String, Value>,
     routine: &Routine,
-) -> Result<TestTarget, String> {
+) -> Result<Target, String> {
     if channel.get("archived").and_then(Value::as_bool) == Some(true) {
-        return Ok(TestTarget::Refuse(ARCHIVED));
+        return Ok(Target::Refuse(ARCHIVED));
     }
     if turns::is_isolated(channel) {
-        return Ok(TestTarget::Refuse(
+        return Ok(Target::Refuse(
             "Routine tests in isolated channels are not yet available in OpenRust.",
         ));
     }
@@ -380,16 +389,16 @@ fn test_target(
         .find(|agent| Some(agent.id.as_str()) == lead)
         .or_else(|| (members.len() == 1).then(|| &members[0]));
     let Some(agent) = agent else {
-        return Ok(TestTarget::Refuse(if members.is_empty() {
+        return Ok(Target::Refuse(if members.is_empty() {
             "A channel member is unavailable."
         } else {
-            "Choose a lead agent for this channel, then test the routine again."
+            "Choose a lead agent for this channel before running the routine."
         }));
     };
     if routine.limit_policy == "skip" && !crate::usage_limits::may_drain(agent) {
-        return Ok(TestTarget::Skip);
+        return Ok(Target::Skip);
     }
-    Ok(TestTarget::Queue(agent.id.clone()))
+    Ok(Target::Queue(agent.id.clone()))
 }
 
 fn test_run(
@@ -404,52 +413,340 @@ fn test_run(
         .map_err(db_error)?;
     let mut channel = require(&tx, channel_id)?;
     let routine = get(&tx, channel_id, id)?;
+    let mut run = new_run(&routine, now, now, false);
+    let target = target(&tx, &channel, &routine)?;
+    let revision = run_for_target(&tx, &mut channel, &routine, &mut run, now, target)?;
+    tx.commit().map_err(db_error)?;
+    Ok((run, revision))
+}
+
+fn new_run(routine: &Routine, now: i64, scheduled_for: i64, scheduled: bool) -> Value {
     let run_id = uuid::Uuid::new_v4().to_string();
-    let request = uuid::Uuid::new_v4().to_string();
     let started = schedule::iso(now);
-    let (status, error, queue) = match test_target(&tx, &channel, &routine)? {
-        TestTarget::Skip => ("cancelled", None, None),
-        TestTarget::Refuse(error) => ("failed", Some(error), None),
-        TestTarget::Queue(agent) => {
+    let mut run = json!({
+        "id": run_id, "routineId": routine.id, "channelId": routine.channel_id,
+        "triggerId": scheduled.then_some(&routine.trigger.id),
+        "kind": if scheduled { "scheduled" } else { "manual" },
+        "scheduledFor": schedule::iso(scheduled_for),
+        "routineName": routine.name, "instruction": routine.instruction,
+        "requestMessageId": null, "status": "queued", "error": null,
+        "createdAt": started, "updatedAt": started,
+    });
+    if !scheduled {
+        run["source"] = json!("test");
+    }
+    run
+}
+
+fn run_for_target(
+    db: &Connection,
+    channel: &mut Map<String, Value>,
+    routine: &Routine,
+    run: &mut Value,
+    now: i64,
+    target: Target,
+) -> Result<Option<u64>, String> {
+    let channel_id = &routine.channel_id;
+    let run_id = run["id"].as_str().expect("run ID").to_owned();
+    let queue = match target {
+        Target::Skip => {
+            run["status"] = json!("cancelled");
+            None
+        }
+        Target::Refuse(error) => {
+            run["status"] = json!("failed");
+            run["error"] = json!(error);
+            run["requestMessageId"] = json!(uuid::Uuid::new_v4().to_string());
+            None
+        }
+        Target::Queue(agent) => {
+            let request = uuid::Uuid::new_v4().to_string();
             history::append(
-                &tx,
+                db,
                 channel_id,
                 &request,
-                json!({"kind":"member", "id":format!("routine:{id}"), "name":routine.name}),
+                json!({"kind":"member", "id":format!("routine:{}", routine.id), "name":routine.name}),
                 json!({"id":request, "author":"user", "source":"routine", "text":routine.instruction,
-                    "createdAt":started, "status":"completed"}),
+                    "createdAt":run["createdAt"], "status":"completed"}),
             )?;
             let operation = format!("channel-routine-run:{run_id}");
-            let item = turns::enqueue(&tx, &channel, channel_id, &agent, &request, &operation)?;
-            tx.execute(
+            let item = turns::enqueue(db, channel, channel_id, &agent, &request, &operation)?;
+            db.execute(
                 "INSERT INTO channel_commands (operation_id, channel_id) VALUES (?1, ?2)",
                 params![operation, channel_id],
             )
             .map_err(db_error)?;
-            write(&tx, channel_id, &mut channel)?;
-            ("queued", None, Some(item))
+            write(db, channel_id, channel)?;
+            run["requestMessageId"] = json!(request);
+            Some(item)
         }
     };
-    let run = json!({
-        "id": run_id, "routineId": id, "channelId": channel_id, "triggerId": null,
-        "kind": "manual", "source": "test", "scheduledFor": started,
-        "routineName": routine.name, "instruction": routine.instruction,
-        "requestMessageId": (status != "cancelled").then_some(&request), "status": status, "error": error,
-        "createdAt": started, "updatedAt": started,
-    });
-    tx.execute(
-        "INSERT INTO channel_routine_runs(id, channel_id, routine_id, created_at, document) VALUES (?1,?2,?3,?4,?5)",
-        params![run_id, channel_id, id, now, run.to_string()],
-    ).map_err(db_error)?;
+    save_run(db, routine, run, now)?;
     if let Some(item) = queue {
-        tx.execute(
+        db.execute(
             "INSERT INTO channel_routine_jobs (queue_id, run_id) VALUES (?1, ?2)",
             params![item, run_id],
         )
         .map_err(db_error)?;
     }
+    Ok(queue.map(|_| revision(channel)))
+}
+
+fn save_run(db: &Connection, routine: &Routine, run: &Value, now: i64) -> Result<(), String> {
+    db.execute(
+        "INSERT INTO channel_routine_runs(id, channel_id, routine_id, created_at, document) VALUES (?1,?2,?3,?4,?5)",
+        params![run["id"].as_str(), routine.channel_id, routine.id, now, run.to_string()],
+    ).map_err(db_error)?;
+    Ok(())
+}
+
+pub(crate) fn next_due_at(store: &Store) -> Option<i64> {
+    store
+        .db()
+        .query_row(
+            &format!("SELECT MIN({NEXT_RUN_AT}) {SCHEDULED_CHANNELS}"),
+            [],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .ok()
+        .flatten()
+        .and_then(|at| schedule::parse_instant(&at))
+}
+
+fn due_channels(store: &Store, now: i64) -> Result<Vec<(String, String)>, String> {
+    let db = store.db();
+    let mut due = db
+        .prepare(&format!(
+            "SELECT routine.channel_id, routine.id {SCHEDULED_CHANNELS}
+         AND {NEXT_RUN_AT} <= ?1 ORDER BY {NEXT_RUN_AT}, routine.id"
+        ))
+        .map_err(db_error)?;
+    let rows = due
+        .query_map([schedule::iso(now)], |row| Ok((row.get(0)?, row.get(1)?)))
+        .map_err(db_error)?;
+    rows.collect::<rusqlite::Result<_>>().map_err(db_error)
+}
+
+pub(crate) fn tick(ob: &Ob, started_at: i64, now: i64) {
+    let due = match due_channels(&ob.store, now) {
+        Ok(due) => due,
+        Err(error) => {
+            eprintln!("[channel routines] could not read the schedule: {error}");
+            return;
+        }
+    };
+    for (channel_id, routine_id) in due {
+        match fire_due(&ob.store, &channel_id, &routine_id, started_at, now) {
+            Ok(Some(update)) => {
+                if let Some(revision) = update.revision {
+                    ob.event(json!({"type":"channels-changed", "channelId":channel_id, "revision":revision}));
+                    ob.rt.notify();
+                }
+                ob.event(json!({"type":"channel-routines-changed", "channelId":channel_id}));
+            }
+            Ok(None) => {}
+            Err(error) => eprintln!("[channel routines] could not process an occurrence: {error}"),
+        }
+    }
+}
+
+fn has_live_run(db: &Connection, routine: &Routine) -> Result<bool, String> {
+    db.query_row(
+        "SELECT EXISTS (
+            SELECT 1 FROM channel_routine_runs AS run JOIN channel_routine_jobs AS job ON job.run_id = run.id
+            WHERE run.channel_id = ?1 AND run.routine_id = ?2
+              AND json_extract(run.document, '$.status') IN ('queued', 'running')
+        )",
+        params![routine.channel_id, routine.id],
+        |row| row.get(0),
+    ).map_err(db_error)
+}
+
+fn record_skipped(
+    db: &Connection,
+    routine: &Routine,
+    now: i64,
+    first: i64,
+    last: i64,
+    count: i64,
+    reason: Option<&str>,
+) -> Result<(), String> {
+    if let Some(reason) = reason {
+        let latest = db.query_row(
+            "SELECT document FROM channel_routine_runs WHERE channel_id = ?1 AND routine_id = ?2
+             ORDER BY created_at DESC, id DESC LIMIT 1",
+            params![routine.channel_id, routine.id],
+            |row| row.get::<_, String>(0),
+        ).optional().map_err(db_error)?;
+        if let Some(latest) = latest {
+            let mut run: Value =
+                serde_json::from_str(&latest).map_err(|error| error.to_string())?;
+            let until = run["missed"]["until"]
+                .as_str()
+                .or_else(|| run["scheduledFor"].as_str());
+            if run["triggerId"] == routine.trigger.id.as_str()
+                && run["status"] == "cancelled"
+                && run["error"] == reason
+                && let Some(previous_count) = run["missed"]["count"].as_i64()
+                && until.and_then(schedule::parse_instant).and_then(|at| {
+                    schedule::next_occurrence(&routine.trigger.schedule, &routine.timezone, at).ok()
+                }) == Some(first)
+            {
+                run["missed"] = json!({"count": (previous_count + count).min(MISSED_WALK_LIMIT), "until": schedule::iso(last)});
+                run["updatedAt"] = json!(schedule::iso(now));
+                db.execute(
+                    "UPDATE channel_routine_runs SET document = ?1 WHERE id = ?2",
+                    params![run.to_string(), run["id"].as_str()],
+                )
+                .map_err(db_error)?;
+                return Ok(());
+            }
+        }
+    }
+    let mut run = new_run(routine, now, first, true);
+    run["status"] = json!("cancelled");
+    run["error"] = json!(reason);
+    run["missed"] = json!({"count": count, "until": (count > 1).then(|| schedule::iso(last))});
+    save_run(db, routine, &run, now)
+}
+
+#[derive(Debug)]
+struct DueUpdate {
+    revision: Option<u64>,
+}
+
+// Trigger advancement and queue delivery share a transaction, so a restart can only see
+// the old due time or the advanced routine with its durable run and queue entry.
+fn fire_due(
+    store: &Store,
+    channel_id: &str,
+    routine_id: &str,
+    started_at: i64,
+    now: i64,
+) -> Result<Option<DueUpdate>, String> {
+    let mut db = store.db();
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(db_error)?;
+    let document = tx
+        .query_row(
+            &format!(
+                "SELECT routine.document {SCHEDULED_CHANNELS}
+            AND routine.channel_id = ?1 AND routine.id = ?2 AND {NEXT_RUN_AT} <= ?3"
+            ),
+            params![channel_id, routine_id, schedule::iso(now)],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(db_error)?;
+    let Some(document) = document else {
+        return Ok(None);
+    };
+    let mut routine: Routine =
+        serde_json::from_str(&document).map_err(|error| error.to_string())?;
+    let due = schedule::parse_instant(&routine.trigger.next_run_at)
+        .ok_or("Invalid stored routine date.")?;
+    let mut channel = require(&tx, channel_id)?;
+    let (next, revision) = if routine.trigger.schedule["kind"] == "once" {
+        let revision = if due <= started_at && routine.missed_policy != "run-once" {
+            record_skipped(&tx, &routine, now, due, due, 1, None)?;
+            None
+        } else if has_live_run(&tx, &routine)? {
+            None
+        } else {
+            let mut run = new_run(&routine, now, due, true);
+            let target = target(&tx, &channel, &routine)?;
+            run_for_target(&tx, &mut channel, &routine, &mut run, now, target)?
+        };
+        (None, revision)
+    } else {
+        let (next, revision) = fire_recurring(&tx, &mut channel, &routine, due, started_at, now)?;
+        (Some(next), revision)
+    };
+
+    if let Some(next) = next {
+        routine.trigger.next_run_at = schedule::iso(next);
+        routine.trigger.updated_at = schedule::iso(now);
+    } else {
+        routine.active = false;
+        routine.updated_at = schedule::iso(now);
+    }
+    tx.execute(
+        "UPDATE channel_routines SET updated_at = COALESCE(?1, updated_at), document = ?2
+         WHERE channel_id = ?3 AND id = ?4",
+        params![
+            next.is_none().then_some(now),
+            serde_json::to_string(&routine).map_err(|e| e.to_string())?,
+            channel_id,
+            routine_id
+        ],
+    )
+    .map_err(db_error)?;
     tx.commit().map_err(db_error)?;
-    Ok((run, queue.map(|_| revision(&channel))))
+    Ok(Some(DueUpdate { revision }))
+}
+
+fn fire_recurring(
+    db: &Connection,
+    channel: &mut Map<String, Value>,
+    routine: &Routine,
+    due: i64,
+    started_at: i64,
+    now: i64,
+) -> Result<(i64, Option<u64>), String> {
+    let occurrences = |first, through| {
+        missed_occurrences(&routine.trigger.schedule, &routine.timezone, first, through)
+    };
+    let mut first = due;
+    if due <= started_at {
+        let missed = occurrences(due, started_at)?;
+        if routine.missed_policy == "run-once" {
+            if let Some(previous) = missed.previous {
+                let count = if missed.truncated {
+                    missed.count
+                } else {
+                    missed.count - 1
+                };
+                record_skipped(db, routine, now, due, previous, count, None)?;
+            }
+            first = missed.last;
+        } else {
+            record_skipped(db, routine, now, due, missed.last, missed.count, None)?;
+            first = missed.next;
+        }
+    }
+    if first > now {
+        return Ok((first, None));
+    }
+    let due = occurrences(first, now)?;
+    if has_live_run(db, routine)? {
+        record_skipped(
+            db,
+            routine,
+            now,
+            first,
+            due.last,
+            due.count,
+            Some(SKIPPED_RUN_OPEN),
+        )?;
+        return Ok((due.next, None));
+    }
+    let target = target(db, channel, routine)?;
+    if matches!(target, Target::Skip) {
+        record_skipped(
+            db,
+            routine,
+            now,
+            first,
+            due.last,
+            due.count,
+            Some(SKIPPED_USAGE_LIMIT),
+        )?;
+        return Ok((due.next, None));
+    }
+    let mut run = new_run(routine, now, due.last, true);
+    let revision = run_for_target(db, channel, routine, &mut run, now, target)?;
+    Ok((due.next, revision))
 }
 
 pub(super) fn set_job_status(
@@ -524,19 +821,24 @@ fn changed(b: &Backend, channel_id: &str, result: Value) -> Value {
     result
 }
 
+fn schedule_changed(b: &Backend, channel_id: &str, result: Value) -> Value {
+    crate::routines::arm();
+    changed(b, channel_id, result)
+}
+
 pub(super) fn handle(b: &Backend, name: &str, payload: &Value) -> Option<Result<Value, String>> {
     Some(match name {
         "agent:channel-routines:list" => channel(payload).and_then(|id| list(&b.store, id)),
         "agent:channel-routines:create" => input_channel(payload, "creation").and_then(|id| {
-            create(&b.store, id, payload, now_ms()).map(|routine| changed(b, id, routine))
+            create(&b.store, id, payload, now_ms()).map(|routine| schedule_changed(b, id, routine))
         }),
         "agent:channel-routines:update" => input_channel(payload, "update").and_then(|id| {
-            update(&b.store, id, payload, now_ms()).map(|routine| changed(b, id, routine))
+            update(&b.store, id, payload, now_ms()).map(|routine| schedule_changed(b, id, routine))
         }),
         "agent:channel-routines:delete" => reference(payload).and_then(|(channel_id, id)| {
             let revision = delete(&b.store, channel_id, id)?;
             super::changed(b, channel_id, revision);
-            Ok(changed(b, channel_id, Value::Null))
+            Ok(schedule_changed(b, channel_id, Value::Null))
         }),
         "agent:channel-routines:test" => reference(payload).and_then(|(channel_id, id)| {
             let (run, revision) = test_run(&b.store, channel_id, id, now_ms())?;
@@ -719,5 +1021,225 @@ mod tests {
                 .len(),
             2
         );
+    }
+
+    fn scheduled(store: &Store, channel: &str, schedule: Value, missed: &str) -> String {
+        let routine = create(
+            store,
+            channel,
+            &json!({
+                "name":"Fixture", "instruction":"Simulated instruction", "active":true,
+                "timezone":"UTC", "schedule":schedule, "missedPolicy":missed,
+            }),
+            0,
+        )
+        .unwrap();
+        routine["id"].as_str().unwrap().to_owned()
+    }
+
+    const MINUTE: i64 = 60_000;
+
+    #[test]
+    fn scheduled_once_is_atomic_and_recovers_the_same_run_and_queue_entry() {
+        let store = fixture();
+        save_channel(
+            &store,
+            "alpha",
+            "create",
+            &["worker", "other"],
+            Some("worker"),
+        );
+        let routine = scheduled(
+            &store,
+            "alpha",
+            json!({"kind":"once", "date":"1970-01-01", "time":"00:03"}),
+            "run-once",
+        );
+        let due = 3 * MINUTE;
+        assert_eq!(next_due_at(&store), Some(due));
+        assert!(due_channels(&store, due - 1).unwrap().is_empty());
+        assert_eq!(
+            due_channels(&store, due).unwrap(),
+            [("alpha".to_owned(), routine.clone())]
+        );
+        let update = fire_due(&store, "alpha", &routine, 0, due)
+            .unwrap()
+            .unwrap();
+        assert!(update.revision.is_some());
+        assert!(
+            fire_due(&store, "alpha", &routine, 0, due)
+                .unwrap()
+                .is_none()
+        );
+        assert!(!get(&store.db(), "alpha", &routine).unwrap().active);
+        assert_eq!(next_due_at(&store), None);
+
+        let lane = turns::ready_lanes(&store, "worker").unwrap().remove(0);
+        assert!(turns::ready_lanes(&store, "other").unwrap().is_empty());
+        let item = turns::claim(&store, &lane).unwrap().unwrap();
+        store.recover_queue();
+        assert_eq!(status(&store, "alpha", &routine), "queued");
+        let recovered = turns::claim(&store, &lane).unwrap().unwrap();
+        assert_eq!(item.id, recovered.id);
+        turns::run(
+            &store,
+            &recovered,
+            &Cancel::default(),
+            |_| {},
+            |input, _, _| {
+                assert_eq!(input.agent.id, "worker");
+                assert_eq!(input.prompt, "Simulated instruction");
+                assert!(input.mcp_exe.is_none());
+                Ok("Simulated scheduled reply".into())
+            },
+        )
+        .unwrap()
+        .unwrap();
+        let runs = list_runs(&store, "alpha", &routine, 10).unwrap();
+        assert_eq!(runs.as_array().unwrap().len(), 1);
+        assert_eq!(runs[0]["kind"], "scheduled");
+        assert!(runs[0].get("source").is_none());
+        assert_eq!(runs[0]["scheduledFor"], schedule::iso(due));
+        assert_eq!(runs[0]["status"], "succeeded");
+        let history = page(&store, &json!({"channelId":"alpha"})).unwrap();
+        assert_eq!(history["messages"][0]["id"], runs[0]["requestMessageId"]);
+        assert_eq!(
+            history["messages"][1]["message"]["replyToMessageId"],
+            runs[0]["requestMessageId"]
+        );
+    }
+
+    #[test]
+    fn recurring_recovery_records_missed_runs_and_coalesces_overlapping_occurrences() {
+        let store = fixture();
+        save_channel(&store, "alpha", "create", &["worker"], None);
+        save_channel(&store, "beta", "create-beta", &["other"], None);
+        let interval =
+            json!({"kind":"interval", "amount":3, "unit":"minutes", "anchorAt":schedule::iso(0)});
+        let catch_up = scheduled(&store, "alpha", interval.clone(), "run-once");
+        let skip = scheduled(&store, "beta", interval, "skip");
+        let startup = 10 * MINUTE;
+        fire_due(&store, "alpha", &catch_up, startup, startup)
+            .unwrap()
+            .unwrap();
+        fire_due(&store, "beta", &skip, startup, startup)
+            .unwrap()
+            .unwrap();
+        let runs = list_runs(&store, "alpha", &catch_up, 10).unwrap();
+        let rows = runs.as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        let queued = rows
+            .iter()
+            .find(|entry| entry["status"] == "queued")
+            .unwrap();
+        assert_eq!(queued["scheduledFor"], schedule::iso(9 * MINUTE));
+        let missed = rows
+            .iter()
+            .find(|entry| entry["status"] == "cancelled")
+            .unwrap();
+        assert_eq!(
+            missed["missed"],
+            json!({"count":2, "until":schedule::iso(6 * MINUTE)})
+        );
+        let skipped = list_runs(&store, "beta", &skip, 10).unwrap();
+        assert_eq!(skipped[0]["missed"]["count"], 3);
+        assert_eq!(skipped[0]["requestMessageId"], Value::Null);
+        assert!(turns::ready_lanes(&store, "other").unwrap().is_empty());
+        for now in [12 * MINUTE, 15 * MINUTE] {
+            let update = fire_due(&store, "alpha", &catch_up, startup, now)
+                .unwrap()
+                .unwrap();
+            assert!(update.revision.is_none());
+        }
+        let runs = list_runs(&store, "alpha", &catch_up, 10).unwrap();
+        assert_eq!(runs.as_array().unwrap().len(), 3);
+        assert_eq!(
+            runs[0]["missed"],
+            json!({"count":2, "until":schedule::iso(15 * MINUTE)})
+        );
+        assert_eq!(runs[0]["error"], SKIPPED_RUN_OPEN);
+        let lane = turns::ready_lanes(&store, "worker").unwrap().remove(0);
+        assert_eq!(store.queue(&lane).len(), 1);
+    }
+
+    #[test]
+    fn due_routines_recheck_archival_and_membership_before_creating_a_request() {
+        let store = fixture();
+        save_channel(&store, "alpha", "create", &["worker"], None);
+        let interval =
+            json!({"kind":"interval", "amount":3, "unit":"minutes", "anchorAt":schedule::iso(0)});
+        let routine = scheduled(&store, "alpha", interval, "skip");
+        let due = 3 * MINUTE;
+        assert_eq!(due_channels(&store, due).unwrap().len(), 1);
+        command(
+            &store,
+            &json!({"type":"archive", "channelId":"alpha", "operationId":"archive"}),
+        )
+        .unwrap();
+        assert!(
+            fire_due(&store, "alpha", &routine, 0, due)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(next_due_at(&store), None);
+        command(
+            &store,
+            &json!({"type":"restore", "channelId":"alpha", "operationId":"restore"}),
+        )
+        .unwrap();
+        save_channel(&store, "alpha", "remove", &[], None);
+        assert!(
+            fire_due(&store, "alpha", &routine, 0, due)
+                .unwrap()
+                .unwrap()
+                .revision
+                .is_none()
+        );
+        assert_eq!(status(&store, "alpha", &routine), "failed");
+        assert!(turns::ready_lanes(&store, "worker").unwrap().is_empty());
+        assert_eq!(
+            page(&store, &json!({"channelId":"alpha"})).unwrap()["messages"],
+            json!([])
+        );
+    }
+
+    #[test]
+    fn failed_dispatch_leaves_the_occurrence_due_for_retry() {
+        let store = fixture();
+        save_channel(&store, "alpha", "create", &["worker"], None);
+        let routine = scheduled(
+            &store,
+            "alpha",
+            json!({"kind":"once", "date":"1970-01-01", "time":"00:03"}),
+            "skip",
+        );
+        let due = 3 * MINUTE;
+        store
+            .db()
+            .execute_batch(
+                "CREATE TEMP TRIGGER fixture_block_link BEFORE INSERT ON channel_routine_jobs
+             BEGIN SELECT RAISE(ABORT, 'simulated link failure'); END;",
+            )
+            .unwrap();
+        assert!(fire_due(&store, "alpha", &routine, 0, due).is_err());
+        assert_eq!(next_due_at(&store), Some(due));
+        assert!(turns::ready_lanes(&store, "worker").unwrap().is_empty());
+        assert_eq!(list_runs(&store, "alpha", &routine, 10).unwrap(), json!([]));
+        assert_eq!(
+            page(&store, &json!({"channelId":"alpha"})).unwrap()["messages"],
+            json!([])
+        );
+        store
+            .db()
+            .execute_batch("DROP TRIGGER fixture_block_link")
+            .unwrap();
+        // On restart, the configured skip policy settles the same occurrence without a request.
+        fire_due(&store, "alpha", &routine, due, due)
+            .unwrap()
+            .unwrap();
+        let runs = list_runs(&store, "alpha", &routine, 10).unwrap();
+        assert_eq!(runs[0]["missed"], json!({"count":1, "until":null}));
+        assert_eq!(runs[0]["status"], "cancelled");
+        assert_eq!(next_due_at(&store), None);
     }
 }

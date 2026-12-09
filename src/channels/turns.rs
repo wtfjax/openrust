@@ -572,7 +572,7 @@ fn settle(
             "interrupted" => ("cancelled", None),
             _ => (
                 "failed",
-                Some("The agent could not complete the channel routine test."),
+                Some("The agent could not complete the channel routine."),
             ),
         };
         finish_item |= super::routines::set_job_status(&tx, item.id, run_status, run_error)?;
