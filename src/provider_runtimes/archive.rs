@@ -1,5 +1,5 @@
 use super::{
-    CatalogEntry, TIMEOUT, existing_root, metadata_if_exists, past_retention, real_entry,
+    CatalogEntry, TIMEOUT, metadata_if_exists, past_retention, real_entry, runtime_root,
     stable_version,
 };
 use sha2::{Digest, Sha256};
@@ -68,7 +68,7 @@ impl Removable {
         for_removal: bool,
     ) -> Result<Option<Self>, String> {
         stable_version(&entry.version)?;
-        let root = existing_root(data, "codex", TARGET).map_err(removal_io)?;
+        let root = runtime_root(data, "codex", TARGET).map_err(removal_io)?;
         let Some(root) = root else { return Ok(None) };
         let directory = root.join(&entry.version);
         if !metadata_if_exists(&directory)
