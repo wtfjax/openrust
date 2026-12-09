@@ -819,10 +819,10 @@ mod tests {
         ]);
         assert_eq!(
             places::options(&store, &api).unwrap(),
-            json!([{
+            vec![json!({
                 "connectionId": "42", "platform": "discord", "connectionName": "Fixture",
                 "places": [{"id": "51", "name": "#general"}], "placesFailed": false
-            }])
+            })]
         );
         server.join().unwrap();
     }
