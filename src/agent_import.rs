@@ -2,6 +2,7 @@
 
 mod apply;
 mod archive;
+mod export_skill;
 mod hermes;
 mod journal;
 pub(crate) use journal::SCHEMA;
@@ -509,6 +510,9 @@ impl PreviewSession {
         channel: &str,
         arg: &Value,
     ) -> Option<Result<Value, String>> {
+        if let Some(result) = export_skill::dispatch(backend, channel, arg) {
+            return Some(result);
+        }
         if let Some(result) = self.hermes.dispatch(backend, channel, arg) {
             return Some(result);
         }

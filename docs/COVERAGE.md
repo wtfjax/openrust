@@ -3,7 +3,7 @@
 Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 (`packages/contracts/src/ipc-endpoints.ts`) que o backend em Rust responde. A contagem é estática e exclui os canais marcados como parciais no código.
 
-**444 de 1004 canais (44%).**
+**445 de 1004 canais (44%).**
 
 | Área | Em Rust | Faltam |
 |---|---:|---:|
@@ -28,10 +28,10 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 | `billing` | 0 | 8 |
 | `update` | 4 | 8 |
 | `crm` | 2 | 8 |
-| `agent-import` | 1 | 8 |
 | `instance-transfer` | 0 | 8 |
 | `provider-runtimes` | 0 | 7 |
 | `computer-use` | 0 | 7 |
+| `agent-import` | 2 | 7 |
 | `remote-desktop` | 1 | 7 |
 | `dynamic-island` | 9 | 6 |
 | `acp-registry` | 0 | 6 |
@@ -575,17 +575,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `crm:source-disconnect`
 - `crm:source-sync`
 
-### agent-import
-
-- `agent-import:choose` · parcial: prévia e validação de ZIP local, sem upload remoto.
-- `agent-import:apply` · parcial: ZIP local; habilidades ficam em arquivo, rotinas ficam pausadas e servidores remotos seguem pendentes.
-- `agent-import:discard` · parcial: encerra a prévia local, sem sessão de upload remoto.
-- `agent-import:read-skill`
-- `agent-import:save-skill`
-- `agent-import:read-hermes` · parcial: prévia local, sem leitura por servidor remoto.
-- `agent-import:apply-hermes` · parcial: aplicação local com rotinas pausadas e arquivos de habilidades para agentes novos. MCP e modo remoto pendentes.
-- `agent-import:discard-hermes` · parcial: encerra o token da prévia local.
-
 ### instance-transfer
 
 - `instance-transfer:summary`
@@ -616,6 +605,16 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `computer-use:start-permission-app-drag`
 - `computer-use:reveal-permission-app`
 - `computer-use:highlight-placement`
+
+### agent-import
+
+- `agent-import:choose` · parcial: prévia e validação de ZIP local, sem upload remoto.
+- `agent-import:apply` · parcial: ZIP local; habilidades ficam em arquivo, rotinas ficam pausadas e servidores remotos seguem pendentes.
+- `agent-import:discard` · parcial: encerra a prévia local, sem sessão de upload remoto.
+- `agent-import:save-skill` · parcial: exporta o guia Markdown e preserva arquivos existentes; sem a opção de sobrescrever do upstream.
+- `agent-import:read-hermes` · parcial: prévia local, sem leitura por servidor remoto.
+- `agent-import:apply-hermes` · parcial: aplicação local com rotinas pausadas e arquivos de habilidades para agentes novos. MCP e modo remoto pendentes.
+- `agent-import:discard-hermes` · parcial: encerra o token da prévia local.
 
 ### remote-desktop
 
