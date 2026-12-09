@@ -1,8 +1,8 @@
 //! Local shared channel settings, conversation history and lifecycle. The conversation controller and
 //! settings dialogs call this through the existing scoped IPC contract.
-// coverage-partial: agent:channels:list — lista histórico e sessões locais; faltam tarefas e servidores remotos
-// coverage-partial: agent:channels:read — pagina histórico e estados das menções locais; faltam tarefas e servidores remotos
-// coverage-partial: agent:channels:command — executa menções locais com streaming; faltam tarefas, anexos e roteamento automático
+// coverage-partial: agent:channels:list — lista histórico, sessões e tarefas de rotinas locais; faltam outras tarefas e remoto
+// coverage-partial: agent:channels:read — pagina histórico, menções e tarefas de rotinas locais; faltam outras tarefas e remoto
+// coverage-partial: agent:channels:command — executa menções e vincula tentativas de rotinas locais; faltam demais comandos de tarefas, anexos e roteamento automático
 // coverage-partial: agent:channels:delete-message — opera no histórico local; faltam cópias de tarefas e servidores remotos
 // coverage-partial: agent:channels:delete-history — apaga o histórico e desvincula sessões locais; faltam tarefas e servidores remotos
 // coverage-partial: agent:channels:clear-context — marca o novo contexto e desvincula sessões locais; faltam tarefas e servidores remotos
@@ -22,6 +22,7 @@ use uuid::Uuid;
 
 mod compaction;
 mod history;
+mod routine_tasks;
 pub(crate) mod routines;
 pub(crate) mod turns;
 
@@ -102,6 +103,27 @@ CREATE TABLE IF NOT EXISTS channel_routine_jobs (
     queue_id INTEGER PRIMARY KEY REFERENCES channel_turns(queue_id) ON DELETE CASCADE,
     run_id TEXT NOT NULL UNIQUE REFERENCES channel_routine_runs(id) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS channel_routine_tasks (
+    id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL UNIQUE REFERENCES channel_routine_runs(id) ON DELETE CASCADE,
+    channel_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 0,
+    assignment_count INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(channel_id, request_id),
+    FOREIGN KEY(channel_id, request_id) REFERENCES channel_messages(channel_id, id) ON DELETE CASCADE
+);
+CREATE TRIGGER IF NOT EXISTS channel_routine_update_task AFTER UPDATE OF document ON channel_routine_runs
+WHEN json_extract(NEW.document, '$.status') IS NOT json_extract(OLD.document, '$.status')
+  OR json_extract(NEW.document, '$.error') IS NOT json_extract(OLD.document, '$.error')
+BEGIN
+    UPDATE channel_routine_tasks
+    SET revision = revision + 1,
+        assignment_count = assignment_count + CASE WHEN json_extract(NEW.document, '$.status') = 'running'
+            AND json_extract(OLD.document, '$.status') IS NOT 'running' THEN 1 ELSE 0 END
+    WHERE run_id = NEW.id AND channel_id = NEW.channel_id;
+END;
 CREATE TRIGGER IF NOT EXISTS channel_routine_delete_job BEFORE DELETE ON channel_routine_runs
 BEGIN
     DELETE FROM queue WHERE id IN (SELECT queue_id FROM channel_routine_jobs WHERE run_id = OLD.id);
@@ -363,10 +385,11 @@ fn list(store: &Store) -> Result<Value, String> {
             .and_then(Value::as_str)
             .ok_or("Invalid stored channel.")?;
         let (last_message, unread) = history::summary(&db, id)?;
+        let (active_tasks, open_tasks) = routine_tasks::counts(&db, id)?;
         channel.extend([
             ("unreadCount".into(), json!(unread)),
-            ("activeTasks".into(), json!(0)),
-            ("openTasks".into(), json!(0)),
+            ("activeTasks".into(), json!(active_tasks)),
+            ("openTasks".into(), json!(open_tasks)),
             ("lastMessage".into(), last_message),
             ("threads".into(), turns::threads(&db, id)?),
         ]);
@@ -471,7 +494,7 @@ fn command(store: &Store, payload: &Value) -> Result<(String, Map<String, Value>
         "save" => Some(draft(&payload["draft"]).ok_or(BAD_COMMAND)?),
         "restore" | "archive" => None,
         "read" if sequence(&payload["throughSequence"]).is_some() => None,
-        "send" if valid_execution_command(kind, payload) => None,
+        "send" | "request" if valid_execution_command(kind, payload) => None,
         _ if valid_execution_command(kind, payload) => return Err(EXECUTION_UNAVAILABLE.into()),
         _ => return Err(BAD_COMMAND.into()),
     };
@@ -480,6 +503,14 @@ fn command(store: &Store, payload: &Value) -> Result<(String, Map<String, Value>
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(db_error)?;
+    if kind == "request" {
+        let mut channel = require(&tx, id)?;
+        if routine_tasks::bind_request(&tx, &channel, id, operation, payload)? {
+            write(&tx, id, &mut channel)?;
+        }
+        tx.commit().map_err(db_error)?;
+        return Ok((id.into(), channel));
+    }
     let applied_channel = tx
         .query_row(
             "SELECT channel_id FROM channel_commands WHERE operation_id = ?1",

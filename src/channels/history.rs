@@ -62,10 +62,11 @@ pub(super) fn page(
             }
         }
     }
+    let tasks = super::routine_tasks::for_page(db, id, &mut messages)?;
     let mut page = json!({
         "channel": channel,
         "messages": messages,
-        "tasks": [],
+        "tasks": tasks,
         "olderCursor": null,
         "throughSequence": last_visible_sequence(db, id)?,
     });

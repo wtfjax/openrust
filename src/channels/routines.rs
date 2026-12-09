@@ -1,7 +1,7 @@
 //! Persistent routine settings and run history for local shared channels.
-// coverage-partial: agent:channel-routines:create — agenda rotinas locais; faltam roteamento por tarefas, canais isolados e remoto.
-// coverage-partial: agent:channel-routines:update — reagenda rotinas locais; faltam roteamento por tarefas, canais isolados e remoto.
-// coverage-partial: agent:channel-routines:test — executa testes locais pelo responsável ou único membro; faltam roteamento por tarefas e remoto.
+// coverage-partial: agent:channel-routines:create — agenda rotinas locais com uma tarefa; faltam múltiplos membros, canais isolados e remoto.
+// coverage-partial: agent:channel-routines:update — reagenda rotinas locais com uma tarefa; faltam múltiplos membros, canais isolados e remoto.
+// coverage-partial: agent:channel-routines:test — vincula uma tarefa ao responsável ou único membro; faltam múltiplos membros, canais isolados e remoto.
 
 use super::{
     ARCHIVED, db_error, history, require, require_exists, required, revision, turns, write,
@@ -478,16 +478,26 @@ fn run_for_target(
             .map_err(db_error)?;
             write(db, channel_id, channel)?;
             run["requestMessageId"] = json!(request);
-            Some(item)
+            Some((item, agent))
         }
     };
     save_run(db, routine, run, now)?;
-    if let Some(item) = queue {
+    if let Some((item, agent)) = &queue {
         db.execute(
             "INSERT INTO channel_routine_jobs (queue_id, run_id) VALUES (?1, ?2)",
             params![item, run_id],
         )
         .map_err(db_error)?;
+        super::routine_tasks::link(
+            db,
+            channel_id,
+            &run_id,
+            run["requestMessageId"]
+                .as_str()
+                .expect("queued routine request"),
+            agent,
+            false,
+        )?;
     }
     Ok(queue.map(|_| revision(channel)))
 }
@@ -864,6 +874,11 @@ mod tests {
 
     fn fixture() -> Store {
         let store = Store::memory();
+        seed_agents(&store);
+        store
+    }
+
+    fn seed_agents(store: &Store) {
         store.db().execute_batch("PRAGMA foreign_keys=ON").unwrap();
         for id in ["worker", "other"] {
             store
@@ -876,7 +891,6 @@ mod tests {
                 })
                 .unwrap();
         }
-        store
     }
 
     fn save_channel(
@@ -1014,6 +1028,10 @@ mod tests {
         );
         assert_eq!(status(&store, "alpha", &routine), "cancelled");
         assert_eq!(
+            page(&store, &json!({"channelId":"alpha"})).unwrap()["tasks"][0]["state"],
+            "cancelled"
+        );
+        assert_eq!(
             list_runs(&store, "alpha", &routine, 10)
                 .unwrap()
                 .as_array()
@@ -1102,6 +1120,11 @@ mod tests {
         assert_eq!(runs[0]["scheduledFor"], schedule::iso(due));
         assert_eq!(runs[0]["status"], "succeeded");
         let history = page(&store, &json!({"channelId":"alpha"})).unwrap();
+        assert_eq!(history["tasks"][0]["state"], "completed");
+        assert_eq!(
+            history["tasks"][0]["requestMessageId"],
+            runs[0]["requestMessageId"]
+        );
         assert_eq!(history["messages"][0]["id"], runs[0]["requestMessageId"]);
         assert_eq!(
             history["messages"][1]["message"]["replyToMessageId"],
@@ -1241,5 +1264,138 @@ mod tests {
         assert_eq!(runs[0]["missed"], json!({"count":1, "until":null}));
         assert_eq!(runs[0]["status"], "cancelled");
         assert_eq!(next_due_at(&store), None);
+    }
+
+    #[test]
+    fn routine_task_and_result_keep_their_channel_identity_after_reopening() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("routine-task.sqlite");
+        let store = Store::open(&path).unwrap();
+        seed_agents(&store);
+        save_channel(&store, "alpha", "create-alpha", &["worker"], None);
+        save_channel(&store, "beta", "create-beta", &["worker"], None);
+        let routine = seed_routine(&store, "alpha");
+        let (run, _) = test_run(&store, "alpha", &routine, 1_000).unwrap();
+        let alpha = json!({"channelId":"alpha"});
+        let beta = json!({"channelId":"beta"});
+        let initial = page(&store, &alpha).unwrap();
+        let task_id = initial["tasks"][0]["id"].clone();
+        assert_eq!(initial["tasks"][0]["state"], "queued");
+        assert_eq!(initial["messages"][0]["taskId"], task_id);
+        assert_eq!(
+            initial["tasks"][0]["requestMessageId"],
+            run["requestMessageId"]
+        );
+        assert_eq!(
+            super::super::routine_tasks::counts(&store.db(), "alpha").unwrap(),
+            (0, 1)
+        );
+        let lane = turns::ready_lanes(&store, "worker").unwrap().remove(0);
+        let item = turns::claim(&store, &lane).unwrap().unwrap();
+        assert_eq!(
+            page(&store, &alpha).unwrap()["tasks"][0]["state"],
+            "running"
+        );
+        drop(store);
+
+        let store = Store::open(&path).unwrap();
+        store.recover_queue();
+        let recovered = page(&store, &alpha).unwrap();
+        assert_eq!(recovered["tasks"][0]["id"], task_id);
+        assert_eq!(recovered["tasks"][0]["state"], "queued");
+        let retry = turns::claim(&store, &lane).unwrap().unwrap();
+        assert_eq!(retry.id, item.id);
+        let result = turns::run(
+            &store,
+            &retry,
+            &Cancel::default(),
+            |(channel, _)| assert_eq!(channel, "alpha"),
+            |input, emit, _| {
+                assert_eq!(input.agent.id, "worker");
+                assert_eq!(input.prompt, "Simulated instruction");
+                assert_eq!(input.lane.as_deref(), Some(lane.as_str()));
+                assert!(input.mcp_exe.is_none());
+                emit(Ev::Text("Simulated".into()));
+                Ok("Simulated task result".into())
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(result.0, "alpha");
+        drop(store);
+
+        let store = Store::open(&path).unwrap();
+        let finished = page(&store, &alpha).unwrap();
+        assert_eq!(finished["tasks"][0]["id"], task_id);
+        assert_eq!(finished["tasks"][0]["state"], "completed");
+        assert_eq!(finished["tasks"][0]["assignmentCount"], 2);
+        assert_eq!(finished["messages"][1]["taskId"], task_id);
+        assert_eq!(
+            finished["messages"][1]["message"]["text"],
+            "Simulated task result"
+        );
+        assert_eq!(status(&store, "alpha", &routine), "succeeded");
+        assert_eq!(page(&store, &beta).unwrap()["tasks"], json!([]));
+        assert_eq!(
+            super::super::routine_tasks::counts(&store.db(), "alpha").unwrap(),
+            (0, 0)
+        );
+        assert!(
+            !turns::ready_lanes(&store, "worker")
+                .unwrap()
+                .contains(&lane)
+        );
+    }
+
+    #[test]
+    fn request_discriminant_can_only_bind_the_original_local_delivery_once() {
+        let store = fixture();
+        save_channel(
+            &store,
+            "alpha",
+            "create-alpha",
+            &["worker", "other"],
+            Some("worker"),
+        );
+        save_channel(&store, "beta", "create-beta", &["worker"], None);
+        let routine = seed_routine(&store, "alpha");
+        let (run, _) = test_run(&store, "alpha", &routine, 1_000).unwrap();
+        // Simulate a queued delivery created before the task projection was installed.
+        store
+            .db()
+            .execute(
+                "DELETE FROM channel_routine_tasks WHERE run_id = ?1",
+                [run["id"].as_str().unwrap()],
+            )
+            .unwrap();
+        let request = json!({
+            "type":"request", "channelId":"alpha",
+            "operationId":format!("channel-routine-run:{}", run["id"].as_str().unwrap()),
+            "text":run["instruction"], "recipientAgentId":null, "requestMessageId":run["requestMessageId"],
+            "origin":{"kind":"routine", "runId":run["id"], "routineId":routine, "routineName":run["routineName"]},
+        });
+        for (key, value) in [
+            ("channelId", "beta"),
+            ("text", "Modified"),
+            ("recipientAgentId", "other"),
+            ("requestMessageId", "other-request"),
+        ] {
+            let mut tampered = request.clone();
+            tampered[key] = json!(value);
+            assert!(command(&store, &tampered).is_err());
+        }
+        let mut forged = request.clone();
+        forged["origin"]["runId"] = json!("other-run");
+        assert!(command(&store, &forged).is_err());
+        let lane = turns::ready_lanes(&store, "worker").unwrap().remove(0);
+        let job = store.queue(&lane);
+        let (_, linked) = command(&store, &request).unwrap();
+        let (_, replayed) = command(&store, &request).unwrap();
+        assert_eq!(replayed, linked);
+        assert_eq!(store.queue(&lane), job);
+        let page = page(&store, &json!({"channelId":"alpha"})).unwrap();
+        assert_eq!(page["tasks"].as_array().unwrap().len(), 1);
+        assert_eq!(page["tasks"][0]["ownerAgentId"], "worker");
+        assert_eq!(page["messages"][0]["taskId"], page["tasks"][0]["id"]);
     }
 }
