@@ -1,5 +1,5 @@
 use super::archive::{self, Failure, TARGET, check_cancel};
-use super::{CatalogEntry, metadata_if_exists};
+use super::{CatalogEntry, hex, metadata_if_exists, real_entry, stable_version};
 use flate2::read::MultiGzDecoder;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -24,6 +24,7 @@ const REQUIRED: &[&str] = &[
 ];
 const MAX_ENTRIES: usize = 4096;
 const MAX_PACKAGE_MANIFEST_BYTES: u64 = 64 * 1024;
+const MAX_INSTALL_MANIFEST_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_EXTRACTED_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_TAR_OVERHEAD: u64 = 16 * 1024 * 1024;
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(180);
@@ -31,6 +32,72 @@ const INSTALL_TIMEOUT: Duration = Duration::from_secs(180);
 pub(super) struct Staged {
     temp: tempfile::TempDir,
     destination: PathBuf,
+}
+
+pub(super) fn is_installed(data: &Path, entry: &CatalogEntry) -> bool {
+    read_installation(data, entry).is_some()
+}
+
+fn read_installation(data: &Path, entry: &CatalogEntry) -> Option<()> {
+    stable_version(&entry.version).ok()?;
+    let mut path = data.to_path_buf();
+    for part in [
+        ".openrust",
+        "provider-runtime-installs",
+        "codex",
+        TARGET,
+        &entry.version,
+    ] {
+        path.push(part);
+        let meta = fs::symlink_metadata(&path).ok()?;
+        if !meta.is_dir() || !real_entry(&meta) {
+            return None;
+        }
+    }
+
+    let receipt = path.join(INSTALL_MANIFEST);
+    let meta = fs::symlink_metadata(&receipt).ok()?;
+    if !meta.is_file() || !real_entry(&meta) || meta.len() > MAX_INSTALL_MANIFEST_BYTES {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(receipt)
+        .ok()?
+        .take(MAX_INSTALL_MANIFEST_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > MAX_INSTALL_MANIFEST_BYTES {
+        return None;
+    }
+    let record: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    if record["layoutVersion"] != 1
+        || record["runtime"] != "codex"
+        || record["target"] != TARGET
+        || record["version"] != entry.version
+        || record["archiveSha256"] != entry.archive_digest.hex
+    {
+        return None;
+    }
+
+    for directory in ["bin", "codex-path", "codex-resources"] {
+        let meta = fs::symlink_metadata(path.join(directory)).ok()?;
+        if !meta.is_dir() || !real_entry(&meta) {
+            return None;
+        }
+    }
+    for file in REQUIRED {
+        let meta = fs::symlink_metadata(path.join(file)).ok()?;
+        if !meta.is_file()
+            || !real_entry(&meta)
+            || meta.len() == 0
+            || !record["files"][*file]
+                .as_str()
+                .is_some_and(|digest| hex(digest, 64))
+        {
+            return None;
+        }
+    }
+    Some(())
 }
 
 impl Staged {

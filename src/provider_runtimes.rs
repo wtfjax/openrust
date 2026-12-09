@@ -144,6 +144,26 @@ struct Transfer {
 }
 
 impl Runtimes {
+    pub(crate) fn restore(root: &Path) -> Self {
+        if target() == Some(archive::TARGET)
+            && let Ok(entry) = catalog().and_then(pinned_codex)
+        {
+            return Self::with_pinned_install(root, entry);
+        }
+        Self::default()
+    }
+
+    fn with_pinned_install(root: &Path, entry: &CatalogEntry) -> Self {
+        Self {
+            state: Mutex::new(State {
+                installed_version: install::is_installed(root, entry)
+                    .then(|| entry.version.clone()),
+                ..State::default()
+            }),
+            ..Self::default()
+        }
+    }
+
     pub fn status(&self) -> Result<Value, String> {
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         Ok(snapshot(catalog()?, target(), &state))
@@ -203,9 +223,13 @@ impl Runtimes {
             .try_lock()
             .map_err(|_| "The Codex archive is being inspected for removal.")?;
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if state.transfer.is_some() {
+        if state.transfer.is_some()
+            || (state.installed_version.as_deref() == Some(request.entry.version.as_str())
+                && install::is_installed(&root, &request.entry))
+        {
             return Ok(snapshot(pinned, Some(archive::TARGET), &state));
         }
+        state.installed_version = None;
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = cancel.clone();
         let runtimes = self.clone();
@@ -1275,6 +1299,18 @@ mod tests {
         assert!(after_removal["catalog"]["cachedArchive"].is_null());
         assert_eq!(after_removal["catalog"]["installedVersion"], "1.0.0");
         assert!(installed.join("openrust-install.json").is_file());
+
+        let restarted = Arc::new(Runtimes::with_pinned_install(&scratch.0, &entry));
+        let unchanged = restarted
+            .start_archive(scratch.0.clone(), pinned, request(), |_| {
+                panic!("a complete installation should not start another download");
+            })
+            .unwrap();
+        assert_eq!(unchanged["catalog"]["installedVersion"], "1.0.0");
+        assert!(unchanged["providers"]["codex"]["version"].is_null());
+        fs::remove_file(installed.join("bin/codex.exe")).unwrap();
+        let incomplete = Runtimes::with_pinned_install(&scratch.0, &entry);
+        assert!(incomplete.state.lock().unwrap().installed_version.is_none());
     }
 
     #[test]

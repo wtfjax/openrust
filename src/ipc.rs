@@ -92,7 +92,9 @@ impl Backend {
             detected,
             secondary_windows: crate::secondary_windows::SecondaryWindows::default(),
             updates: crate::updates::Updates::default(),
-            provider_runtimes: Default::default(),
+            provider_runtimes: Arc::new(crate::provider_runtimes::Runtimes::restore(
+                &crate::paths::root(),
+            )),
             side_runs: Default::default(),
             custom_agent_usage: Default::default(),
             custom_agent_models: Default::default(),
