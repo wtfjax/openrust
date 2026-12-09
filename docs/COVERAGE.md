@@ -3,7 +3,7 @@
 Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 (`packages/contracts/src/ipc-endpoints.ts`) que o backend em Rust responde. A contagem é estática e exclui os canais marcados como parciais no código.
 
-**445 de 1004 canais (44%).**
+**447 de 1004 canais (45%).**
 
 | Área | Em Rust | Faltam |
 |---|---:|---:|
@@ -20,8 +20,8 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 | `host-admin` | 38 | 16 |
 | `near-wallet` | 1 | 15 |
 | `github-connector` | 1 | 14 |
-| `agent-dock` | 1 | 12 |
 | `browser` | 27 | 12 |
+| `agent-dock` | 2 | 11 |
 | `onepassword-connector` | 1 | 11 |
 | `password-managers` | 1 | 10 |
 | `hosted-servers` | 1 | 9 |
@@ -33,9 +33,9 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 | `computer-use` | 0 | 7 |
 | `agent-import` | 2 | 7 |
 | `remote-desktop` | 1 | 7 |
-| `dynamic-island` | 9 | 6 |
 | `acp-registry` | 0 | 6 |
 | `bitwarden-connector` | 1 | 6 |
+| `dynamic-island` | 10 | 5 |
 | `link-account` | 0 | 5 |
 | `hosted-sites` | 0 | 5 |
 | `license` | 0 | 5 |
@@ -181,7 +181,7 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `provider-admin:start-host-sign-in`
 - `provider-admin:host-sign-in-status`
 - `provider-admin:cancel-host-sign-in`
-- `provider-admin:accounts`
+- `provider-admin:accounts` · parcial: lê os metadados de contas registrados no servidor local, sem login, pools ou administração remota.
 - `provider-admin:start-account-sign-in`
 - `provider-admin:account-sign-in-status`
 - `provider-admin:cancel-account-sign-in`
@@ -192,7 +192,7 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `provider-admin:cancel-account-code-login`
 - `provider-admin:host-default-provider` · parcial: consulta do servidor local; falta a administração de servidores remotos.
 - `provider-admin:set-host-default-provider` · parcial: preferência do servidor local; falta a administração de servidores remotos.
-- `provider-admin:rename-account`
+- `provider-admin:rename-account` · parcial: altera o nome de uma conta registrada no servidor local.
 - `provider-admin:remove-account`
 - `provider-admin:set-account-pool`
 - `provider-admin:set-live-voice-account`
@@ -208,8 +208,8 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `provider-admin:set-api-key` · parcial: credencial local para Claude, Codex e Antigravity; instalação de CLI e login gerenciado ainda faltam.
 - `provider-admin:clear-api-key` · parcial: remove a credencial do OpenRust; a conta global da CLI permanece intacta.
 - `provider-admin:get-runtimes` · parcial: consulta de runtimes apenas no servidor local.
-- `provider-admin:download-runtime` · parcial: armazena o arquivo verificado do Codex no servidor local Windows x64, sem instalar.
-- `provider-admin:cancel-runtime` · parcial: cancela apenas a transferência local do arquivo do Codex no Windows x64.
+- `provider-admin:download-runtime` · parcial: prepara a instalação isolada do Codex no servidor local Windows x64.
+- `provider-admin:cancel-runtime` · parcial: cancela a operação local do Codex no Windows x64.
 - `provider-admin:check-runtime-updates` · parcial: no servidor local, confere apenas os metadados do Codex.
 - `provider-admin:save-custom-provider` · parcial: endpoint HTTP local; administração remota e configuração gerenciada de CLI ainda faltam.
 - `provider-admin:update-custom-provider` · parcial: endpoint HTTP local; administração remota e migração automática de agentes ainda faltam.
@@ -220,9 +220,9 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 ### agent
 
 - `agent:get-analytics` · parcial: atividade do chat principal local; sem registros históricos de tokens, custos ou modelos.
-- `agent:channels:list` · parcial: lista histórico e sessões locais; faltam tarefas e servidores remotos
-- `agent:channels:read` · parcial: pagina histórico e estados das menções locais; faltam tarefas e servidores remotos
-- `agent:channels:command` · parcial: executa menções locais com streaming; faltam tarefas, anexos e roteamento automático
+- `agent:channels:list` · parcial: lista histórico, sessões e tarefas de rotinas locais; faltam outras tarefas e remoto
+- `agent:channels:read` · parcial: pagina histórico, menções e tarefas de rotinas locais; faltam outras tarefas e remoto
+- `agent:channels:command` · parcial: executa menções e vincula tentativas de rotinas locais; faltam demais comandos de tarefas, anexos e roteamento automático
 - `agent:channels:delete-message` · parcial: opera no histórico local; faltam cópias de tarefas e servidores remotos
 - `agent:channels:clear-context` · parcial: marca o novo contexto e desvincula sessões locais; faltam tarefas e servidores remotos
 - `agent:channels:delete-history` · parcial: apaga o histórico e desvincula sessões locais; faltam tarefas e servidores remotos
@@ -244,9 +244,9 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `agent:channel-folders:choose` · parcial: salva a seleção, sem conceder acesso aos membros
 - `agent:channel-folders:add` · parcial: salva a pasta, sem conceder acesso aos membros
 - `agent:channel-folders:remove` · parcial: remove a pasta das configurações; a concessão aos membros ainda falta
-- `agent:channel-routines:create` · parcial: agenda rotinas locais; faltam roteamento por tarefas, canais isolados e remoto.
-- `agent:channel-routines:update` · parcial: reagenda rotinas locais; faltam roteamento por tarefas, canais isolados e remoto.
-- `agent:channel-routines:test` · parcial: executa testes locais pelo responsável ou único membro; faltam roteamento por tarefas e remoto.
+- `agent:channel-routines:create` · parcial: agenda rotinas locais com uma tarefa; faltam múltiplos membros, canais isolados e remoto.
+- `agent:channel-routines:update` · parcial: reagenda rotinas locais com uma tarefa; faltam múltiplos membros, canais isolados e remoto.
+- `agent:channel-routines:test` · parcial: vincula uma tarefa ao responsável ou único membro; faltam múltiplos membros, canais isolados e remoto.
 - `agent:attachment-download` · parcial: progresso no salvamento individual local; a interface original acompanha apenas transferências remotas
 - `agent:attachment-import-progress` · parcial: progresso da gravação local na janela que iniciou a importação; transferência remota pendente
 - `agent:admin:preview-template` · parcial: prévia local, sem publicação ou leitura remota.
@@ -344,7 +344,7 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `app:connect-provider-account`
 - `app:connect-provider-account-key`
 - `app:cancel-provider-account-sign-in`
-- `app:rename-provider-account`
+- `app:rename-provider-account` · parcial: altera apenas metadados de contas registradas no OpenRust.
 - `app:remove-provider-account`
 - `app:set-provider-account-pool`
 - `app:set-live-voice-account`
@@ -473,21 +473,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `github-connector:host-open-verification`
 - `github-connector:host-open-install`
 
-### agent-dock
-
-- `agent-dock:get-presentation`
-- `agent-dock:presentation`
-- `agent-dock:perform-action`
-- `agent-dock:action`
-- `agent-dock:set-interactive`
-- `agent-dock:set-input-region`
-- `agent-dock:set-extent`
-- `agent-dock:set-xwayland`
-- `agent-dock:close-chat`
-- `agent-dock:list-displays`
-- `agent-dock:drag`
-- `agent-dock:moved`
-
 ### browser
 
 - `browser:take-control`
@@ -502,6 +487,20 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `browser:local-sign-in-open`
 - `browser:local-sign-in-finish`
 - `browser:http-sign-in-answer`
+
+### agent-dock
+
+- `agent-dock:get-presentation`
+- `agent-dock:presentation`
+- `agent-dock:perform-action`
+- `agent-dock:action`
+- `agent-dock:set-interactive`
+- `agent-dock:set-input-region`
+- `agent-dock:set-extent`
+- `agent-dock:set-xwayland`
+- `agent-dock:close-chat`
+- `agent-dock:drag`
+- `agent-dock:moved`
 
 ### onepassword-connector
 
@@ -588,13 +587,13 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 
 ### provider-runtimes
 
-- `provider-runtimes:get-status` · parcial: catálogo e estado do arquivo do Codex, sem instalação.
-- `provider-runtimes:download` · parcial: guarda o arquivo verificado do Codex no Windows x64.
-- `provider-runtimes:cancel` · parcial: cancela e limpa a transferência do Codex no Windows x64.
+- `provider-runtimes:get-status` · parcial: catálogo e estado da instalação isolada do Codex.
+- `provider-runtimes:download` · parcial: instala o Codex verificado em um diretório isolado no Windows x64.
+- `provider-runtimes:cancel` · parcial: cancela a transferência ou a preparação da instalação do Codex no Windows x64.
 - `provider-runtimes:measure-download` · parcial: mede apenas o cache verificado que a remoção por provedor aceita no Windows x64.
 - `provider-runtimes:remove-download` · parcial: remove o arquivo reconhecido e expirado do Codex no Windows x64.
 - `provider-runtimes:check-for-updates` · parcial: confere apenas os metadados do Codex.
-- `provider-runtimes:event` · parcial: publica mudanças do catálogo e transferências do Codex.
+- `provider-runtimes:event` · parcial: publica mudanças do catálogo e da instalação do Codex.
 
 ### computer-use
 
@@ -626,15 +625,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `remote-desktop:disconnect`
 - `remote-desktop:event`
 
-### dynamic-island
-
-- `dynamic-island:perform-action` · parcial: navegação local; faltam ações críticas e transferência do navegador.
-- `dynamic-island:perform-haptic`
-- `dynamic-island:action` · parcial: emite apenas as ações locais de navegação para a janela principal.
-- `dynamic-island:open-browser-takeover`
-- `dynamic-island:set-input-region`
-- `dynamic-island:set-xwayland`
-
 ### acp-registry
 
 - `acp-registry:search` · parcial: catálogo fixado local, sem atualização de rede ou servidores remotos.
@@ -652,6 +642,14 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `bitwarden-connector:host-status`
 - `bitwarden-connector:host-connect`
 - `bitwarden-connector:host-disconnect`
+
+### dynamic-island
+
+- `dynamic-island:perform-action` · parcial: navegação local; faltam ações críticas e transferência do navegador.
+- `dynamic-island:perform-haptic`
+- `dynamic-island:action` · parcial: emite apenas as ações locais de navegação para a janela principal.
+- `dynamic-island:open-browser-takeover`
+- `dynamic-island:set-xwayland`
 
 ### link-account
 
