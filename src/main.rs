@@ -346,11 +346,7 @@ fn main() {
                     .label()
                     .starts_with(dynamic_island_presentation::OVERLAY_PREFIX)
                 {
-                    dynamic_island::refresh_input(
-                        webview.app_handle(),
-                        webview.label(),
-                        dynamic_island_input::Change::Reset,
-                    );
+                    dynamic_island::reload_input(webview.app_handle(), webview.label());
                 } else {
                     browser_runtime::secondary_page_loading(webview.label());
                 }
@@ -365,11 +361,7 @@ fn main() {
                 .starts_with(dynamic_island_presentation::OVERLAY_PREFIX)
                 && matches!(event, tauri::WindowEvent::ScaleFactorChanged { .. })
             {
-                dynamic_island::refresh_input(
-                    window.app_handle(),
-                    window.label(),
-                    dynamic_island_input::Change::Refresh,
-                );
+                dynamic_island::refresh_input(window.app_handle(), window.label());
             }
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 let app = window.app_handle();

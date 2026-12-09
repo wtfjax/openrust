@@ -96,14 +96,32 @@ pub(crate) struct InputState {
     logical: Vec<Rect>,
     applied: Vec<Rect>,
     keyboard: Keyboard,
+    generation: u64,
+    needs_clear: bool,
 }
 
 impl InputState {
+    pub(crate) fn begin_document(&mut self) {
+        self.generation += 1;
+        self.needs_clear = true;
+    }
+
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    pub(crate) fn needs_clear(&self) -> bool {
+        self.needs_clear
+    }
+
     pub(crate) fn update(
         &mut self,
         change: Change,
         transport: &mut impl Transport,
     ) -> Result<(), String> {
+        if self.needs_clear || matches!(change, Change::Reset) {
+            self.reset(transport)?;
+        }
         match change {
             Change::Keyboard(true) => {
                 if self.applied.is_empty() {
@@ -121,12 +139,22 @@ impl InputState {
             Change::Refresh => self
                 .change_region(self.logical.clone(), transport)
                 .and_then(|()| self.release_without_region(transport)),
-            Change::Reset => {
-                let region = self.change_region(Vec::new(), transport);
-                let release = self.release(transport);
-                region.and(release)
-            }
+            Change::Reset => Ok(()),
         }
+    }
+
+    fn reset(&mut self, transport: &mut impl Transport) -> Result<(), String> {
+        self.logical.clear();
+        let region = if self.needs_clear || !self.applied.is_empty() {
+            transport.set_region(&[])
+        } else {
+            Ok(())
+        };
+        self.needs_clear = region.is_err();
+        if region.is_ok() {
+            self.applied.clear();
+        }
+        region.and(self.release(transport))
     }
 
     fn release(&mut self, transport: &mut impl Transport) -> Result<(), String> {
@@ -142,15 +170,28 @@ impl InputState {
         region: Vec<Rect>,
         transport: &mut impl Transport,
     ) -> Result<(), String> {
-        let pixels = if region.is_empty() {
-            Vec::new()
+        let applied = if region.is_empty() {
+            Ok(Vec::new())
         } else {
-            scale_region(&region, transport.viewport()?)?
-        };
-        if pixels != self.applied {
-            transport.set_region(&pixels)?;
-            self.applied = pixels;
+            transport
+                .viewport()
+                .and_then(|viewport| scale_region(&region, viewport))
         }
+        .and_then(|pixels| {
+            if pixels != self.applied {
+                transport.set_region(&pixels)?;
+            }
+            Ok(pixels)
+        });
+        self.applied = match applied {
+            Ok(pixels) => pixels,
+            Err(error) => {
+                // A valid update supersedes the previous shape even if Windows
+                // cannot apply the replacement.
+                let _ = self.reset(transport);
+                return Err(error);
+            }
+        };
         self.logical = region;
         Ok(())
     }
@@ -338,9 +379,60 @@ mod tests {
         state.update(Change::Keyboard(true), &mut mock).unwrap();
         mock.fail_region = true;
         assert!(state.update(Change::Reset, &mut mock).is_err());
+        assert!(state.needs_clear());
         assert_eq!(mock.events.last(), Some(&Event::Restore(17)));
         mock.fail_region = false;
-        state.update(Change::Reset, &mut mock).unwrap();
+        state.update(Change::Refresh, &mut mock).unwrap();
         assert_eq!(mock.events.last(), Some(&Event::Region(Vec::new())));
+        assert!(!state.needs_clear());
+    }
+
+    #[test]
+    fn reload_clears_previous_shape_and_focus_before_applying_the_new_document() {
+        let mut state = InputState::default();
+        let mut mock = Mock::new();
+        state.update(region(), &mut mock).unwrap();
+        state.update(Change::Keyboard(true), &mut mock).unwrap();
+        let old_generation = state.generation();
+        state.begin_document();
+        assert_ne!(state.generation(), old_generation);
+
+        // The new renderer may send its shape before the queued refresh runs.
+        let replacement = Rect {
+            left: 0,
+            top: 0,
+            right: 16,
+            bottom: 8,
+        };
+        mock.viewport.scale = 1.0;
+        mock.events.clear();
+        state
+            .update(Change::Region(vec![replacement]), &mut mock)
+            .unwrap();
+        state.update(Change::Refresh, &mut mock).unwrap();
+        assert_eq!(
+            mock.events,
+            [
+                Event::Region(Vec::new()),
+                Event::Restore(17),
+                Event::Region(vec![replacement])
+            ]
+        );
+    }
+
+    #[test]
+    fn failed_geometry_replacement_clears_the_old_shape_without_reviving_it() {
+        let mut state = InputState::default();
+        let mut mock = Mock::new();
+        state.update(region(), &mut mock).unwrap();
+        state.update(Change::Keyboard(true), &mut mock).unwrap();
+        mock.events.clear();
+
+        mock.viewport.width = 0;
+        assert!(state.update(Change::Refresh, &mut mock).is_err());
+        mock.viewport.width = 100;
+        state.update(Change::Refresh, &mut mock).unwrap();
+        assert!(state.update(Change::Keyboard(true), &mut mock).is_err());
+        assert_eq!(mock.events, [Event::Region(Vec::new()), Event::Restore(17)]);
     }
 }

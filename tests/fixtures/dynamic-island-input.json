@@ -16,6 +16,9 @@
     { "input": [{ "x": 0, "y": 0, "width": 0, "height": 1 }], "valid": false },
     { "input": [{ "x": 0.5, "y": 0, "width": 1, "height": 1 }], "valid": false },
     { "input": [{ "x": 0, "y": 0, "width": 100001, "height": 1 }], "valid": false },
+    { "input": [{ "x": 0, "y": "0", "width": 1, "height": 1 }], "valid": false },
+    { "input": [{ "x": 0, "y": 0, "width": 1, "height": 1 }, null], "valid": false },
+    { "input": [{ "x": 0, "y": 0, "width": 1 }], "valid": false },
     { "input": false, "valid": false }
   ]
 }
