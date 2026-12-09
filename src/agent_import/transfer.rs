@@ -220,17 +220,23 @@ pub(super) fn read_preview(
             .as_array()
             .into_iter()
             .flatten()
-            .any(|agent| !agent["history"].is_null() || has_items(&agent["webhookRoutines"]))
+            .any(|agent| has_items(&agent["webhookRoutines"]))
     {
         warning(
             &mut warnings,
-            "Shared files, channels, shared skills, webhooks and conversation history are skipped when applying this ZIP in OpenRust.",
+            "OpenRust skips shared files, channels, shared skills and webhooks when applying this ZIP.",
         );
     }
-    if has_settings || has_server_preferences {
+    if has_settings {
         warning(
             &mut warnings,
-            "Instance settings and server preferences cannot be applied in OpenRust yet.",
+            "Settings restore sidebar folders for the selected agents.",
+        );
+    }
+    if has_server_preferences {
+        warning(
+            &mut warnings,
+            "OpenRust skips server preferences when applying this ZIP.",
         );
     }
     Ok((
@@ -285,15 +291,15 @@ impl Session {
     ) -> Result<(apply::Receipt, bool), String> {
         let input = apply::Input::parse_transfer(payload)?;
         let mut active = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let staged = if active
-            .as_ref()
-            .is_some_and(|slot| slot.token == input.token)
+        let result = apply::run_transfer(store, root, active.as_ref(), &input);
+        if result.is_ok()
+            && active
+                .as_ref()
+                .is_some_and(|slot| slot.token == input.token)
         {
-            active.take()
-        } else {
-            None
-        };
-        apply::run_transfer(store, root, staged.as_ref(), &input)
+            *active = None;
+        }
+        result
     }
 
     pub(crate) fn apply(&self, backend: &Backend, payload: &Value) -> Result<Value, String> {

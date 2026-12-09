@@ -750,6 +750,21 @@ pub(crate) fn save_in(db: &rusqlite::Connection, layout: &Layout) -> rusqlite::R
     Store::set_setting_in(db, KEY, &setting_body(layout))
 }
 
+pub(crate) fn transfer_layout(db: &rusqlite::Connection) -> Result<Layout, String> {
+    match Store::setting_in(db, KEY).map_err(|error| error.to_string())? {
+        None => Ok(Layout::default()),
+        Some(stored) => serde_json::from_str::<Value>(&stored)
+            .ok()
+            .as_ref()
+            .and_then(from_stored)
+            .ok_or_else(|| "The existing sidebar layout could not be read.".into()),
+    }
+}
+
+pub(crate) fn lock_operations() -> std::sync::MutexGuard<'static, ()> {
+    OPERATIONS.lock().unwrap_or_else(|error| error.into_inner())
+}
+
 fn commit(ob: &Ob, next: &Layout) {
     save(ob, next);
     ob.event(json!({ "type": "sidebar-layout-changed", "layout": next.to_json() }));

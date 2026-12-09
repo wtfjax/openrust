@@ -96,9 +96,31 @@ struct Files {
     entries: Vec<ExportFile>,
     names: HashSet<String>,
     expanded: u64,
+    generated: Option<tempfile::TempDir>,
 }
 
 impl Files {
+    fn json_entry(&mut self, name: String, value: &Value) -> Result<(), String> {
+        let bytes = serde_json::to_vec(value).map_err(|error| error.to_string())?;
+        if bytes.len() > 64 * 1024 * 1024 {
+            return Err("A conversation history entry exceeds 64 MiB.".into());
+        }
+        if self.generated.is_none() {
+            self.generated = Some(tempfile::tempdir().map_err(|error| error.to_string())?);
+        }
+        let root = self
+            .generated
+            .as_ref()
+            .expect("generated entry directory")
+            .path()
+            .to_owned();
+        let path = root.join(self.entries.len().to_string());
+        std::fs::write(&path, bytes).map_err(|error| error.to_string())?;
+        let metadata = std::fs::metadata(&path).map_err(|error| error.to_string())?;
+        self.register(name, &root, &path, &metadata)
+            .map_err(|error| error.to_string())
+    }
+
     fn register(
         &mut self,
         name: String,
@@ -276,10 +298,22 @@ fn prepare(
     let mut files = Files::default();
     let mut warnings =
         vec!["Channels and event webhooks are not included in this OpenRust export.".into()];
-    if input.settings || input.server_preferences || input.history || input.channel_messages {
+    if input.server_preferences || input.channel_messages {
         warn(
             &mut warnings,
-            "The requested settings, server preferences or history are not included in this OpenRust export.",
+            "This export skips server preferences and channel messages.",
+        );
+    }
+    if input.history {
+        warn(
+            &mut warnings,
+            "Conversation history covers text from the main conversation. Attachments, tasks, events and routine runs are skipped.",
+        );
+    }
+    if input.settings {
+        warn(
+            &mut warnings,
+            "Settings cover sidebar folders for selected agents.",
         );
     }
     let reserved: HashSet<_> = input
@@ -288,6 +322,7 @@ fn prepare(
         .filter_map(|id| crate::agent_import::transfer::archive_key(&json!(id)).map(str::to_owned))
         .collect();
     let mut agents = Vec::with_capacity(input.ids.len());
+    let mut exported_keys = HashMap::new();
     for (index, id) in input.ids.iter().enumerate() {
         let agent = selected_profile(store, id)?;
         let value = json!(id);
@@ -304,6 +339,7 @@ fn prepare(
             }
         }
         let key = key.expect("validated or generated archive key");
+        exported_keys.insert(*id, key.clone());
         let prefix = format!("agents/{key}");
         let ws = Path::new(&agent.workspace);
         let folder = format!("{prefix}/workspace");
@@ -386,6 +422,14 @@ fn prepare(
         if !once.is_empty() {
             entry["oneTimeRoutines"] = json!(once);
         }
+        if input.history
+            && let Some(history) =
+                super::history::export(&store.db(), id, &prefix, |name, value| {
+                    files.json_entry(name, value)
+                })?
+        {
+            entry["history"] = json!(history);
+        }
         agents.push(entry);
     }
     let shared = if input.files && files.tree(root, &root.join("Shared"), "shared", shared_path)? {
@@ -393,11 +437,16 @@ fn prepare(
     } else {
         None
     };
+    let settings = if input.settings {
+        super::settings::export(&store.db(), &exported_keys)?
+    } else {
+        Value::Null
+    };
     Ok((
         json!({
             "format": "openbot-instance-transfer", "version": VERSION,
             "source": { "appVersion": BUILD_VERSION, "exportedAt": crate::ob::iso(crate::store::now_ms()) },
-            "agents": agents, "settings": null, "shared": shared, "signedIn": [],
+            "agents": agents, "settings": settings, "shared": shared, "signedIn": [],
         }),
         files,
         warnings,
@@ -739,5 +788,151 @@ mod tests {
                 .contains("changed after preview")
         );
         assert_eq!(store.agents().len(), 1);
+    }
+
+    fn conversation_fixture(store: &Store) {
+        let db = store.db();
+        db.execute_batch(
+            "INSERT INTO messages(agent_id, role, author, content, created_at, ext_id, reply_to)
+             VALUES ('source','user','','First fixture message',1736010000000,'original-first',NULL),
+                    ('source','assistant','','Fixture reply',1736010060000,'original-second','original-first'),
+                    ('source','tool','','Tool details stay local',1736010120000,'original-tool',NULL);",
+        ).unwrap();
+    }
+
+    fn add_folders(store: &Store, assignment: &str) {
+        use crate::sidebar_layout::{self, Action, Layout};
+        let agents = vec![assignment.to_owned()];
+        let parent = sidebar_layout::apply(
+            &Layout::default(),
+            &Action::Create {
+                name: "Transfer Group".into(),
+                agent: None,
+                parent: None,
+            },
+            &agents,
+        )
+        .unwrap()
+        .unwrap();
+        let layout = sidebar_layout::apply(
+            &parent,
+            &Action::Create {
+                name: "Project Notes".into(),
+                agent: Some(assignment.into()),
+                parent: Some(parent.sections[0].id.clone()),
+            },
+            &agents,
+        )
+        .unwrap()
+        .unwrap();
+        sidebar_layout::save_in(&store.db(), &layout).unwrap();
+    }
+
+    #[test]
+    fn history_and_sidebar_roundtrip_restores_new_agents_and_preserves_existing_rows() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("source-data");
+        fs::create_dir(&root).unwrap();
+        let (source, mut request) = fixture(&root);
+        conversation_fixture(&source);
+        add_folders(&source, "source");
+        request["includeHistory"] = json!(true);
+        request["includeSettings"] = json!(true);
+        let path = temp.path().join("portable.zip");
+        Session::default()
+            .save(&source, &root, &request, || Some(path.clone()))
+            .unwrap();
+        let mut zip = zip::ZipArchive::new(File::open(&path).unwrap()).unwrap();
+        let mut contents = String::new();
+        zip.by_name(MANIFEST)
+            .unwrap()
+            .read_to_string(&mut contents)
+            .unwrap();
+        let manifest: Value = serde_json::from_str(&contents).unwrap();
+        assert_eq!(
+            manifest["agents"][0]["history"],
+            "agents/source/history/index.json"
+        );
+        assert_eq!(
+            manifest["settings"]["sidebarSections"][1]["parent"],
+            "Transfer Group"
+        );
+        assert_eq!(
+            manifest["settings"]["sidebarSections"][1]["agentKeys"],
+            json!(["source"])
+        );
+        let mut index_bytes = String::new();
+        zip.by_name("agents/source/history/index.json")
+            .unwrap()
+            .read_to_string(&mut index_bytes)
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&index_bytes).unwrap()["threads"][0]["parts"],
+            json!(["agents/source/history/chat-1-1.json"])
+        );
+        drop(zip);
+
+        let destination = temp.path().join("destination-data");
+        fs::create_dir(&destination).unwrap();
+        let (store, _) = fixture(&destination);
+        conversation_fixture(&store);
+        add_folders(&store, "source");
+        let untouched = crate::sidebar_layout::transfer_layout(&store.db()).unwrap();
+        let import = transfer::Session::default();
+        let preview = import.choose(&store, || Some(path.clone())).unwrap();
+        assert_eq!(preview["hasSettings"], true);
+        let input = json!({ "token":preview["token"], "keys":["source"], "includeSettings":true });
+        let (ids, _) = import.apply_fixture(&store, &destination, &input).unwrap();
+        let messages = store.messages(&ids[0], 10);
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0].content, "First fixture message");
+        assert_eq!(messages[0].created_at, 1_736_010_000_000);
+        assert_eq!(messages[1].reply_to, messages[0].ext_id);
+        assert_ne!(messages[0].ext_id.as_deref(), Some("original-first"));
+        assert_eq!(store.messages("source", 10).len(), 3);
+        let layout = crate::sidebar_layout::transfer_layout(&store.db()).unwrap();
+        assert_eq!(layout.sections, untouched.sections);
+        assert_eq!(layout.assigned("source"), untouched.assigned("source"));
+        assert_eq!(layout.assigned(&ids[0]), untouched.assigned("source"));
+        assert_eq!(
+            import.apply_fixture(&store, &destination, &input).unwrap(),
+            (ids, false)
+        );
+    }
+
+    #[test]
+    fn history_write_failure_rolls_back_and_can_retry_with_the_same_preview() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let (store, mut request) = fixture(root);
+        conversation_fixture(&store);
+        request["includeHistory"] = json!(true);
+        let path = root.join("retry.zip");
+        Session::default()
+            .save(&store, root, &request, || Some(path.clone()))
+            .unwrap();
+        let import = transfer::Session::default();
+        let preview = import.choose(&store, || Some(path)).unwrap();
+        let apply = json!({ "token":preview["token"], "keys":["source"], "includeSettings":false });
+        store.db().execute_batch(
+            "CREATE TRIGGER fail_history BEFORE INSERT ON messages WHEN NEW.agent_id <> 'source'
+             BEGIN SELECT RAISE(ABORT, 'synthetic write failure'); END;",
+        ).unwrap();
+        assert!(
+            import
+                .apply_fixture(&store, root, &apply)
+                .unwrap_err()
+                .contains("synthetic write failure")
+        );
+        assert_eq!(store.agents().len(), 1);
+        assert_eq!(store.messages("source", 10).len(), 3);
+        assert_eq!(fs::read_dir(root.join("Agents")).unwrap().count(), 1);
+        store
+            .db()
+            .execute_batch("DROP TRIGGER fail_history;")
+            .unwrap();
+        let (ids, fresh) = import.apply_fixture(&store, root, &apply).unwrap();
+        assert!(fresh);
+        assert_eq!(store.messages(&ids[0], 10).len(), 2);
     }
 }

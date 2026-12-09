@@ -58,8 +58,7 @@ impl<'a> Input<'a> {
             .ok_or("Invalid transfer agent selection.")?;
         if agents.is_empty() {
             return Err(
-                "Select at least one agent. Settings-only import is not available in OpenRust yet."
-                    .into(),
+                "Select at least one agent to restore its data and sidebar folders.".into(),
             );
         }
         Ok(Self {
@@ -110,6 +109,8 @@ pub(super) struct Receipt {
     pub(super) skipped: Vec<Value>,
     skipped_channels: Vec<Value>,
     pub(super) warnings: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sidebar: Option<Value>,
 }
 
 impl Receipt {
@@ -118,6 +119,11 @@ impl Receipt {
             backend
                 .ob
                 .event(json!({ "type": "agents-changed", "agents": backend.ob.agents() }));
+            if let Some(layout) = &self.sidebar {
+                backend
+                    .ob
+                    .event(json!({ "type": "sidebar-layout-changed", "layout": layout }));
+            }
             for channel in &self.channels {
                 backend.ob.event(json!({
                     "type": "channels-changed", "channelId": channel.id, "revision": channel.revision,
@@ -264,6 +270,8 @@ fn run_for(
                 kind,
             )?;
         }
+        let _layout = (kind == Kind::InstanceTransfer && input.settings)
+            .then(crate::sidebar_layout::lock_operations);
         let mut db = store.db();
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -287,7 +295,42 @@ fn run_for(
                     crate::routines::insert_in(&tx, &payload, now).map(|_| ())
                 },
             );
+            if kind == Kind::InstanceTransfer
+                && let Some(index) = source["history"].as_str()
+                && crate::instance_transfer::history::restore(
+                    &tx,
+                    &agent.id,
+                    key,
+                    index,
+                    |path, limit| archive.read(path, limit),
+                )?
+            {
+                warning(
+                    &mut receipt.warnings,
+                    format!(
+                        "{}: details outside the main text conversation were skipped.",
+                        agent.name
+                    ),
+                );
+            }
             imported.insert(*key, agent.id.as_str());
+        }
+        if kind == Kind::InstanceTransfer && input.settings {
+            match crate::instance_transfer::settings::plan_restore(
+                &tx,
+                &manifest["settings"],
+                &imported,
+            ) {
+                Ok(Some(layout)) => {
+                    crate::sidebar_layout::save_in(&tx, &layout).map_err(error)?;
+                    receipt.sidebar = Some(layout.to_json());
+                }
+                Ok(None) => {}
+                Err(error) => warning(
+                    &mut receipt.warnings,
+                    format!("Sidebar folders were skipped: {error}"),
+                ),
+            }
         }
         for channel in channels {
             let source = array(manifest.get("channels"))

@@ -1,6 +1,8 @@
 //! Local instance-transfer IPC and archive inventory.
 
 mod export;
+pub(crate) mod history;
+pub(crate) mod settings;
 
 use crate::ipc::Backend;
 use crate::skills::{MANAGED_FOLDERS, safe_file, symlink, transfer_skill_packs};
@@ -71,7 +73,7 @@ impl Session {
         Some(match channel {
             // coverage-partial: instance-transfer:summary — resumo local; faltam servidores remotos
             "instance-transfer:summary" => summary(&backend.store, server),
-            // coverage-partial: instance-transfer:export — ZIP local de agentes, arquivos, rotinas, memórias e habilidades; faltam histórico, canais, configurações e servidores remotos
+            // coverage-partial: instance-transfer:export — ZIP local inclui histórico de texto e pastas da barra lateral; faltam anexos, tarefas, canais, preferências e servidores remotos
             "instance-transfer:export" => local().and_then(|()| {
                 self.export
                     .save(&backend.store, &crate::paths::root(), payload, || {
@@ -88,7 +90,7 @@ impl Session {
             }),
             // coverage-partial: instance-transfer:discard — encerra a prévia local; falta descarte em servidor remoto
             "instance-transfer:discard" => local().and_then(|()| self.import.discard(payload)),
-            // coverage-partial: instance-transfer:apply — aplica ZIP local de agentes; faltam histórico, canais, instalação de habilidades, configurações e servidores remotos
+            // coverage-partial: instance-transfer:apply — restaura agentes, histórico de texto e pastas da barra lateral; faltam anexos, tarefas, canais, instalação de habilidades, preferências e servidores remotos
             "instance-transfer:apply" => local().and_then(|()| self.import.apply(backend, payload)),
             _ => return None,
         })

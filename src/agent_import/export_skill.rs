@@ -23,24 +23,33 @@ pub(super) fn dispatch(
     arg: &Value,
 ) -> Option<Result<Value, String>> {
     handle(channel, arg, crate::skills::library::root, || {
-        choose_path(backend)
+        choose_path(backend).map(|path| Destination {
+            path,
+            // The native Save dialog prompts when an existing file is chosen. Cancellation
+            // returns no path. A file that appears during our write still uses no-clobber.
+            replace_existing: true,
+        })
     })
+}
+
+struct Destination {
+    path: PathBuf,
+    replace_existing: bool,
 }
 
 fn handle(
     channel: &str,
     arg: &Value,
     library: impl FnOnce() -> PathBuf,
-    choose: impl FnOnce() -> Option<PathBuf>,
+    choose: impl FnOnce() -> Option<Destination>,
 ) -> Option<Result<Value, String>> {
     Some(match channel {
         "agent-import:read-skill" => document(arg).map(|text| json!(text)),
-        // coverage-partial: agent-import:save-skill — exporta o guia Markdown e preserva arquivos existentes; sem a opção de sobrescrever do upstream.
         "agent-import:save-skill" => document(arg).and_then(|text| {
             let Some(target) = choose() else {
                 return Ok(json!({ "saved": false }));
             };
-            save(&target, &library(), text)?;
+            save(&target.path, &library(), text, target.replace_existing)?;
             Ok(json!({ "saved": true }))
         }),
         _ => return None,
@@ -68,7 +77,7 @@ fn choose_path(backend: &Backend) -> Option<PathBuf> {
     dialog.save_file()
 }
 
-fn save(target: &Path, library: &Path, text: &str) -> Result<(), String> {
+fn save(target: &Path, library: &Path, text: &str, replace_existing: bool) -> Result<(), String> {
     if !target.is_absolute() || target.components().any(|part| part == Component::ParentDir) {
         return Err("Choose a full path for the Markdown file.".into());
     }
@@ -94,37 +103,88 @@ fn save(target: &Path, library: &Path, text: &str) -> Result<(), String> {
     }
     let target = parent.join(file_name);
     let bytes = text.as_bytes();
-    if existing_export(&target, bytes)? {
-        return Ok(());
-    }
+    let replaced = match existing_export(&target, bytes)? {
+        Existing::Same => return Ok(()),
+        Existing::Missing => None,
+        Existing::Different(metadata) if replace_existing && !metadata.permissions().readonly() => {
+            Some(metadata)
+        }
+        Existing::Different(_) => {
+            return Err(
+                "The destination already contains different content. Choose another file name."
+                    .into(),
+            );
+        }
+    };
     let mut candidate = tempfile::NamedTempFile::new_in(&parent).map_err(save_error)?;
     candidate.write_all(bytes).map_err(save_error)?;
+    if let Some(metadata) = &replaced {
+        candidate
+            .as_file()
+            .set_permissions(metadata.permissions())
+            .map_err(save_error)?;
+    }
     candidate.as_file().sync_all().map_err(save_error)?;
+    if let Some(original) = replaced {
+        return match existing_export(&target, bytes)? {
+            Existing::Same => Ok(()),
+            Existing::Different(current) if same_file_state(&original, &current) => candidate
+                .persist(&target)
+                .map(|_| ())
+                .map_err(|error| save_error(error.error)),
+            _ => Err("The destination changed after it was selected. Choose it again.".into()),
+        };
+    }
     match candidate.persist_noclobber(&target) {
         Ok(_) => Ok(()),
         Err(error) if error.error.kind() == ErrorKind::AlreadyExists => {
-            if existing_export(&target, bytes)? {
+            if matches!(existing_export(&target, bytes)?, Existing::Same) {
                 return Ok(());
             }
-            Err(save_error(error.error))
+            Err(
+                "The destination already contains different content. Choose another file name."
+                    .into(),
+            )
         }
         Err(error) => Err(save_error(error.error)),
     }
 }
 
-fn existing_export(target: &Path, bytes: &[u8]) -> Result<bool, String> {
+enum Existing {
+    Missing,
+    Same,
+    Different(fs::Metadata),
+}
+
+fn same_file_state(original: &fs::Metadata, current: &fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if (original.dev(), original.ino()) != (current.dev(), current.ino()) {
+            return false;
+        }
+    }
+    original.len() == current.len()
+        && original
+            .modified()
+            .ok()
+            .is_some_and(|time| current.modified().ok() == Some(time))
+        && original.created().ok() == current.created().ok()
+        && !current.permissions().readonly()
+}
+
+fn existing_export(target: &Path, bytes: &[u8]) -> Result<Existing, String> {
     let metadata = match fs::symlink_metadata(target) {
         Ok(metadata) => metadata,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Existing::Missing),
         Err(error) => return Err(save_error(error)),
     };
     if !metadata.is_file() || crate::skills::is_package_symlink(&metadata) {
         return Err("Choose a regular file for the Markdown export.".into());
     }
 
-    let conflict = "The destination already contains different content. Choose another file name.";
     if metadata.len() != bytes.len() as u64 {
-        return Err(conflict.into());
+        return Ok(Existing::Different(metadata));
     }
     let mut options = OpenOptions::new();
     options.read(true);
@@ -144,9 +204,9 @@ fn existing_export(target: &Path, bytes: &[u8]) -> Result<bool, String> {
         .read_to_end(&mut existing)
         .map_err(save_error)?;
     if existing == bytes {
-        Ok(true)
+        Ok(Existing::Same)
     } else {
-        Err(conflict.into())
+        Ok(Existing::Different(metadata))
     }
 }
 
@@ -158,6 +218,13 @@ fn save_error(error: std::io::Error) -> String {
 mod tests {
     use super::*;
     use crate::store::Store;
+
+    fn picked(path: PathBuf, replace_existing: bool) -> Option<Destination> {
+        Some(Destination {
+            path,
+            replace_existing,
+        })
+    }
 
     #[test]
     fn export_skill_accepts_only_the_two_unscoped_source_ids() {
@@ -228,7 +295,7 @@ mod tests {
                 "agent-import:save-skill",
                 &arg,
                 || library.clone(),
-                || Some(picked.clone()),
+                || self::picked(picked.clone(), false),
             )
             .unwrap()
             .unwrap()
@@ -256,7 +323,7 @@ mod tests {
                 "agent-import:save-skill",
                 source,
                 || library.clone(),
-                || Some(picked.clone()),
+                || self::picked(picked.clone(), false),
             )
             .unwrap()
             .unwrap_err();
@@ -269,7 +336,7 @@ mod tests {
                 "agent-import:save-skill",
                 &arg,
                 || library.clone(),
-                || Some(protected),
+                || self::picked(protected, true),
             )
             .unwrap()
             .unwrap_err();
@@ -307,7 +374,7 @@ mod tests {
                     let (start, target, library) = (&start, &target, &library);
                     scope.spawn(move || {
                         start.wait();
-                        (text, save(target, library, text))
+                        (text, save(target, library, text, false))
                     })
                 })
                 .collect();
@@ -338,7 +405,7 @@ mod tests {
             root.join("SKILL.md:stream"),
             root.join("NUL.md"),
         ] {
-            assert!(save(&issue, &library, GROK).is_err(), "{issue:?}");
+            assert!(save(&issue, &library, GROK, true).is_err(), "{issue:?}");
         }
         assert_eq!(fs::read_dir(root).unwrap().count(), 1);
     }
@@ -354,11 +421,52 @@ mod tests {
         fs::write(&keep, "fixture").unwrap();
         let file_alias = root.join("alias.md");
         std::os::unix::fs::symlink(&keep, &file_alias).unwrap();
-        assert!(save(&file_alias, &library, GROK).is_err());
+        assert!(save(&file_alias, &library, GROK, true).is_err());
         assert_eq!(fs::read_to_string(&keep).unwrap(), "fixture");
         let folder_alias = root.join("alias");
         std::os::unix::fs::symlink(&library, &folder_alias).unwrap();
-        assert!(save(&folder_alias.join("SKILL.md"), &library, GROK).is_err());
+        assert!(save(&folder_alias.join("SKILL.md"), &library, GROK, true).is_err());
         assert_eq!(fs::read_dir(library).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn confirmed_save_replaces_a_regular_file_and_cancel_keeps_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let target = temp.path().join("SKILL.md");
+        let library = || temp.path().join("unused");
+        fs::write(&target, b"original").unwrap();
+        let arg = json!("grok-bot");
+        let call =
+            |selection| handle("agent-import:save-skill", &arg, library, || selection).unwrap();
+        assert_eq!(call(None).unwrap(), json!({"saved": false}));
+        assert_eq!(fs::read(&target).unwrap(), b"original");
+        assert!(call(picked(target.clone(), false)).is_err());
+        assert_eq!(
+            call(picked(target.clone(), true)).unwrap(),
+            json!({"saved": true})
+        );
+        assert_eq!(fs::read(&target).unwrap(), GROK.as_bytes());
+        assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 1);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn sharing_violation_preserves_original_and_allows_retry() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let target = temp.path().join("SKILL.md");
+        let library = temp.path().join("unused");
+        fs::write(&target, b"original").unwrap();
+        let lock = OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&target)
+            .unwrap();
+        assert!(save(&target, &library, GROK, true).is_err());
+        assert_eq!(fs::read(&target).unwrap(), b"original");
+        assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 1);
+        drop(lock);
+        save(&target, &library, GROK, true).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), GROK.as_bytes());
     }
 }
