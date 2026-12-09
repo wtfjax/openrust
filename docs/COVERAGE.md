@@ -214,8 +214,8 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `provider-admin:save-custom-provider` · parcial: endpoint HTTP local; administração remota e configuração gerenciada de CLI ainda faltam.
 - `provider-admin:update-custom-provider` · parcial: endpoint HTTP local; administração remota e migração automática de agentes ainda faltam.
 - `provider-admin:delete-custom-provider` · parcial: remoção local de endpoint sem uso; administração remota e migração automática ainda faltam.
-- `provider-admin:provider-use`
-- `provider-admin:set-provider-use`
+- `provider-admin:provider-use` · parcial: consulta quais provedores estão desligados no servidor local.
+- `provider-admin:set-provider-use` · parcial: altera o uso de provedores nativos do servidor local.
 
 ### agent
 
