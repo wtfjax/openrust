@@ -577,7 +577,7 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 
 ### instance-transfer
 
-- `instance-transfer:summary`
+- `instance-transfer:summary` · parcial: resumo local; faltam servidores remotos
 - `instance-transfer:export`
 - `instance-transfer:show-export`
 - `instance-transfer:choose`

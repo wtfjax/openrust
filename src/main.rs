@@ -56,6 +56,7 @@ mod host_identity;
 mod host_settings;
 mod idle_restart;
 mod installed_cli;
+mod instance_transfer;
 mod ipc;
 mod js;
 #[cfg(windows)]

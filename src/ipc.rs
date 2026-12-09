@@ -230,6 +230,10 @@ impl Backend {
         if let Some(result) = crate::maintenance::handle(self, channel) {
             return result;
         }
+        // coverage-partial: instance-transfer:summary — resumo local; faltam servidores remotos
+        if channel == "instance-transfer:summary" {
+            return crate::instance_transfer::summary(&self.store, server);
+        }
         if let Some(result) = crate::agent_side_requests::handle(self, channel, &payload, server) {
             return result;
         }
