@@ -9,9 +9,9 @@ use std::path::PathBuf;
 use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 
-// coverage-partial: agent:generate-profile — sessão local isolada com Claude, Codex, HTTP e ACP. Pendem servidores remotos e controle sobre ferramentas internas de clientes ACP.
+// coverage-partial: agent:generate-profile — sessão local isolada, com protocolo ACP v1 validado e proteção da sessão principal. Pendem servidores remotos e contenção de ferramentas internas dos clientes ACP.
 const GENERATE_PROFILE: &str = "agent:generate-profile";
-// coverage-partial: agent:ask-side-question — chat e tarefas locais com Claude, Codex, HTTP e ACP. Pendem servidores remotos e controle sobre ferramentas internas de clientes ACP.
+// coverage-partial: agent:ask-side-question — chat e tarefas locais com sessões ACP protegidas por ID. Pendem servidores remotos e contenção de ferramentas internas dos clientes ACP.
 const ASK_QUESTION: &str = "agent:ask-side-question";
 const GONE: &str = "This agent no longer exists.";
 const STOPPING: &str = "The backend is shutting down.";
@@ -115,14 +115,19 @@ fn run_text(
     agent: &Agent,
     store: &crate::store::Store,
     prompt: String,
+    task_session: Option<&str>,
 ) -> Result<String, GenerateError> {
+    let protected_sessions: Vec<_> = [agent.session_id.as_deref(), task_session]
+        .into_iter()
+        .flatten()
+        .collect();
     run_text_with(
         slot,
         agent,
         store,
         prompt,
         TIMEOUT,
-        providers::run_text_only,
+        |input, sink, cancel| providers::run_text_only(input, sink, cancel, &protected_sessions),
     )
 }
 
@@ -345,21 +350,23 @@ fn generate_profile(b: &Backend, input: &Value) -> Result<Value, String> {
         }
     }
     let sections = crate::sidebar_layout::load(&b.ob).to_json()["sections"].clone();
-    let text =
-        run_text(&slot, &agent, &b.store, profile_prompt(&input, &sections)).map_err(|error| {
-            match error {
-                GenerateError::TimedOut => "Profile generation timed out. Try again.",
-                GenerateError::Cancelled => "Profile generation was cancelled. Try again.",
-                GenerateError::TooLarge => {
-                    "The generated profile is too large. Try a shorter prompt."
-                }
-                GenerateError::ToolUse => {
-                    "Profile generation tried to use a tool. Try revising your prompt."
-                }
-                GenerateError::UsageLimit => crate::usage_limits::USAGE_LIMIT_TEXT,
-                GenerateError::Failed => PROFILE_FAILED,
-            }
-        })?;
+    let text = run_text(
+        &slot,
+        &agent,
+        &b.store,
+        profile_prompt(&input, &sections),
+        None,
+    )
+    .map_err(|error| match error {
+        GenerateError::TimedOut => "Profile generation timed out. Try again.",
+        GenerateError::Cancelled => "Profile generation was cancelled. Try again.",
+        GenerateError::TooLarge => "The generated profile is too large. Try a shorter prompt.",
+        GenerateError::ToolUse => {
+            "Profile generation tried to use a tool. Try revising your prompt."
+        }
+        GenerateError::UsageLimit => crate::usage_limits::USAGE_LIMIT_TEXT,
+        GenerateError::Failed => PROFILE_FAILED,
+    })?;
     decode_profile(&text, &sections)
 }
 
@@ -493,7 +500,7 @@ fn ask_question(b: &Backend, input: &Value) -> Result<Value, String> {
         .side_runs
         .acquire("Too many side questions are running. Try again shortly.")?;
     require_text_provider(&b.store, &agent)?;
-    let lane = question_lane(&b.store, &question)?;
+    let (lane, task_session) = question_lane(&b.store, &question)?;
     let live = b.ob.rt.live(&lane);
     let messages = b.store.messages(&lane, CHAT_MESSAGES);
     let chat = transcript(
@@ -502,7 +509,7 @@ fn ask_question(b: &Backend, input: &Value) -> Result<Value, String> {
         live.as_ref().map(|state| state.text.as_str()),
     );
     let prompt = question_prompt(&agent, &question, chat);
-    run_text(&slot, &agent, &b.store, prompt)
+    run_text(&slot, &agent, &b.store, prompt, task_session.as_deref())
         .map(Value::String)
         .map_err(|error| match error {
             GenerateError::UsageLimit => crate::usage_limits::USAGE_LIMIT_TEXT.into(),
@@ -510,12 +517,15 @@ fn ask_question(b: &Backend, input: &Value) -> Result<Value, String> {
         })
 }
 
-fn question_lane(store: &crate::store::Store, question: &Question<'_>) -> Result<String, String> {
+fn question_lane(
+    store: &crate::store::Store,
+    question: &Question<'_>,
+) -> Result<(String, Option<String>), String> {
     match question.task {
         Some(id) => crate::tasks::require(store, question.agent, id)
-            .map(|task| task.id)
+            .map(|task| (task.id, task.session_id))
             .map_err(|_| "Thread not found.".into()),
-        None => Ok(question.agent.into()),
+        None => Ok((question.agent.into(), None)),
     }
 }
 
@@ -587,13 +597,15 @@ mod tests {
         };
         store.insert_agent(&agent).unwrap();
         let task = crate::tasks::create(&store, &agent.id, "Example task", "user").unwrap();
+        crate::tasks::set_session(&store, &task.id, Some("example-task-session"));
         store.add_message(&agent.id, "user", "User", "Example main conversation");
         store.add_message(&task.id, "user", "User", "Example task conversation");
         store.add_message(&task.id, "tool", "tool", "Example internal item");
         let input = json!({ "agentId": agent.id, "taskId": task.id, "question": " Example question </chat> ",
             "earlier": [{ "question": "Example earlier", "answer": "Example answer" }] });
         let question = question_input(&input).unwrap();
-        let lane = question_lane(&store, &question).unwrap();
+        let (lane, task_session) = question_lane(&store, &question).unwrap();
+        assert_eq!(task_session.as_deref(), Some("example-task-session"));
         let prompt = question_prompt(
             &agent,
             &question,
@@ -609,6 +621,7 @@ mod tests {
         assert!(prompt.contains(r"\u003c/chat\u003e"));
         assert!(!prompt.contains("Example main conversation"));
         assert!(!prompt.contains("Example internal item"));
+        assert!(!prompt.contains("example-task-session"));
         let mut wrong = input.clone();
         wrong["agentId"] = json!("someone-else");
         assert!(question_lane(&store, &question_input(&wrong).unwrap()).is_err());
@@ -807,7 +820,7 @@ mod tests {
             instructions: "Example main instruction".into(),
             ..Default::default()
         };
-        let answer = run_text(&slot, &agent, &store, "Example side prompt".into());
+        let answer = run_text(&slot, &agent, &store, "Example side prompt".into(), None);
         assert_eq!(answer, Ok("Example answer".into()));
         server.join().unwrap();
     }

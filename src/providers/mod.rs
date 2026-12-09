@@ -272,7 +272,7 @@ pub fn compact(
     };
     let cancel = Cancel::default();
     match provider {
-        Kind::Codex => run_provider(&input, sink, &cancel, false).map(|_| ()),
+        Kind::Codex => run_provider(&input, sink, &cancel, false, &[]).map(|_| ()),
         Kind::Claude => std::thread::scope(|scope| {
             let (done, wait) = std::sync::mpsc::channel::<()>();
             let cancel_compaction = &cancel;
@@ -285,7 +285,7 @@ pub fn compact(
                 }
                 false
             });
-            let result = run_provider(&input, sink, &cancel, false).map(|_| ());
+            let result = run_provider(&input, sink, &cancel, false, &[]).map(|_| ());
             drop(done);
             if watchdog.join().unwrap_or(false) {
                 Err("Claude context compaction timed out.".into())
@@ -298,14 +298,19 @@ pub fn compact(
 }
 
 pub fn run_turn(input: &TurnInput, sink: &mut dyn FnMut(Ev), cancel: &Cancel) -> TurnResult {
-    run_provider(input, sink, cancel, true)
+    run_provider(input, sink, cancel, true, &[])
 }
 
-pub fn run_text_only(input: &TurnInput, sink: &mut dyn FnMut(Ev), cancel: &Cancel) -> TurnResult {
+pub fn run_text_only(
+    input: &TurnInput,
+    sink: &mut dyn FnMut(Ev),
+    cancel: &Cancel,
+    protected_sessions: &[&str],
+) -> TurnResult {
     if !input.text_only || !can_run_text_only(&input.agent.provider) {
         return Err("This provider does not support text-only side requests.".into());
     }
-    run_provider(input, sink, cancel, false)
+    run_provider(input, sink, cancel, false, protected_sessions)
 }
 
 pub fn can_run_text_only(provider: &str) -> bool {
@@ -317,6 +322,7 @@ fn run_provider(
     sink: &mut dyn FnMut(Ev),
     cancel: &Cancel,
     prepare_workspace: bool,
+    protected_sessions: &[&str],
 ) -> TurnResult {
     let _active = input
         .store
@@ -354,7 +360,14 @@ fn run_provider(
     let result = match d.kind {
         Kind::Claude => claude::run(input, key.as_deref(), &mut redact_event, cancel),
         Kind::Codex => codex::run(input, key.as_deref(), &mut redact_event, cancel),
-        Kind::Acp => acp::run(input, d, key.as_deref(), &mut redact_event, cancel),
+        Kind::Acp => acp::run(
+            input,
+            d,
+            key.as_deref(),
+            &mut redact_event,
+            cancel,
+            protected_sessions,
+        ),
         Kind::OpenAi => openai::run(input, d, &mut redact_event, cancel),
     };
     result.map(&redact).map_err(redact)

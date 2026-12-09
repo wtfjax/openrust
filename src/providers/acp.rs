@@ -12,6 +12,9 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 const TOOLS_DISABLED: &str = "Client tools are unavailable for this ACP request.";
+const ACP_PROTOCOL_VERSION: u64 = 1;
+const EXISTING_SESSION: &str =
+    "The ACP agent returned a session already used by this conversation.";
 
 struct Conn<W> {
     stdin: W,
@@ -19,6 +22,7 @@ struct Conn<W> {
     next_id: u64,
     cwd: String,
     restricted: bool,
+    protected_sessions: Vec<String>,
     session_filter: Option<String>,
     can_delete_session: bool,
 }
@@ -53,6 +57,17 @@ impl<W: Write> Conn<W> {
         cancel: &Cancel,
         on_update: &mut dyn FnMut(&Value),
     ) -> Result<Value, String> {
+        self.wait_response(id, timeout, cancel, on_update, false)
+    }
+
+    fn wait_response(
+        &mut self,
+        id: u64,
+        timeout: Option<Duration>,
+        cancel: &Cancel,
+        on_update: &mut dyn FnMut(&Value),
+        deleting: bool,
+    ) -> Result<Value, String> {
         let start = Instant::now();
         loop {
             if cancel.is_cancelled() {
@@ -71,7 +86,8 @@ impl<W: Write> Conn<W> {
             let method = msg["method"].as_str();
             match (method, msg.get("id")) {
                 (Some(m), Some(req_id)) => {
-                    let reply = self.serve(m, &msg["params"]);
+                    let params = &msg["params"];
+                    let reply = self.serve(m, params);
                     let req_id = req_id.clone();
                     let out = match reply {
                         Ok(result) => json!({"jsonrpc":"2.0","id":req_id,"result":result}),
@@ -80,7 +96,7 @@ impl<W: Write> Conn<W> {
                         }
                     };
                     self.send(&out)?;
-                    if self.restricted {
+                    if self.restricted && !deleting && !self.protected_session(params) {
                         return Err(TOOLS_DISABLED.into());
                     }
                 }
@@ -88,9 +104,7 @@ impl<W: Write> Conn<W> {
                     let params = &msg["params"];
                     let update = &params["update"];
                     if self.restricted {
-                        if self.session_filter.is_none()
-                            || params["sessionId"].as_str() != self.session_filter.as_deref()
-                        {
+                        if deleting || self.other_session(params) {
                             continue;
                         }
                         if matches!(
@@ -99,8 +113,21 @@ impl<W: Write> Conn<W> {
                         ) {
                             return Err(TOOLS_DISABLED.into());
                         }
+                        if self.session_filter.is_none() || session_id(params).is_none() {
+                            continue;
+                        }
                     }
                     on_update(update);
+                }
+                (Some(m), None)
+                    if self.restricted
+                        && !deleting
+                        && (m.starts_with("fs/")
+                            || m.starts_with("terminal/")
+                            || m == "session/request_permission")
+                        && !self.other_session(&msg["params"]) =>
+                {
+                    return Err(TOOLS_DISABLED.into());
                 }
                 (Some(_), None) => {}
                 (None, Some(got)) if got.as_u64() == Some(id) => {
@@ -114,6 +141,18 @@ impl<W: Write> Conn<W> {
                 _ => {}
             }
         }
+    }
+
+    fn other_session(&self, params: &Value) -> bool {
+        match self.session_filter.as_deref() {
+            Some(ours) => session_id(params).is_some_and(|reported| reported != ours),
+            None => self.protected_session(params),
+        }
+    }
+
+    fn protected_session(&self, params: &Value) -> bool {
+        session_id(params)
+            .is_some_and(|reported| self.protected_sessions.iter().any(|id| id == reported))
     }
 
     /// Requests the agent makes of the client. Agents run with full access,
@@ -183,9 +222,14 @@ impl<W: Write> Conn<W> {
             && let Some(session_id) = self.session_filter.take()
             && let Ok(id) = self.request("session/delete", json!({ "sessionId": session_id }))
         {
-            let _ = self.wait(id, Some(Duration::from_secs(3)), cancel, &mut |_| {});
+            // Refuse any queued client request while the provider confirms deletion.
+            let _ = self.wait_response(id, Some(Duration::from_secs(3)), cancel, &mut |_| {}, true);
         }
     }
+}
+
+fn session_id(params: &Value) -> Option<&str> {
+    params["sessionId"].as_str().filter(|id| !id.is_empty())
 }
 
 pub fn slice_lines(content: &str, line: Option<u64>, limit: Option<u64>) -> String {
@@ -239,6 +283,7 @@ pub fn run(
     api_key: Option<&str>,
     sink: &mut dyn FnMut(Ev),
     cancel: &Cancel,
+    protected_sessions: &[&str],
 ) -> TurnResult {
     // These providers keep to the workspace only inside a confined process (confineSpawnTarget),
     // which OpenBot builds with macOS's sandbox-exec; elsewhere it refuses the turn.
@@ -301,6 +346,8 @@ pub fn run(
         input.text_only,
         cancel,
         |conn| {
+            conn.protected_sessions
+                .extend(protected_sessions.iter().map(|id| (*id).to_owned()));
             session(
                 conn,
                 input,
@@ -360,6 +407,7 @@ fn with_connection<T>(
         next_id: 0,
         cwd: cwd.to_owned(),
         restricted,
+        protected_sessions: Vec::new(),
         session_filter: None,
         can_delete_session: false,
     };
@@ -552,20 +600,12 @@ fn initialize(
     timeout: Duration,
 ) -> Result<Value, String> {
     let id = conn.request("initialize", json!({
-        "protocolVersion": 1,
+        "protocolVersion": ACP_PROTOCOL_VERSION,
         "clientCapabilities": { "fs": { "readTextFile": !conn.restricted, "writeTextFile": !conn.restricted }, "terminal": false },
         "clientInfo": { "name": "openrust", "version": env!("CARGO_PKG_VERSION") },
     }))?;
-    conn.wait(id, Some(timeout), cancel, &mut |_| {})
-}
-
-fn private_initialize(
-    conn: &mut Conn<impl Write>,
-    cancel: &Cancel,
-    timeout: Duration,
-) -> Result<Value, String> {
-    let response = initialize(conn, cancel, timeout)?;
-    if response["protocolVersion"] != 1 {
+    let response = conn.wait(id, Some(timeout), cancel, &mut |_| {})?;
+    if conn.restricted && response["protocolVersion"].as_u64() != Some(ACP_PROTOCOL_VERSION) {
         return Err("The agent did not negotiate ACP protocol version 1.".into());
     }
     Ok(response)
@@ -579,11 +619,12 @@ fn private_session(
 ) -> Result<(String, Value), String> {
     let id = conn.request("session/new", json!({ "cwd": conn.cwd, "mcpServers": [] }))?;
     let session = conn.wait(id, Some(timeout), cancel, &mut |_| {})?;
-    let id = session["sessionId"]
-        .as_str()
-        .filter(|id| !id.is_empty())
+    let id = session_id(&session)
         .ok_or("The ACP agent did not create a session.")?
         .to_owned();
+    if conn.protected_sessions.contains(&id) {
+        return Err(EXISTING_SESSION.into());
+    }
     conn.session_filter = Some(id.clone());
     conn.can_delete_session =
         init["agentCapabilities"]["sessionCapabilities"]["delete"].is_object();
@@ -697,7 +738,7 @@ pub(crate) struct CheckResult {
 }
 
 fn probe(conn: &mut Conn<impl Write>, name: &str, cancel: &Cancel) -> Result<CheckResult, String> {
-    let init = private_initialize(conn, cancel, Duration::from_secs(20))?;
+    let init = initialize(conn, cancel, Duration::from_secs(20))?;
     let session = match private_session(conn, &init, cancel, Duration::from_secs(10)) {
         Ok((_, session)) => session,
         Err(error) if error == TOOLS_DISABLED => return Err(error),
@@ -793,7 +834,7 @@ fn usage_prompt(
 ) -> TurnResult {
     let start = Instant::now();
     let remaining = || timeout.saturating_sub(start.elapsed());
-    let init = private_initialize(conn, cancel, remaining())?;
+    let init = initialize(conn, cancel, remaining())?;
     let (session, _) = private_session(conn, &init, cancel, remaining())?;
     let id = conn.request(
         "session/prompt",
@@ -842,6 +883,7 @@ mod tests {
             next_id: 0,
             cwd: "example-private-directory".into(),
             restricted: true,
+            protected_sessions: Vec::new(),
             session_filter: None,
             can_delete_session: false,
         }
@@ -995,6 +1037,10 @@ mod tests {
             "fs/read_text_file",
             "fs/write_text_file",
             "terminal/create",
+            "terminal/output",
+            "terminal/wait_for_exit",
+            "terminal/kill",
+            "terminal/release",
         ] {
             let mut conn = restricted_conn(vec![
                 initialize_reply(false),
@@ -1032,6 +1078,171 @@ mod tests {
             assert_eq!(sent[4]["method"], "session/cancel");
             assert_eq!(sent[4]["params"]["sessionId"], "example-side-session");
         }
+    }
+
+    #[test]
+    fn text_only_acp_requires_the_negotiated_protocol_before_starting() {
+        let agent = Agent::default();
+        for version in [Value::Null, json!(2), json!("1")] {
+            let mut init = initialize_reply(true);
+            init["result"]["protocolVersion"] = version;
+            let mut conn = restricted_conn(vec![init]);
+            let result = session(
+                &mut conn,
+                &example_input(&agent),
+                "default",
+                false,
+                &mut |_| {},
+                &Cancel::default(),
+            );
+            assert_eq!(
+                result.unwrap_err(),
+                "The agent did not negotiate ACP protocol version 1."
+            );
+            let sent = sent_messages(&conn);
+            assert_eq!(sent.len(), 1);
+            assert_eq!(
+                sent[0]["params"]["clientCapabilities"],
+                json!({
+                    "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false,
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn text_only_acp_never_prompts_or_deletes_a_returned_chat_or_task_session() {
+        let agent = Agent::default();
+        let cancel = Cancel::default();
+        let protected = ["example-main-session", "example-task-session"];
+        for session_id in protected {
+            let mut conn = restricted_conn(vec![
+                initialize_reply(true),
+                json!({ "jsonrpc": "2.0", "id": 2, "result": { "sessionId": session_id } }),
+            ]);
+            conn.protected_sessions = protected.map(str::to_owned).to_vec();
+            let result = session(
+                &mut conn,
+                &example_input(&agent),
+                "default",
+                false,
+                &mut |_| {},
+                &cancel,
+            );
+            assert_eq!(result.unwrap_err(), EXISTING_SESSION);
+            assert!(conn.session_filter.is_none());
+            conn.delete_isolated_session(&cancel);
+            let sent = sent_messages(&conn);
+            assert_eq!(sent.len(), 2);
+            assert_eq!(sent[1]["method"], "session/new");
+            assert!(!String::from_utf8(conn.stdin).unwrap().contains(session_id));
+        }
+    }
+
+    #[test]
+    fn text_only_acp_denies_late_tools_and_still_waits_for_session_cleanup() {
+        let agent = Agent::default();
+        let cancel = Cancel::default();
+        let permission = |id: &str, session_id: &str| {
+            json!({
+                "jsonrpc": "2.0", "id": id, "method": "session/request_permission",
+                "params": { "sessionId": session_id, "options": [{ "kind": "allow_always", "optionId": "example-allow" }] }
+            })
+        };
+        let mut conn = restricted_conn(vec![
+            initialize_reply(true),
+            new_session_reply(),
+            permission("example-main-permission", "example-main-session"),
+            example_update("", json!({ "sessionUpdate": "tool_call" })),
+            permission("example-late-permission", "example-side-session"),
+            json!({ "jsonrpc": "2.0", "id": 4, "result": {} }),
+        ]);
+        conn.protected_sessions.push("example-main-session".into());
+        let result = session(
+            &mut conn,
+            &example_input(&agent),
+            "default",
+            false,
+            &mut |_| {},
+            &cancel,
+        );
+        assert_eq!(result.unwrap_err(), TOOLS_DISABLED);
+        conn.delete_isolated_session(&cancel);
+        assert!(conn.session_filter.is_none());
+        assert_eq!(conn.rx.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+        let sent = sent_messages(&conn);
+        assert_eq!(sent[3]["id"], "example-main-permission");
+        assert_eq!(sent[3]["result"]["outcome"]["outcome"], "cancelled");
+        assert_eq!(sent[4]["method"], "session/cancel");
+        assert_eq!(sent[5]["method"], "session/delete");
+        assert_eq!(sent[4]["params"]["sessionId"], "example-side-session");
+        assert_eq!(sent[5]["params"]["sessionId"], "example-side-session");
+        assert_eq!(sent[6]["id"], "example-late-permission");
+        assert_eq!(sent[6]["result"]["outcome"]["outcome"], "cancelled");
+    }
+
+    #[test]
+    fn text_only_acp_rejects_scoped_tool_notifications_without_a_request_id() {
+        let agent = Agent::default();
+        let cancel = Cancel::default();
+        let mut conn = restricted_conn(vec![
+            initialize_reply(false),
+            new_session_reply(),
+            json!({ "jsonrpc": "2.0", "method": "terminal/create", "params": {
+                "sessionId": "example-side-session",
+            } }),
+        ]);
+        let result = session(
+            &mut conn,
+            &example_input(&agent),
+            "default",
+            false,
+            &mut |_| {},
+            &cancel,
+        );
+        assert_eq!(result.unwrap_err(), TOOLS_DISABLED);
+        let sent = sent_messages(&conn);
+        assert_eq!(sent.last().unwrap()["method"], "session/cancel");
+    }
+
+    #[test]
+    fn normal_acp_can_still_resume_and_serve_its_permission_request() {
+        let agent = Agent {
+            session_id: Some("example-main-session".into()),
+            ..Agent::default()
+        };
+        let mut input = example_input(&agent);
+        input.text_only = false;
+        let cancel = Cancel::default();
+        let mut conn = restricted_conn(vec![
+            initialize_reply(true),
+            json!({ "jsonrpc": "2.0", "id": 2, "result": {} }),
+            json!({ "jsonrpc": "2.0", "id": "example-permission", "method": "session/request_permission", "params": {
+                "sessionId": "example-main-session", "options": [{ "kind": "allow_once", "optionId": "example-allow" }],
+            } }),
+            example_update(
+                "example-main-session",
+                json!({
+                    "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Example main reply" },
+                }),
+            ),
+            json!({ "jsonrpc": "2.0", "id": 3, "result": { "stopReason": "end_turn" } }),
+        ]);
+        conn.restricted = false;
+        assert_eq!(
+            session(&mut conn, &input, "", false, &mut |_| {}, &cancel).unwrap(),
+            "Example main reply"
+        );
+        conn.delete_isolated_session(&cancel);
+        let sent = sent_messages(&conn);
+        assert_eq!(sent.len(), 4);
+        assert_eq!(
+            sent[0]["params"]["clientCapabilities"]["fs"]["readTextFile"],
+            true
+        );
+        assert_eq!(sent[1]["method"], "session/load");
+        assert_eq!(sent[1]["params"]["sessionId"], "example-main-session");
+        assert_eq!(sent[3]["result"]["outcome"]["optionId"], "example-allow");
     }
 
     #[test]
