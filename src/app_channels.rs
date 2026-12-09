@@ -17,9 +17,10 @@ pub fn handle(
     }
     let local = |id: &Value| id.as_str() == Some(crate::ob::LOCAL_SERVER);
     let runtime_scope_allowed = match channel {
-        "provider-admin:get-runtimes" | "provider-admin:check-runtime-updates" => {
-            server.is_some_and(local)
-        }
+        "provider-admin:get-runtimes"
+        | "provider-admin:check-runtime-updates"
+        | "provider-admin:download-runtime"
+        | "provider-admin:cancel-runtime" => server.is_some_and(local),
         _ if channel.starts_with("provider-runtimes:") => server.is_none_or(local),
         _ => true,
     };
@@ -78,14 +79,18 @@ pub fn handle(
             .provider_runtimes
             .check(|snapshot| b.ob.emit_channel("provider-runtimes:event", snapshot)),
         // coverage-partial: provider-runtimes:download — guarda o arquivo verificado do Codex no Windows x64.
-        "provider-runtimes:download" => {
+        // coverage-partial: provider-admin:download-runtime — armazena o arquivo verificado do Codex no servidor local Windows x64, sem instalar.
+        "provider-runtimes:download" | "provider-admin:download-runtime" => {
             let ob = b.ob.clone();
             b.provider_runtimes.download(p, move |snapshot| {
                 ob.emit_channel("provider-runtimes:event", snapshot)
             })
         }
         // coverage-partial: provider-runtimes:cancel — cancela e limpa a transferência do Codex no Windows x64.
-        "provider-runtimes:cancel" => b.provider_runtimes.cancel(p),
+        // coverage-partial: provider-admin:cancel-runtime — cancela apenas a transferência local do arquivo do Codex no Windows x64.
+        "provider-runtimes:cancel" | "provider-admin:cancel-runtime" => {
+            b.provider_runtimes.cancel(p)
+        }
         // coverage-partial: provider-runtimes:remove-download — operação indisponível, sem simulação pelo renderer.
         "provider-runtimes:remove-download" => {
             Err("This OpenRust build does not manage provider runtime installations.".into())
