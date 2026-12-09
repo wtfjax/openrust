@@ -9,6 +9,8 @@
 //! its drafts into `Shared/Transfers/<message>/` with OpenBot's transfer manifest, where the
 //! agent reads them. Drafts last until OpenRust closes, as in OpenBot.
 
+mod download;
+
 use crate::ipc::Backend;
 use crate::store::Store;
 use crate::workspace_files::{self as files, FILE_BYTES};
@@ -449,6 +451,14 @@ fn owned_file(root: &Path, id: &str, name: &str) -> Option<PathBuf> {
 
 /// Copy a managed attachment without trusting its length or recorded digest to remain current.
 pub(crate) fn copy_verified(file: &Stored, output: &mut impl Write) -> io::Result<()> {
+    copy_verified_with_progress(file, output, |_| {})
+}
+
+fn copy_verified_with_progress(
+    file: &Stored,
+    output: &mut impl Write,
+    mut progress: impl FnMut(u64),
+) -> io::Result<()> {
     let mut source = File::open(&file.path)?.take(file.size.saturating_add(1));
     let mut digest = Sha256::new();
     let mut size = 0;
@@ -464,6 +474,7 @@ pub(crate) fn copy_verified(file: &Stored, output: &mut impl Write) -> io::Resul
         }
         digest.update(&buffer[..read]);
         output.write_all(&buffer[..read])?;
+        progress(size);
     }
     if size != file.size || format!("{:x}", digest.finalize()) != file.sha256 {
         return Err(io::Error::new(
@@ -1273,7 +1284,7 @@ fn download_archive(b: &Backend, p: &Value) -> Result<(), String> {
 }
 
 /// openAttachmentForServer (local).
-fn open_attachment(b: &Backend, p: &Value) -> Result<(), String> {
+fn open_attachment(b: &Backend, p: &Value, server: Option<&Value>) -> Result<(), String> {
     let action = p["action"]
         .as_str()
         .filter(|a| ["open", "reveal", "download"].contains(a))
@@ -1286,6 +1297,15 @@ fn open_attachment(b: &Backend, p: &Value) -> Result<(), String> {
         return Err("Invalid attachment size.".into());
     }
     let id = attachment_id(&p["attachmentId"])?;
+    if action == "download" {
+        download::require_local(server)?;
+        let root = transfers_root();
+        return download::save(
+            || download::message_attachment(&b.store.db(), &root, &id),
+            |suggested| files::choose_save_path(b, suggested),
+            |progress| b.ob.emit_channel(download::EVENT, progress),
+        );
+    }
     open_stored(b, &id, action)
 }
 
@@ -1445,7 +1465,12 @@ fn search_files(b: &Backend, p: &Value) -> Result<Value, String> {
     )
 }
 
-pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, String>> {
+pub fn handle(
+    b: &Backend,
+    channel: &str,
+    p: &Value,
+    server: Option<&Value>,
+) -> Option<Result<Value, String>> {
     Some(match channel {
         "agent:import-attachments" => parse_import(p)
             .and_then(|(paths, data)| prepare(&paths, data))
@@ -1467,7 +1492,7 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
             discard_draft(&id);
             Value::Null
         }),
-        "agent:open-attachment" => open_attachment(b, p).map(|_| Value::Null),
+        "agent:open-attachment" => open_attachment(b, p, server).map(|_| Value::Null),
         "agent:download-attachments" => download_archive(b, p).map(|_| Value::Null),
         "agent:stop-attachment-download" => attachment_id(p).map(|_| Value::Null),
         "agent:search-conversation-files" => search_files(b, p),
