@@ -644,8 +644,8 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 
 - `routine-results:options` · parcial: lista canais de texto do Discord e chats verificados do Telegram no host local.
 - `routine-results:destination` · parcial: lê escolhas locais de Discord e Telegram, sem relay.
-- `routine-results:set-destination` · parcial: grava canais Discord e chats Telegram verificados; somente Discord entrega resultados.
-- `routine-results:resend` · parcial: repete apenas envios do Discord com falha confirmada, preservando as partes já aceitas.
+- `routine-results:set-destination` · parcial: grava canais Discord e chats Telegram locais verificados, com entrega nesses destinos.
+- `routine-results:resend` · parcial: repete falhas confirmadas no Discord e no Telegram local, preservando as partes já aceitas.
 
 ### dynamic-island
 
@@ -702,8 +702,8 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 
 ### background-processes
 
-- `background-processes:list`
-- `background-processes:stop`
+- `background-processes:list` · parcial: processos deixados pelo Claude e ACP neste OpenRust; faltam retomada após reinício, outros runtimes e servidores remotos.
+- `background-processes:stop` · parcial: encerra um grupo local identificado de Claude ou ACP; faltam outros runtimes e servidores remotos.
 
 ### skills
 
