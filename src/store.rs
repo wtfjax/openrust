@@ -433,14 +433,24 @@ impl Store {
     // ---- messages -----------------------------------------------------------
 
     pub fn messages(&self, agent_id: &str, limit: usize) -> Vec<Message> {
+        self.messages_before(agent_id, None, limit)
+    }
+
+    pub(crate) fn messages_before(
+        &self,
+        agent_id: &str,
+        before: Option<i64>,
+        limit: usize,
+    ) -> Vec<Message> {
         let db = self.db();
         let mut st = db
             .prepare(
                 "SELECT id, agent_id, role, author, content, created_at, ext_id, reply_to FROM
-                 (SELECT * FROM messages WHERE agent_id=?1 ORDER BY id DESC LIMIT ?2) ORDER BY id",
+                 (SELECT * FROM messages WHERE agent_id=?1 AND (?3 IS NULL OR id < ?3)
+                  ORDER BY id DESC LIMIT ?2) ORDER BY id",
             )
             .unwrap();
-        st.query_map(params![agent_id, limit as i64], |r| {
+        st.query_map(params![agent_id, limit as i64, before], |r| {
             Ok(Message {
                 id: r.get(0)?,
                 agent_id: r.get(1)?,

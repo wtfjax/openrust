@@ -15,6 +15,8 @@ use crate::store::Agent;
 const MAX_BYTES: u64 = 10 * 1024 * 1024;
 const MAX_FILES: usize = 200;
 const MAX_REVISION: u64 = 9_007_199_254_740_991;
+const CHANGED: &str = "The skill changed. Read its latest revision before revising it.";
+const SUGGESTION_RECEIPT: &str = "suggestion-receipt";
 const RESERVED: &[&str] = &[
     "openbot-site-hosting",
     "openbot-skill-creator",
@@ -366,8 +368,12 @@ fn pack(root: &Path) -> Result<Vec<u8>, String> {
             .ok_or("The package has no SKILL.md.")?,
     )?;
     document(&files)?;
+    pack_files(&files)
+}
+
+fn pack_files(files: &Files) -> Result<Vec<u8>, String> {
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
-    for (name, file) in &files {
+    for (name, file) in files {
         let options = SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Deflated)
             .unix_permissions(if file.executable { 0o755 } else { 0o644 });
@@ -397,14 +403,20 @@ fn source(workspace: &str, source_path: &str) -> Result<(PathBuf, String), Strin
     Ok((path, relative))
 }
 
-fn publish(root: &Path, id: &str, revision: u64, bytes: &[u8]) -> Result<Value, String> {
+fn publish(
+    root: &Path,
+    id: &str,
+    revision: u64,
+    bytes: &[u8],
+    receipt: Option<&str>,
+) -> Result<Value, String> {
     let folder = root.join(id);
     check_paths(root, &folder)?;
     fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
     let staging = folder.join(format!(".stage-{}", uuid::Uuid::new_v4()));
     let target = folder.join(revision.to_string());
     if target.exists() {
-        return Err("The skill changed. Read its latest revision before revising it.".into());
+        return Err(CHANGED.into());
     }
     fs::create_dir(&staging).map_err(|e| e.to_string())?;
     let result = (|| -> std::io::Result<()> {
@@ -412,6 +424,11 @@ fn publish(root: &Path, id: &str, revision: u64, bytes: &[u8]) -> Result<Value, 
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
+        if let Some(receipt) = receipt {
+            let mut record = File::create_new(staging.join(SUGGESTION_RECEIPT))?;
+            record.write_all(receipt.as_bytes())?;
+            record.sync_all()?;
+        }
         fs::rename(&staging, &target)
     })();
     if let Err(error) = result {
@@ -438,7 +455,7 @@ fn create(root: &Path, agent: &Agent, source_path: &str) -> Result<Value, String
         return Err(format!("A local skill already uses the name {slug}."));
     }
     let id = format!("local-skill-{}", uuid::Uuid::new_v4());
-    let detail = publish(root, &id, 1, &bytes)?;
+    let detail = publish(root, &id, 1, &bytes, None)?;
     if !MANAGED_FOLDERS
         .iter()
         .any(|folder| relative == format!("{folder}/{slug}"))
@@ -458,13 +475,7 @@ fn revise(
 ) -> Result<Value, String> {
     let _write = LIBRARY_WRITES.lock().unwrap_or_else(|e| e.into_inner());
     let current = library::get_at(root, id, None)?;
-    if current["version"].as_u64() != Some(expected) {
-        return Err("The skill changed. Read its latest revision before revising it.".into());
-    }
-    let next = expected
-        .checked_add(1)
-        .filter(|revision| *revision <= MAX_REVISION)
-        .ok_or(INVALID)?;
+    let next = next_revision(&current, expected)?;
     let (path, _) = source(&agent.workspace, source_path)?;
     let bytes = pack(&path)?;
     let files = unpack(&bytes)?;
@@ -474,10 +485,147 @@ fn revise(
     let installed = super::read_lock(Path::new(&agent.workspace))?["skills"]
         .get(id)
         .is_some();
-    let detail = publish(root, id, next, &bytes)?;
+    let detail = publish(root, id, next, &bytes, None)?;
     if installed {
         super::install_local_at(root, agent, id, next)
             .map_err(|reason| format!("Skill {id} was saved as revision {next}, but your installed copy was not replaced: {reason}. Retry installing revision {next}."))?;
+    }
+    Ok(detail)
+}
+
+fn next_revision(current: &Value, expected: u64) -> Result<u64, String> {
+    if current["version"].as_u64() != Some(expected) {
+        return Err(CHANGED.into());
+    }
+    expected
+        .checked_add(1)
+        .filter(|revision| *revision <= MAX_REVISION)
+        .ok_or_else(|| INVALID.into())
+}
+
+pub(super) struct LearnedDraft<'a> {
+    pub id: &'a str,
+    pub expected: Option<u64>,
+    pub name: &'a str,
+    pub description: &'a str,
+    pub instructions: &'a str,
+    pub receipt: &'a str,
+}
+
+fn learned_bundle(draft: &LearnedDraft<'_>, mut files: Files) -> Result<Vec<u8>, String> {
+    let mut metadata = if let Some(original) = files.get("SKILL.md") {
+        let text = std::str::from_utf8(&original.bytes).map_err(|_| INVALID)?;
+        let (metadata, _) = split_markdown(text)?;
+        serde_yaml_ng::from_str::<serde_yaml_ng::Mapping>(metadata).map_err(|_| INVALID)?
+    } else {
+        let mut metadata = serde_yaml_ng::Mapping::new();
+        metadata.insert("name".into(), draft.name.into());
+        metadata
+    };
+    metadata.insert("description".into(), draft.description.into());
+    let metadata = serde_yaml_ng::to_string(&metadata).map_err(|_| INVALID)?;
+    let bytes = format!("---\n{metadata}---\n\n{}\n", draft.instructions).into_bytes();
+    if let Some(markdown) = files.get_mut("SKILL.md") {
+        markdown.bytes = bytes;
+    } else {
+        files.insert(
+            "SKILL.md".into(),
+            BundleFile {
+                bytes,
+                executable: false,
+            },
+        );
+    }
+    document(&files)?;
+    pack_files(&files)
+}
+
+fn recovered_locked(
+    root: &Path,
+    agent: &Agent,
+    id: &str,
+    receipt: &str,
+) -> Result<Option<Value>, String> {
+    if !library::is_local_id(id) {
+        return Err(INVALID.into());
+    }
+    let folder = root.join(id);
+    check_paths(root, &folder)?;
+    let versions = library::revisions(&folder);
+    for revision in versions.iter().copied() {
+        let marker = folder.join(revision.to_string()).join(SUGGESTION_RECEIPT);
+        check_paths(root, &marker)?;
+        let mut found = String::new();
+        match File::open(marker).and_then(|file| file.take(65).read_to_string(&mut found)) {
+            Ok(_) if found == receipt => {}
+            Ok(_) => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.to_string()),
+        }
+        let workspace = Path::new(&agent.workspace);
+        check_paths(workspace, &super::lock_path(workspace))?;
+        let installed = super::read_lock(workspace)?["skills"][id]["version"]
+            .as_u64()
+            .unwrap_or(0);
+        if installed < revision {
+            if versions.iter().any(|version| *version > revision) {
+                return Err(CHANGED.into());
+            }
+            super::install_local_at(root, agent, id, revision)?;
+        }
+        return Ok(Some(library::get_at(root, id, Some(revision))?));
+    }
+    Ok(None)
+}
+
+pub(super) fn recover_learned(
+    root: &Path,
+    agent: &Agent,
+    id: &str,
+    receipt: &str,
+) -> Result<Option<Value>, String> {
+    let _write = LIBRARY_WRITES
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    recovered_locked(root, agent, id, receipt)
+}
+
+pub(super) fn save_learned(
+    root: &Path,
+    agent: &Agent,
+    draft: LearnedDraft<'_>,
+) -> Result<Value, String> {
+    let _write = LIBRARY_WRITES
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if let Some(detail) = recovered_locked(root, agent, draft.id, draft.receipt)? {
+        return Ok(detail);
+    }
+    let (next, files) = if let Some(expected) = draft.expected {
+        let (current, files) = library::load(root, draft.id, None)?;
+        (next_revision(&current, expected)?, files)
+    } else {
+        let slug = library::slugify(draft.name);
+        if reserved(&slug)
+            || library::list_at(root)
+                .iter()
+                .any(|skill| skill["slug"] == slug)
+        {
+            return Err("This local skill name is already in use or reserved.".into());
+        }
+        (1, Files::new())
+    };
+    let bytes = learned_bundle(&draft, files)?;
+    let detail = publish(root, draft.id, next, &bytes, Some(draft.receipt))?;
+    if let Err(error) = super::install_local_at(root, agent, draft.id, next) {
+        let revision = root.join(draft.id).join(next.to_string());
+        let withdrawn = revision.with_file_name(format!(".withdrawn-{}", uuid::Uuid::new_v4()));
+        if check_paths(root, &revision).is_ok() && fs::rename(&revision, &withdrawn).is_ok() {
+            let _ = fs::remove_file(withdrawn.join("bundle.zip"));
+            let _ = fs::remove_file(withdrawn.join(SUGGESTION_RECEIPT));
+            let _ = fs::remove_dir(withdrawn);
+        }
+        return Err(error);
     }
     Ok(detail)
 }
@@ -729,6 +877,49 @@ mod tests {
                 .unwrap()
                 .contains("First body")
         );
+    }
+
+    #[test]
+    fn learned_revision_keeps_assets_and_withdraws_only_failed_installation() {
+        let fixture = Fixture::new();
+        let agent = fixture.agent();
+        let root = fixture.library();
+        let workspace = Path::new(&agent.workspace);
+        fixture.draft("Example Review", "Original example instructions.");
+        fs::write(workspace.join("draft/example.txt"), b"Example asset").unwrap();
+        let initial = create(&root, &agent, "draft").unwrap();
+        let id = initial["id"].as_str().unwrap();
+        let edit = |expected, receipt| LearnedDraft {
+            id,
+            expected: Some(expected),
+            name: "Example Review",
+            description: "Use the original example procedure",
+            instructions: "Original example instructions. Check each field.",
+            receipt,
+        };
+        let second = save_learned(&root, &agent, edit(1, "example-receipt-two")).unwrap();
+        assert_eq!(second["version"], 2);
+        assert_eq!(second["examplePrompt"], "Try this");
+        let (_, files) = library::load(&root, id, Some(2)).unwrap();
+        assert_eq!(files["example.txt"].bytes, b"Example asset");
+        assert_eq!(
+            library::get_at(&root, id, Some(1)).unwrap()["instructions"],
+            "Original example instructions."
+        );
+        assert_eq!(
+            save_learned(&root, &agent, edit(1, "example-stale-receipt")).unwrap_err(),
+            CHANGED
+        );
+        assert_eq!(
+            save_learned(&root, &agent, edit(1, "example-receipt-two")).unwrap()["version"],
+            2
+        );
+
+        let installed = workspace.join(".agents/skills/example-review/SKILL.md");
+        fs::write(&installed, "example user edit").unwrap();
+        assert!(save_learned(&root, &agent, edit(2, "example-failed-receipt")).is_err());
+        assert_eq!(library::get_at(&root, id, None).unwrap()["version"], 2);
+        assert_eq!(fs::read_to_string(installed).unwrap(), "example user edit");
     }
 
     #[test]

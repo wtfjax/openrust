@@ -5,6 +5,7 @@
 //! a disabled skill moves to `.openbot/skills-disabled/<slug>`.
 
 mod local;
+pub(crate) mod suggestion;
 pub(crate) use local::{
     safe_file as safe_package_path, split_markdown as split_skill_markdown,
     symlink as is_package_symlink,

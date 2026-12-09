@@ -126,6 +126,19 @@ fn run_text(
     )
 }
 
+pub(crate) fn generate_isolated_text(
+    b: &Backend,
+    agent: &Agent,
+    prompt: String,
+) -> Result<String, String> {
+    let slot = b
+        .side_runs
+        .acquire("Text generation is busy. Try again shortly.")?;
+    require_text_provider(&b.store, agent)?;
+    run_text(&slot, agent, &b.store, prompt)
+        .map_err(|_| "The agent could not generate the text.".into())
+}
+
 fn run_text_with(
     slot: &Slot<'_>,
     agent: &Agent,
@@ -407,7 +420,7 @@ fn recent(entries: impl Iterator<Item = (Value, usize)>) -> Vec<Value> {
     values
 }
 
-fn transcript(agent: &Agent, messages: &[Message], live: Option<&str>) -> Vec<Value> {
+pub(crate) fn transcript(agent: &Agent, messages: &[Message], live: Option<&str>) -> Vec<Value> {
     let entry = |from: &str, text: &str| {
         let text = truncate(text);
         (json!({ "from": from, "text": text }), crate::js::len(text))
@@ -430,7 +443,7 @@ fn transcript(agent: &Agent, messages: &[Message], live: Option<&str>) -> Vec<Va
     )
 }
 
-fn prompt_json(value: &Value) -> String {
+pub(crate) fn prompt_json(value: &Value) -> String {
     value
         .to_string()
         .replace('<', "\\u003c")

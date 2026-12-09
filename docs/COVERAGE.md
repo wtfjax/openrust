@@ -230,7 +230,7 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `agent:channels:compact-availability` · parcial: detecta membros locais compatíveis; falta consultar servidores remotos
 - `agent:generate-profile` · parcial: sessão local isolada com Claude, Codex, HTTP e ACP. Pendem servidores remotos e controle sobre ferramentas internas de clientes ACP.
 - `agent:ask-side-question` · parcial: chat e tarefas locais com Claude, Codex, HTTP e ACP. Pendem servidores remotos e controle sobre ferramentas internas de clientes ACP.
-- `agent:save-skill-suggestion`
+- `agent:save-skill-suggestion` · parcial: salva sugestões registradas no chat local. Pendem geração automática das sugestões e servidores remotos.
 - `agent:paste-message-link` · parcial: o encaminhamento de login do servidor de equipe fica desligado.
 - `agent:cancel-message-link` · parcial: o encaminhamento de login do servidor de equipe fica desligado.
 - `agent:withdraw-feedback`

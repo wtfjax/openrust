@@ -173,6 +173,7 @@ impl Backend {
                 || crate::custom_agents::handles(channel)
                 || crate::message_links::contains_secret(channel)
                 || crate::agent_side_requests::handles(channel)
+                || channel == crate::skills::suggestion::CHANNEL
                 || channel.starts_with("servers:mcp:")
                 || matches!(
                     channel,
@@ -228,6 +229,9 @@ impl Backend {
         }
         if let Some(result) = crate::agent_side_requests::handle(self, channel, &payload, server) {
             return result;
+        }
+        if channel == crate::skills::suggestion::CHANNEL {
+            return crate::skills::suggestion::handle(self, &payload, server);
         }
         if let Some(result) = crate::agent_waits::handle(&self.ob, channel, &payload, server) {
             return result;

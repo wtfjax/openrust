@@ -83,7 +83,7 @@ fn ident(s: &str) -> Option<String> {
     (!t.is_empty() && t.len() <= 128).then(|| t.to_string())
 }
 
-fn message_id(m: &Message) -> String {
+pub(crate) fn message_id(m: &Message) -> String {
     m.ext_id.clone().unwrap_or_else(|| format!("m{}", m.id))
 }
 
@@ -245,6 +245,10 @@ impl Ob {
             }
             // Routine and run lines (`routine-event:` / `routine-run-event:` item types).
             "event" => {
+                if let Some(suggestion) = crate::skills::suggestion::message_json(m, &id, &created)
+                {
+                    return Some(suggestion);
+                }
                 json!({"id": id, "author": "system", "source": "system", "text": m.content, "createdAt": created, "status": "completed", "itemType": m.author})
             }
             crate::routines::ROUTINE_ROLE => {
