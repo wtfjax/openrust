@@ -1,21 +1,35 @@
-//! Local activity from the agent's saved main conversation.
+//! Agent and host activity from saved local main conversations.
 
 use crate::store::Store;
 use chrono::{DateTime, Days, FixedOffset, NaiveDate, Utc};
 use chrono_tz::Tz;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 
 const INVALID_REQUEST: &str = "Invalid analytics request.";
 const INVALID_DATE: &str = "Invalid analytics date.";
 const INVALID_ZONE: &str = "Invalid analytics time zone.";
+const INVALID_FILTER: &str = "Invalid analytics agent filter.";
+const READ_ERROR: &str = "Local analytics could not be read.";
+const WORKFLOWS_USAGE_ID: &str = "openbot:workflows";
 
-pub fn get(store: &Store, value: &Value, server: Option<&Value>) -> Result<Value, String> {
+#[derive(Clone, Copy)]
+pub enum Kind {
+    Agent,
+    Host,
+}
+
+pub fn get(
+    store: &Store,
+    value: &Value,
+    server: Option<&Value>,
+    kind: Kind,
+) -> Result<Value, String> {
     let server = server
         .and_then(Value::as_str)
         .filter(|id| !crate::js::trim(id).is_empty())
         .ok_or("serverId is required.")?;
-    let input = Input::parse(value)?;
+    let input = Input::parse(value, kind)?;
     if server != crate::ob::LOCAL_SERVER {
         return Ok(Value::Null);
     }
@@ -23,19 +37,30 @@ pub fn get(store: &Store, value: &Value, server: Option<&Value>) -> Result<Value
 }
 
 struct Input<'a> {
-    agent: &'a str,
+    scope: Scope<'a>,
     start: NaiveDate,
     end: NaiveDate,
     zone_name: &'a str,
     zone: Zone,
 }
 
+#[derive(Clone, Copy)]
+enum Scope<'a> {
+    Agent(&'a str),
+    Host(Option<&'a str>),
+}
+
 impl<'a> Input<'a> {
-    fn parse(value: &'a Value) -> Result<Self, &'static str> {
-        let agent = value["agentId"]
-            .as_str()
-            .filter(|id| !id.is_empty() && crate::js::len(id) <= 256)
-            .ok_or(INVALID_REQUEST)?;
+    fn parse(value: &'a Value, kind: Kind) -> Result<Self, &'static str> {
+        let agent_id = |value: &'a Value| {
+            value
+                .as_str()
+                .filter(|id| !id.is_empty() && crate::js::len(id) <= 256)
+        };
+        let agent = match kind {
+            Kind::Agent => Some(agent_id(&value["agentId"]).ok_or(INVALID_REQUEST)?),
+            Kind::Host => None,
+        };
         let zone_name = value["timeZone"]
             .as_str()
             .filter(|zone| crate::js::len(zone) <= 100)
@@ -62,8 +87,18 @@ impl<'a> Input<'a> {
             .ok()
             .or_else(|| fixed_offset(zone_name).map(Zone::Fixed))
             .ok_or(INVALID_ZONE)?;
+        let scope = if let Some(agent) = agent {
+            Scope::Agent(agent)
+        } else {
+            Scope::Host(
+                value
+                    .get("agentId")
+                    .map(|value| agent_id(value).ok_or(INVALID_FILTER))
+                    .transpose()?,
+            )
+        };
         Ok(Self {
-            agent,
+            scope,
             start,
             end,
             zone_name,
@@ -174,23 +209,53 @@ impl Activity {
     }
 }
 
-fn read(db: &Connection, input: &Input<'_>) -> Result<Value, String> {
-    let read_error = |_| "Local analytics could not be read.";
-    let created: i64 = db
-        .query_row(
-            "SELECT created_at FROM agents WHERE id = ?1",
-            [input.agent],
-            |row| row.get(0),
-        )
-        .optional()
+fn agents_in_scope(db: &Connection, scope: Scope<'_>) -> Result<Vec<(String, i64)>, String> {
+    let agents: Vec<_> = match scope {
+        Scope::Host(Some(WORKFLOWS_USAGE_ID)) => return Ok(Vec::new()),
+        Scope::Agent(agent) | Scope::Host(Some(agent)) => {
+            let mut query = db
+                .prepare("SELECT id, created_at FROM agents WHERE id = ?1")
+                .map_err(read_error)?;
+            read_agents(&mut query, [agent])?
+        }
+        Scope::Host(None) => {
+            let mut query = db
+                .prepare("SELECT id, created_at FROM agents ORDER BY id")
+                .map_err(read_error)?;
+            return read_agents(&mut query, []);
+        }
+    };
+    if agents.is_empty() {
+        return Err("Agent not found.".into());
+    }
+    Ok(agents)
+}
+
+fn read_agents(
+    query: &mut rusqlite::Statement<'_>,
+    params: impl rusqlite::Params,
+) -> Result<Vec<(String, i64)>, String> {
+    query
+        .query_map(params, |row| Ok((row.get(0)?, row.get(1)?)))
         .map_err(read_error)?
-        .ok_or("Agent not found.")?;
-    let first: Option<i64> = db
-        .query_row(
-            "SELECT MIN(created_at) FROM messages WHERE agent_id = ?1",
-            [input.agent],
-            |row| row.get(0),
-        )
+        .collect::<rusqlite::Result<_>>()
+        .map_err(read_error)
+}
+
+fn read_error(_: rusqlite::Error) -> String {
+    READ_ERROR.into()
+}
+
+fn read(db: &Connection, input: &Input<'_>) -> Result<Value, String> {
+    let agents = agents_in_scope(db, input.scope)?;
+    let earliest_agent = if matches!(input.scope, Scope::Host(Some(WORKFLOWS_USAGE_ID))) {
+        db.query_row("SELECT MIN(created_at) FROM agents", [], |row| row.get(0))
+            .map_err(read_error)?
+    } else {
+        agents.iter().map(|(_, created)| *created).min()
+    };
+    let mut first_message = db
+        .prepare("SELECT MIN(created_at) FROM messages WHERE agent_id = ?1")
         .map_err(read_error)?;
 
     // Select a padded UTC range, then bucket by the requested civil date. This avoids assuming
@@ -201,6 +266,8 @@ fn read(db: &Connection, input: &Input<'_>) -> Result<Value, String> {
             .timestamp_millis()
     };
     const DAY_MS: i64 = 86_400_000;
+    let from = midnight(input.start) - DAY_MS;
+    let until = midnight(input.end) + 2 * DAY_MS;
     let mut query = db
         .prepare(
             "SELECT created_at, role, ext_id FROM messages
@@ -210,42 +277,58 @@ fn read(db: &Connection, input: &Input<'_>) -> Result<Value, String> {
          ORDER BY created_at, id",
         )
         .map_err(read_error)?;
-    let mut rows = query
-        .query(params![
-            input.agent,
-            midnight(input.start) - DAY_MS,
-            midnight(input.end) + 2 * DAY_MS,
-            crate::ob::CONTEXT_RESET,
-        ])
-        .map_err(read_error)?;
 
     let day_count = (input.end - input.start).num_days() as usize + 1;
     let mut days: Vec<Totals> = (0..day_count).map(|_| Totals::default()).collect();
     let mut totals = Totals::default();
+    let mut agent_rows = Vec::new();
+    let mut collected_since = None;
     let mut updated_at = None;
-    // The local history retains context resets, the only persisted boundaries between main-chat
-    // sessions. A session is counted when it has a turn in the bucket.
     let mut session = 0;
-    while let Some(row) = rows.next().map_err(read_error)? {
-        let role: String = row.get(1).map_err(read_error)?;
-        if role == "system" {
-            session += 1;
-            continue;
+    for (agent, _) in agents {
+        let first: Option<i64> = first_message
+            .query_row([&agent], |row| row.get(0))
+            .map_err(read_error)?;
+        if let Some(first) = first.and_then(DateTime::from_timestamp_millis) {
+            collected_since = Some(collected_since.map_or(first, |earliest| first.min(earliest)));
         }
-        let timestamp: i64 = row.get(0).map_err(read_error)?;
-        let external_id: Option<String> = row.get(2).map_err(read_error)?;
-        let activity = Activity::from_message(&role, external_id.as_deref());
-        let Some(time) = DateTime::from_timestamp_millis(timestamp) else {
-            continue;
-        };
-        let date = input.zone.date(time);
-        if activity.is_empty() || date < input.start || date > input.end {
-            continue;
+        let mut rows = query
+            .query(params![&agent, from, until, crate::ob::CONTEXT_RESET])
+            .map_err(read_error)?;
+        let mut agent_totals = Totals::default();
+        let mut has_activity = false;
+        // A new agent or context reset starts a separate session. The monotonic number keeps
+        // sessions distinct in the shared daily and overall buckets.
+        session += 1;
+        while let Some(row) = rows.next().map_err(read_error)? {
+            let role: String = row.get(1).map_err(read_error)?;
+            if role == "system" {
+                session += 1;
+                continue;
+            }
+            let timestamp: i64 = row.get(0).map_err(read_error)?;
+            let external_id: Option<String> = row.get(2).map_err(read_error)?;
+            let activity = Activity::from_message(&role, external_id.as_deref());
+            let Some(time) = DateTime::from_timestamp_millis(timestamp) else {
+                continue;
+            };
+            let date = input.zone.date(time);
+            if activity.is_empty() || date < input.start || date > input.end {
+                continue;
+            }
+            let index = (date - input.start).num_days() as usize;
+            days[index].add(activity, session);
+            totals.add(activity, session);
+            agent_totals.add(activity, session);
+            has_activity = true;
+            updated_at = Some(updated_at.map_or(timestamp, |latest| timestamp.max(latest)));
         }
-        let index = (date - input.start).num_days() as usize;
-        days[index].add(activity, session);
-        totals.add(activity, session);
-        updated_at = Some(timestamp);
+        if has_activity && matches!(input.scope, Scope::Host(_)) {
+            let mut row = agent_totals.wire();
+            row["agentId"] = json!(agent);
+            row["share"] = json!(0);
+            agent_rows.push(row);
+        }
     }
     let daily: Vec<Value> = days
         .iter()
@@ -256,12 +339,10 @@ fn read(db: &Connection, input: &Input<'_>) -> Result<Value, String> {
             value
         })
         .collect();
-    let collection_started_at = first
-        .and_then(DateTime::from_timestamp_millis)
-        .or_else(|| DateTime::from_timestamp_millis(created))
+    let collection_started_at = collected_since
+        .or_else(|| earliest_agent.and_then(DateTime::from_timestamp_millis))
         .unwrap_or(DateTime::UNIX_EPOCH);
-    Ok(json!({
-        "agentId": input.agent,
+    let mut report = json!({
         "startDate": input.start.to_string(),
         "endDate": input.end.to_string(),
         "timeZone": input.zone_name,
@@ -270,7 +351,15 @@ fn read(db: &Connection, input: &Input<'_>) -> Result<Value, String> {
         "totals": totals.wire(),
         "daily": daily,
         "models": [],
-    }))
+    });
+    if let Scope::Agent(agent) | Scope::Host(Some(agent)) = input.scope {
+        report["agentId"] = json!(agent);
+    }
+    if matches!(input.scope, Scope::Host(_)) {
+        report["agents"] = json!(agent_rows);
+        report["providerDaily"] = json!([]);
+    }
+    Ok(report)
 }
 
 #[cfg(test)]
@@ -355,7 +444,7 @@ mod tests {
             Some("q104"),
         );
         let input = request("America/New_York");
-        let report = read(&db, &Input::parse(&input).unwrap()).unwrap();
+        let report = read(&db, &Input::parse(&input, Kind::Agent).unwrap()).unwrap();
         assert_eq!(report["agentId"], "fixture-a");
         assert_eq!(report["collectionStartedAt"], "2026-03-08T04:59:59.999Z");
         assert_eq!(report["updatedAt"], "2026-03-09T04:00:00.000Z");
@@ -384,10 +473,10 @@ mod tests {
     fn supports_fixed_offsets_and_distinguishes_empty_history_from_unknown_agent() {
         let db = fixture();
         for zone in ["+05:30", "+0530", "+05", "-08"] {
-            assert!(Input::parse(&request(zone)).is_ok(), "{zone}");
+            assert!(Input::parse(&request(zone), Kind::Agent).is_ok(), "{zone}");
         }
         let input = request("+05:30");
-        let parsed = Input::parse(&input).unwrap();
+        let parsed = Input::parse(&input, Kind::Agent).unwrap();
         let empty = read(&db, &parsed).unwrap();
         assert!(empty["updatedAt"].is_null());
         assert_eq!(empty["collectionStartedAt"], "2026-01-01T00:00:00.000Z");
@@ -400,9 +489,74 @@ mod tests {
         let mut unknown = input;
         unknown["agentId"] = json!("missing");
         assert_eq!(
-            read(&db, &Input::parse(&unknown).unwrap()),
+            read(&db, &Input::parse(&unknown, Kind::Agent).unwrap()),
             Err("Agent not found.".into())
         );
+    }
+
+    #[test]
+    fn host_aggregates_registered_agents_and_keeps_sessions_distinct() {
+        let db = fixture();
+        for (agent, role, time, id) in [
+            ("fixture-a", "user", "2026-03-08T15:00:00Z", Some("q1")),
+            ("fixture-a", "user", "2026-03-09T15:00:00Z", Some("q2")),
+            ("fixture-b", "user", "2026-03-08T10:00:00Z", Some("q3")),
+            ("fixture-b", "system", "2026-03-08T11:00:00Z", None),
+            ("fixture-b", "user", "2026-03-08T12:00:00Z", Some("q4")),
+            ("separate-task", "user", "2026-03-09T18:00:00Z", Some("q5")),
+        ] {
+            message(&db, agent, role, time, id);
+        }
+
+        let mut input = request("UTC");
+        let agent_report = read(&db, &Input::parse(&input, Kind::Agent).unwrap()).unwrap();
+        let filtered = read(&db, &Input::parse(&input, Kind::Host).unwrap()).unwrap();
+        assert_eq!(filtered["agentId"], "fixture-a");
+        assert_eq!(filtered["totals"], agent_report["totals"]);
+        assert_eq!(filtered["agents"].as_array().unwrap().len(), 1);
+
+        input.as_object_mut().unwrap().remove("agentId");
+        let report = read(&db, &Input::parse(&input, Kind::Host).unwrap()).unwrap();
+        assert!(report.get("agentId").is_none());
+        assert_eq!(report["totals"]["turns"], 4);
+        assert_eq!(report["totals"]["sessions"], 3);
+        assert_eq!(report["totals"]["missingUsageTurns"], 4);
+        assert_eq!(report["daily"][0]["sessions"], 3);
+        assert_eq!(report["daily"][1]["sessions"], 1);
+        assert_eq!(report["agents"][0]["agentId"], "fixture-a");
+        assert_eq!(report["agents"][1]["sessions"], 2);
+        assert_eq!(report["agents"][1]["share"], 0);
+        assert_eq!(report["providerDaily"], json!([]));
+        assert_eq!(report["collectionStartedAt"], "2026-03-08T10:00:00.000Z");
+        assert_eq!(report["updatedAt"], "2026-03-09T15:00:00.000Z");
+    }
+
+    #[test]
+    fn host_distinguishes_no_activity_invalid_filters_and_unknown_agents() {
+        let db = fixture();
+        let mut input = request("UTC");
+        for value in [Value::Null, json!(""), json!(5)] {
+            input["agentId"] = value;
+            assert_eq!(Input::parse(&input, Kind::Host).err(), Some(INVALID_FILTER));
+        }
+
+        input["agentId"] = json!("missing");
+        assert_eq!(
+            read(&db, &Input::parse(&input, Kind::Host).unwrap()),
+            Err("Agent not found.".into())
+        );
+
+        input["agentId"] = json!(WORKFLOWS_USAGE_ID);
+        let workflows = read(&db, &Input::parse(&input, Kind::Host).unwrap()).unwrap();
+        assert_eq!(workflows["agentId"], WORKFLOWS_USAGE_ID);
+        assert_eq!(workflows["agents"], json!([]));
+        assert!(workflows["updatedAt"].is_null());
+
+        input.as_object_mut().unwrap().remove("agentId");
+        let report = read(&db, &Input::parse(&input, Kind::Host).unwrap()).unwrap();
+        assert_eq!(report["totals"]["turns"], 0);
+        assert_eq!(report["agents"], json!([]));
+        assert_eq!(report["collectionStartedAt"], "2026-01-01T00:00:00.000Z");
     }
 
     #[test]
@@ -428,10 +582,10 @@ mod tests {
         ] {
             let mut input = request("UTC");
             input[field] = json!(value);
-            assert_eq!(Input::parse(&input).err(), Some(error));
+            assert_eq!(Input::parse(&input, Kind::Agent).err(), Some(error));
         }
         let mut max = request("america/new_york");
         max["endDate"] = json!("2027-03-09");
-        assert!(Input::parse(&max).is_ok());
+        assert!(Input::parse(&max, Kind::Agent).is_ok());
     }
 }
