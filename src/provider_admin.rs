@@ -316,7 +316,12 @@ pub fn handle(
             })
         }
         "app:refresh-agent-providers" => refresh(b, p),
-        "app:choose-installed-cli" => local().and_then(|()| crate::installed_cli::choose(b, p)),
+        "app:choose-installed-cli" => match scope.get("serverId") {
+            Some(id) if id.as_str() != Some(crate::ob::LOCAL_SERVER) => {
+                Err("The provider CLI picker is only available on the local server.".into())
+            }
+            _ => crate::installed_cli::choose(b, p),
+        },
         "provider-admin:get-api-key-state" | "app:get-provider-api-key-state" => provider_id(p)
             .and_then(|provider| {
                 local()?;
