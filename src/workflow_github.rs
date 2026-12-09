@@ -3,6 +3,8 @@
 use serde_json::{Value, json};
 use std::time::Duration;
 
+mod last_event;
+
 const API: &str = "https://api.github.com";
 const PAGE_SIZE: usize = 100;
 const OPTION_LIMIT: usize = 500;
@@ -13,7 +15,13 @@ const INVALID_RESPONSE: &str = "GitHub returned invalid repository options.";
 
 fn repository_name(input: &Value) -> Option<&str> {
     let name = input.get("repository")?.as_str()?;
-    let (owner, repo) = name.split_once('/')?;
+    valid_repository(name).then_some(name)
+}
+
+fn valid_repository(name: &str) -> bool {
+    let Some((owner, repo)) = name.split_once('/') else {
+        return false;
+    };
     let owner_ok = owner.len() <= 39
         && owner
             .as_bytes()
@@ -27,7 +35,7 @@ fn repository_name(input: &Value) -> Option<&str> {
         && repo
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'));
-    (owner_ok && repo_ok).then_some(name)
+    owner_ok && repo_ok
 }
 
 #[cfg(windows)]
@@ -184,16 +192,21 @@ fn options(
 }
 
 pub(crate) fn handle(
+    store: &crate::store::Store,
     channel: &str,
     input: &Value,
     server: Option<&Value>,
 ) -> Option<Result<Value, String>> {
-    // coverage-partial: workflows:github-options — consulta local com credencial do Windows; faltam conector GitHub App, catálogo e servidores remotos
-    if channel != "workflows:github-options" {
-        return None;
-    }
-    let agent = client_config().https_only(true).build().into();
-    Some(options(input, server, stored_token, API, &agent))
+    Some(match channel {
+        // coverage-partial: workflows:github-options — consulta local com credencial do Windows; faltam conector GitHub App, catálogo e servidores remotos
+        "workflows:github-options" => {
+            let agent = client_config().https_only(true).build().into();
+            options(input, server, stored_token, API, &agent)
+        }
+        // coverage-partial: workflows:github-run-last-event — recupera o mesmo pedido gravado localmente; novos eventos exigem o conector GitHub.
+        "workflows:github-run-last-event" => last_event::get(store, input, server),
+        _ => return None,
+    })
 }
 
 #[cfg(test)]

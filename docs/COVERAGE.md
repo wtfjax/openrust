@@ -726,7 +726,7 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 
 - `workflows:rotate-webhook-secret` · parcial: receptor local em loopback no Windows; faltam relay e assinaturas Standard Webhooks
 - `workflows:github-options` · parcial: consulta local com credencial do Windows; faltam conector GitHub App, catálogo e servidores remotos
-- `workflows:github-run-last-event`
+- `workflows:github-run-last-event` · parcial: recupera o mesmo pedido gravado localmente; novos eventos exigem o conector GitHub.
 
 ### background-processes
 

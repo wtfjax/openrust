@@ -86,6 +86,7 @@ mas o recurso não faz nada de verdade. A lista desses canais aparece em `~/Open
 | Exportação de fluxos | Arquivos de fluxo em formato portátil v1 e retenção local de imagem, áudio e vídeo. | `workflow_exports.rs` |
 | Webhooks de fluxos no Windows | `workflows:rotate-webhook-secret` cria ou troca a chave protegida pelo DPAPI. O receptor em `127.0.0.1` valida a assinatura OpenBot HMAC-SHA256 com a chave atual, conserva o endereço na rotação e encaminha eventos autenticados ao fluxo. A entrada pública por relay e assinaturas Standard Webhooks seguem pendentes. | `workflow_webhooks.rs`, `workflow_webhook_http.rs`, `workflow_runs.rs` |
 | Opções de repositório no Windows | `workflows:github-options` consulta etiquetas e responsáveis com a senha da credencial genérica `OpenRust/workflow-github` no Gerenciador de Credenciais do Windows. A senha deve ser um token com acesso de leitura ao repositório. O conector GitHub App, o catálogo e os servidores remotos seguem pendentes. | `workflow_github.rs` |
+| Último evento GitHub | `workflows:github-run-last-event` recupera no servidor local uma execução já registrada para o mesmo pedido quando o histórico confirma sua origem. Pedidos novos dependem do conector GitHub App. | `workflow_github/last_event.rs` |
 
 ### Conector local do Telegram
 

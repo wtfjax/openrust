@@ -191,6 +191,7 @@ impl Backend {
                 || channel.starts_with("browser-dock:")
                 || channel == "workflows:rotate-webhook-secret"
                 || channel == "workflows:github-options"
+                || channel == "workflows:github-run-last-event"
             {
                 let outcome = if result.is_ok() { "" } else { " -> ERR" };
                 self.log(&format!("[ipc] {channel} [redacted]{outcome}"));
@@ -328,7 +329,8 @@ impl Backend {
         if let Some(result) = crate::workflow_exports::handle(self, channel, &payload, server) {
             return result;
         }
-        if let Some(result) = crate::workflow_github::handle(channel, &payload, server) {
+        if let Some(result) = crate::workflow_github::handle(&self.store, channel, &payload, server)
+        {
             return result;
         }
         if let Some(result) = crate::workflows::handle(&self.ob, channel, &payload) {

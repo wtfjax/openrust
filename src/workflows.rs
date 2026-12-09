@@ -1020,7 +1020,10 @@ pub(crate) fn step_value(store: &Store, step_id: &str) -> Res<Option<Value>> {
 }
 
 fn run_detail(store: &Store, run_id: &str) -> Res<Value> {
-    let db = store.db();
+    run_detail_in(&store.db(), run_id)
+}
+
+pub(crate) fn run_detail_in(db: &Connection, run_id: &str) -> Res<Value> {
     let run = sql(db
         .query_row(
             &format!("SELECT {RUN_COLS} FROM workflow_runs WHERE run_id = ?1"),
@@ -1029,7 +1032,7 @@ fn run_detail(store: &Store, run_id: &str) -> Res<Value> {
         )
         .optional())?
     .ok_or(RUN_MISSING)?;
-    Ok(json!({ "run": run, "steps": run_steps(&db, run_id)? }))
+    Ok(json!({ "run": run, "steps": run_steps(db, run_id)? }))
 }
 
 fn step_settings(store: &Store, step_id: &str) -> Res<Value> {

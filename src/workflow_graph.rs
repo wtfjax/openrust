@@ -266,7 +266,7 @@ pub fn node_timezone(node: &Value) -> Option<String> {
 
 // ---- known values -------------------------------------------------------------
 
-const GITHUB_EVENTS: &[&str] = &[
+pub(crate) const GITHUB_EVENTS: &[&str] = &[
     "issue.opened",
     "issue.closed",
     "issue.labeled",
