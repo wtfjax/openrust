@@ -5,6 +5,7 @@ import solidPlugin from "@solidjs/vite-plugin";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
 import { lazyLanguageCatalogs } from "./packages/i18n/src/vite-plugin";
+import { agentDockSeatLimits } from "../ui/agent-dock-seats";
 import { browserPanelLayout } from "../ui/browser-panel-layout";
 import { dynamicIslandShape } from "../ui/dynamic-island-shape";
 import { addInstalledCliLabels, patchInstalledCliSettings } from "../ui/installed-cli-settings";
@@ -136,6 +137,7 @@ export default defineConfig({
   base: "./",
   define: { __OPENBOT_PERF_PROBES__: "false" },
   plugins: [
+    agentDockSeatLimits(),
     localServerIdentity(),
     browserPanelLayout(),
     dynamicIslandShape(),

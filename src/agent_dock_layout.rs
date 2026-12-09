@@ -1,5 +1,7 @@
 use serde_json::{Value, json};
 
+const MAX_SEATS: usize = 24;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DisplayChoice {
     Window,
@@ -48,12 +50,42 @@ pub(crate) struct Layout {
     left: bool,
 }
 
-pub(crate) struct Navigation {
+pub(crate) struct LocalAction {
     pub event: Value,
     pub reveal: bool,
 }
 
-pub(crate) fn navigation(input: &Value, presentation: &Value) -> Result<Navigation, String> {
+#[derive(Clone, Copy)]
+struct SeatRef<'a> {
+    kind: &'a str,
+    id: &'a str,
+}
+
+impl<'a> SeatRef<'a> {
+    fn parse(value: &'a Value) -> Option<Self> {
+        let kind = value["kind"]
+            .as_str()
+            .filter(|kind| matches!(*kind, "agent" | "channel"))?;
+        let id = identifier(&value["id"])?;
+        Some(Self { kind, id })
+    }
+
+    fn matches(self, row: &Value) -> bool {
+        row["kind"] == self.kind && row[self.kind]["id"] == self.id
+    }
+
+    fn wire(self) -> Value {
+        json!({"kind": self.kind, "id": self.id})
+    }
+}
+
+fn identifier(value: &Value) -> Option<&str> {
+    value
+        .as_str()
+        .filter(|id| !id.is_empty() && id.encode_utf16().count() <= 128)
+}
+
+pub(crate) fn local_action(input: &Value, presentation: &Value) -> Result<LocalAction, String> {
     let rejected = || "Agent Dock action is invalid or its target is unavailable.".to_owned();
     let kind = input["type"].as_str().ok_or_else(rejected)?;
     if presentation["serverId"] != "local" {
@@ -61,7 +93,7 @@ pub(crate) fn navigation(input: &Value, presentation: &Value) -> Result<Navigati
     }
     let rows = |key: &str| presentation[key].as_array().into_iter().flatten();
     let displayed = |kind: &str, id: &str| {
-        rows("seats").any(|seat| seat["kind"] == kind && seat[kind]["id"] == id)
+        rows("seats").any(|seat| SeatRef { kind, id }.matches(seat))
             || (kind == "agent"
                 && ["agents", "available"]
                     .into_iter()
@@ -69,10 +101,10 @@ pub(crate) fn navigation(input: &Value, presentation: &Value) -> Result<Navigati
                     .any(|agent| agent["id"] == id))
             || (kind == "channel" && rows("availableChannels").any(|channel| channel["id"] == id))
     };
-    let identifier = |value: &Value| {
-        value
-            .as_str()
-            .is_some_and(|id| !id.is_empty() && id.encode_utf16().count() <= 128)
+    let temporary = |seat: SeatRef<'_>| {
+        rows("seats")
+            .find(|row| seat.matches(row))
+            .and_then(|row| row["temporary"].as_bool())
     };
     let mut event = json!({"type": kind});
     let reveal = match kind {
@@ -84,19 +116,56 @@ pub(crate) fn navigation(input: &Value, presentation: &Value) -> Result<Navigati
             if seat.is_null() && input.get("seat").is_some() {
                 event["seat"] = Value::Null;
             } else {
-                let kind = seat["kind"]
-                    .as_str()
-                    .filter(|kind| matches!(*kind, "agent" | "channel"))
-                    .ok_or_else(rejected)?;
-                let id = seat["id"]
-                    .as_str()
-                    .filter(|_| identifier(&seat["id"]))
-                    .ok_or_else(rejected)?;
-                if !displayed(kind, id) {
+                let seat = SeatRef::parse(seat).ok_or_else(rejected)?;
+                if !displayed(seat.kind, seat.id) {
                     return Err(rejected());
                 }
-                event["seat"] = json!({"kind": kind, "id": id});
+                event["seat"] = seat.wire();
             }
+            false
+        }
+        "add" | "remove" | "move" => {
+            let seat = SeatRef::parse(&input["seat"]).ok_or_else(rejected)?;
+            let shown = temporary(seat);
+            match kind {
+                "add" if shown.is_none() => {
+                    let source = if seat.kind == "agent" {
+                        "available"
+                    } else {
+                        "availableChannels"
+                    };
+                    if !rows(source).any(|row| row["id"] == seat.id) {
+                        return Err(rejected());
+                    }
+                }
+                "remove" if shown != Some(false) => return Err(rejected()),
+                "move" => {
+                    if shown.is_none() {
+                        return Err(rejected());
+                    }
+                    let before = input.get("before").ok_or_else(rejected)?;
+                    event["before"] = if before.is_null() {
+                        Value::Null
+                    } else {
+                        let before = SeatRef::parse(before).ok_or_else(rejected)?;
+                        if temporary(before).is_none() {
+                            return Err(rejected());
+                        }
+                        before.wire()
+                    };
+                }
+                _ => {}
+            }
+            if kind != "remove"
+                && shown != Some(false)
+                && rows("seats")
+                    .filter(|row| row["temporary"] == false)
+                    .count()
+                    >= MAX_SEATS
+            {
+                return Err("The Agent Dock has reached its seat limit.".into());
+            }
+            event["seat"] = seat.wire();
             false
         }
         "open-agent" | "open-window" | "open-channel" => {
@@ -105,10 +174,7 @@ pub(crate) fn navigation(input: &Value, presentation: &Value) -> Result<Navigati
             } else {
                 ("agent", "agentId")
             };
-            let id = input[key]
-                .as_str()
-                .filter(|_| identifier(&input[key]))
-                .ok_or_else(rejected)?;
+            let id = identifier(&input[key]).ok_or_else(rejected)?;
             if !displayed(target, id) {
                 return Err(rejected());
             }
@@ -120,7 +186,7 @@ pub(crate) fn navigation(input: &Value, presentation: &Value) -> Result<Navigati
     if !matches!(kind, "open-settings" | "hide") {
         event["serverId"] = json!("local");
     }
-    Ok(Navigation { event, reveal })
+    Ok(LocalAction { event, reveal })
 }
 
 fn id(value: &Value) -> Option<u64> {
@@ -206,7 +272,7 @@ impl Layout {
             || !value["autoHide"].is_boolean()
             || !value["edgeStrip"].is_boolean()
             || !list("offsets", 16)
-            || !list("seats", 24)
+            || !list("seats", MAX_SEATS)
             || !list("agents", 500)
             || !list("available", 500)
             || !list("availableChannels", 100)
@@ -320,15 +386,116 @@ mod tests {
         let mut input = json!({
             "type":"open-chat","serverId":"local","seat":{"kind":"agent","id":"agent-1","extra":"drop"}
         });
-        let navigation = navigation(&input, &displayed).unwrap();
+        let navigation = local_action(&input, &displayed).unwrap();
         assert!(!navigation.reveal);
         assert_eq!(
             navigation.event["seat"],
             json!({"kind":"agent","id":"agent-1"})
         );
         input["seat"]["id"] = json!("stale");
-        assert!(super::navigation(&input, &displayed).is_err());
+        assert!(local_action(&input, &displayed).is_err());
         input["type"] = json!("send");
-        assert!(super::navigation(&input, &displayed).is_err());
+        assert!(local_action(&input, &displayed).is_err());
+    }
+
+    fn shown_seat(kind: &str, id: &str, temporary: bool) -> Value {
+        json!({"kind":kind, (kind):{"id":id}, "temporary":temporary})
+    }
+
+    #[test]
+    fn seat_edits_forward_only_canonical_local_actions() {
+        let mut shown = presentation();
+        shown["seats"] = json!([
+            shown_seat("agent", "shared", false),
+            shown_seat("channel", "shared", false),
+            shown_seat("agent", "temporary", true),
+        ]);
+        shown["available"] = json!([{"id":"candidate"}]);
+        shown["availableChannels"] = json!([{"id":"another-channel"}]);
+        for (kind, seat_kind, id, before) in [
+            ("add", "agent", "candidate", None),
+            ("add", "channel", "another-channel", None),
+            ("add", "agent", "temporary", None),
+            ("remove", "channel", "shared", None),
+            (
+                "move",
+                "agent",
+                "shared",
+                Some(json!({"kind":"channel","id":"shared","extra":3})),
+            ),
+            ("move", "agent", "temporary", Some(Value::Null)),
+        ] {
+            let mut input = json!({
+                "type":kind,"serverId":"local","seat":{"kind":seat_kind,"id":id,"extra":true},"extra":true
+            });
+            let mut expected =
+                json!({"type":kind,"serverId":"local","seat":{"kind":seat_kind,"id":id}});
+            if let Some(before) = before {
+                expected["before"] = if before.is_null() {
+                    Value::Null
+                } else {
+                    json!({"kind":"channel","id":"shared"})
+                };
+                input["before"] = before;
+            }
+            let action = local_action(&input, &shown).unwrap();
+            assert_eq!(action.event, expected);
+            assert!(!action.reveal);
+        }
+    }
+
+    #[test]
+    fn seat_edits_reject_other_servers_stale_targets_and_malformed_reordering() {
+        let mut shown = presentation();
+        shown["seats"] = json!([
+            shown_seat("agent", "pinned", false),
+            shown_seat("agent", "temporary", true),
+        ]);
+        shown["agents"] = json!([{"id":"hidden"}]);
+        let pinned = json!({"kind":"agent","id":"pinned"});
+        for (kind, seat, before) in [
+            ("add", json!({"kind":"agent","id":"hidden"}), None),
+            ("add", json!({"kind":"thread","id":"hidden"}), None),
+            ("add", json!({"kind":"agent","id":"🙂".repeat(65)}), None),
+            ("remove", json!({"kind":"agent","id":"temporary"}), None),
+            ("remove", json!({"kind":"channel","id":"pinned"}), None),
+            ("move", pinned.clone(), None),
+            (
+                "move",
+                pinned.clone(),
+                Some(json!({"kind":"agent","id":"removed"})),
+            ),
+        ] {
+            let mut input = json!({"type":kind,"serverId":"local","seat":seat});
+            if let Some(before) = before {
+                input["before"] = before;
+            }
+            assert!(local_action(&input, &shown).is_err(), "{input}");
+        }
+        let mut remove = json!({"type":"remove","serverId":"remote","seat":pinned});
+        assert!(local_action(&remove, &shown).is_err());
+        shown["serverId"] = json!("remote");
+        assert!(local_action(&remove, &shown).is_err());
+        remove["serverId"] = json!("local");
+        assert!(local_action(&remove, &shown).is_err());
+    }
+
+    #[test]
+    fn full_dock_can_shrink_and_reorder_without_growing() {
+        let mut shown = presentation();
+        shown["seats"] = Value::Array(
+            (0..MAX_SEATS)
+                .map(|i| shown_seat("agent", &format!("seat-{i}"), false))
+                .collect(),
+        );
+        shown["available"] = json!([{"id":"extra"}]);
+        let extra = json!({"type":"add","serverId":"local","seat":{"kind":"agent","id":"extra"}});
+        assert!(local_action(&extra, &shown).is_err());
+        for kind in ["add", "remove", "move"] {
+            let action = json!({"type":kind,"serverId":"local","seat":{"kind":"agent","id":"seat-0"}, "before":null});
+            assert!(local_action(&action, &shown).is_ok());
+        }
+        shown["seats"].as_array_mut().unwrap().remove(1);
+        assert!(local_action(&extra, &shown).is_ok());
     }
 }

@@ -1,7 +1,9 @@
 use crate::{
     agent_dock_displays::{self, DesktopDisplay},
     agent_dock_drag::{DragState, Phase, moved_event},
-    agent_dock_layout::{Bounds, DisplayChoice, Layout, display_offset, extent_valid, navigation},
+    agent_dock_layout::{
+        Bounds, DisplayChoice, Layout, display_offset, extent_valid, local_action,
+    },
     dynamic_island_input::{Change, INPUT_REGION, InputState},
     dynamic_island_windows_input::WindowsInput,
     ipc::Backend,
@@ -24,9 +26,9 @@ const PAGE: &str = "helper.html?surface=agent-dock";
 const PUBLISH: &str = "agent-dock:publish-presentation";
 const GET: &str = "agent-dock:get-presentation";
 const PRESENTATION: &str = "agent-dock:presentation";
-// coverage-partial: agent-dock:perform-action — navegação local; faltam edição de assentos, mensagens e ações críticas.
+// coverage-partial: agent-dock:perform-action — navegação e edição de assentos locais; faltam mensagens e ações críticas.
 const PERFORM: &str = "agent-dock:perform-action";
-// coverage-partial: agent-dock:action — emite navegação local para a janela principal.
+// coverage-partial: agent-dock:action — emite navegação e edição de assentos locais para a janela principal.
 const ACTION: &str = "agent-dock:action";
 const CLOSE_CHAT: &str = "agent-dock:close-chat";
 const INTERACTIVE: &str = "agent-dock:set-interactive";
@@ -313,7 +315,7 @@ impl AgentDock {
             {
                 return Err(REJECTED.into());
             }
-            let action = navigation(input, &state.presentation)?;
+            let action = local_action(input, &state.presentation)?;
             let previous_owner = if action.event["type"] == "open-chat" {
                 let previous = state.chat_owner.as_deref();
                 if action.event["seat"].is_null() {
