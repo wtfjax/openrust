@@ -39,6 +39,9 @@ pub enum RtEvent {
         channel_id: String,
         revision: u64,
     },
+    ChannelRoutinesChanged {
+        channel_id: String,
+    },
     /// Database changed (agents, queue or messages), possibly by another process.
     Changed,
     TurnStarted {
@@ -727,6 +730,13 @@ impl Runtime {
     }
 
     fn run_channel_item(&self, item: &QueueItem) {
+        let routine =
+            crate::channels::routines::job_channel(&self.store, item.id).unwrap_or_default();
+        if let Some(channel_id) = &routine {
+            (self.repaint)(RtEvent::ChannelRoutinesChanged {
+                channel_id: channel_id.clone(),
+            });
+        }
         let cancel = self
             .live(&item.agent_id)
             .map(|live| live.cancel)
@@ -756,6 +766,9 @@ impl Runtime {
             .remove(&item.agent_id);
         if let Some(change) = changed {
             publish(change);
+        }
+        if let Some(channel_id) = routine {
+            (self.repaint)(RtEvent::ChannelRoutinesChanged { channel_id });
         }
         self.notify();
     }

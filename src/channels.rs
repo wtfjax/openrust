@@ -22,7 +22,7 @@ use uuid::Uuid;
 
 mod compaction;
 mod history;
-mod routines;
+pub(crate) mod routines;
 pub(crate) mod turns;
 
 pub const SCHEMA: &str = r#"
@@ -98,6 +98,21 @@ CREATE TABLE IF NOT EXISTS channel_turns (
     operation_id TEXT NOT NULL UNIQUE
 );
 CREATE INDEX IF NOT EXISTS channel_turns_thread ON channel_turns(thread_id);
+CREATE TABLE IF NOT EXISTS channel_routine_jobs (
+    queue_id INTEGER PRIMARY KEY REFERENCES channel_turns(queue_id) ON DELETE CASCADE,
+    run_id TEXT NOT NULL UNIQUE REFERENCES channel_routine_runs(id) ON DELETE CASCADE
+);
+CREATE TRIGGER IF NOT EXISTS channel_routine_delete_job BEFORE DELETE ON channel_routine_runs
+BEGIN
+    DELETE FROM queue WHERE id IN (SELECT queue_id FROM channel_routine_jobs WHERE run_id = OLD.id);
+END;
+CREATE TRIGGER IF NOT EXISTS channel_routine_cancel_job BEFORE DELETE ON channel_turns
+BEGIN
+    UPDATE channel_routine_runs SET document = json_set(document, '$.status', 'cancelled', '$.error', NULL,
+        '$.updatedAt', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    WHERE id = (SELECT run_id FROM channel_routine_jobs WHERE queue_id = OLD.queue_id)
+      AND json_extract(document, '$.status') IN ('queued', 'running');
+END;
 CREATE TRIGGER IF NOT EXISTS channel_thread_delete_queue BEFORE DELETE ON channel_threads
 BEGIN
     DELETE FROM queue WHERE id IN (SELECT queue_id FROM channel_turns WHERE thread_id = OLD.id);
@@ -780,6 +795,9 @@ pub fn handle(
         "agent:channels:read" => page(&b.store, payload),
         "agent:channels:command" => command(&b.store, payload).map(|(id, channel)| {
             changed(b, &id, revision(&channel));
+            if payload["type"] == "save" {
+                b.ob.event(json!({ "type": "channel-routines-changed", "channelId": id }));
+            }
             if matches!(payload["type"].as_str(), Some("send" | "restore")) {
                 b.ob.rt.notify();
             }

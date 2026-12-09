@@ -54,7 +54,7 @@ pub(super) fn enqueue(
     agent: &str,
     request: &str,
     operation: &str,
-) -> Result<(), String> {
+) -> Result<i64, String> {
     if !contains_member(settings, agent) || Store::agent_in(db, agent).map_err(db_error)?.is_none()
     {
         return Err(UNAVAILABLE.into());
@@ -74,7 +74,8 @@ pub(super) fn enqueue(
         "INSERT INTO channel_turns (queue_id, thread_id, request_id, operation_id) VALUES (?1, ?2, ?3, ?4)",
         params![item, thread, request, operation],
     ).map_err(db_error)?;
-    set_delivery(db, item, "queued")
+    set_delivery(db, item, "queued")?;
+    Ok(item)
 }
 
 pub(super) fn retry(
@@ -219,7 +220,7 @@ pub(crate) fn recover_interrupted(db: &Connection) -> rusqlite::Result<()> {
          AND (queue.state = 'running' OR json_extract(message.document, '$.message.delivery.id') IS NULL)",
         [],
     )?;
-    Ok(())
+    super::routines::recover_running_jobs(db)
 }
 
 pub(crate) fn ready_lanes(store: &Store, agent: &str) -> rusqlite::Result<Vec<String>> {
@@ -261,6 +262,7 @@ pub(crate) fn claim(store: &Store, thread: &str) -> Result<Option<QueueItem>, St
     ).map_err(db_error)?;
     if changed == 1 {
         set_delivery(&tx, item.id, "running")?;
+        super::routines::set_job_status(&tx, item.id, "running", None)?;
     }
     tx.commit().map_err(db_error)?;
     Ok((changed == 1).then_some(item))
@@ -289,6 +291,9 @@ fn delivery(db: &Connection, item: &QueueItem) -> Result<Option<Delivery>, Strin
         || is_isolated(&settings)
         || settings.get("archived").and_then(Value::as_bool) == Some(true)
     {
+        return Ok(None);
+    }
+    if !super::routines::job_matches(db, item.id, &channel, &request)? {
         return Ok(None);
     }
     let Some(mut agent) = Store::agent_in(db, &agent_id).map_err(db_error)? else {
@@ -536,6 +541,7 @@ fn settle(
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(db_error)?;
+    let mut finish_item = status == "completed";
     let changed = if let Some(delivery) = delivery(&tx, item)? {
         let succeeded = status == "completed";
         let last = if text.is_empty() {
@@ -561,6 +567,15 @@ fn settle(
             text
         };
         set_delivery(&tx, item.id, status)?;
+        let (run_status, run_error) = match status {
+            "completed" => ("succeeded", None),
+            "interrupted" => ("cancelled", None),
+            _ => (
+                "failed",
+                Some("The agent could not complete the channel routine test."),
+            ),
+        };
+        finish_item |= super::routines::set_job_status(&tx, item.id, run_status, run_error)?;
         let change = write_reply(&tx, item, &delivery, text, status)?;
         // Failed or crashed turns may have advanced the remote session before we could commit.
         let session =
@@ -574,7 +589,7 @@ fn settle(
             ],
         )
         .map_err(db_error)?;
-        if !succeeded {
+        if !finish_item {
             tx.execute(
                 "UPDATE queue SET state = 'failed' WHERE id = ?1 AND state = 'running'",
                 [item.id],
@@ -585,7 +600,7 @@ fn settle(
     } else {
         None
     };
-    if status == "completed" || changed.is_none() {
+    if finish_item || changed.is_none() {
         tx.execute(
             "DELETE FROM queue WHERE id = ?1 AND state = 'running'",
             [item.id],

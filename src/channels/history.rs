@@ -173,7 +173,7 @@ pub(super) fn message(
     .transpose()
 }
 
-fn append(
+pub(super) fn append(
     db: &Connection,
     id: &str,
     message_id: &str,

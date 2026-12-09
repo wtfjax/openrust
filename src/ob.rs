@@ -383,6 +383,9 @@ impl Ob {
             } => {
                 self.event(json!({ "type": "channels-changed", "channelId": channel_id, "revision": revision }));
             }
+            RtEvent::ChannelRoutinesChanged { channel_id } => {
+                self.event(json!({ "type": "channel-routines-changed", "channelId": channel_id }));
+            }
             RtEvent::Changed => {
                 self.event(json!({"type": "agents-changed", "agents": self.agents()}));
                 for a in self.store.agents() {
