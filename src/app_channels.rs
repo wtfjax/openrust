@@ -15,9 +15,15 @@ pub fn handle(
     }) {
         return Some(result);
     }
-    if channel.starts_with("provider-runtimes:")
-        && server.is_some_and(|id| id.as_str() != Some(crate::ob::LOCAL_SERVER))
-    {
+    let local = |id: &Value| id.as_str() == Some(crate::ob::LOCAL_SERVER);
+    let runtime_scope_allowed = match channel {
+        "provider-admin:get-runtimes" | "provider-admin:check-runtime-updates" => {
+            server.is_some_and(local)
+        }
+        _ if channel.starts_with("provider-runtimes:") => server.is_none_or(local),
+        _ => true,
+    };
+    if !runtime_scope_allowed {
         return Some(Err(
             "Provider runtime inspection is only available locally.".into(),
         ));
@@ -65,12 +71,16 @@ pub fn handle(
         // coverage-partial: app:set-provider-on — preferência local para provedores nativos, sem inicialização de clientes gerenciados.
         "app:set-provider-on" => crate::provider_use::set_local(b, p, server),
         // coverage-partial: provider-runtimes:get-status — catálogo e estado do arquivo do Codex, sem instalação.
-        "provider-runtimes:get-status" => b.provider_runtimes.status(),
+        // coverage-partial: provider-admin:get-runtimes — consulta de runtimes apenas no servidor local.
+        "provider-runtimes:get-status" | "provider-admin:get-runtimes" => {
+            b.provider_runtimes.status()
+        }
         // coverage-partial: provider-runtimes:measure-download — mede versões removíveis no armazenamento local do OpenRust.
         "provider-runtimes:measure-download" => crate::provider_runtimes::measure(b, p),
         // coverage-partial: provider-runtimes:check-for-updates — confere apenas os metadados do Codex.
         // coverage-partial: provider-runtimes:event — publica mudanças do catálogo e transferências do Codex.
-        "provider-runtimes:check-for-updates" => b
+        // coverage-partial: provider-admin:check-runtime-updates — no servidor local, confere apenas os metadados do Codex.
+        "provider-runtimes:check-for-updates" | "provider-admin:check-runtime-updates" => b
             .provider_runtimes
             .check(|snapshot| b.ob.emit_channel("provider-runtimes:event", snapshot)),
         // coverage-partial: provider-runtimes:download — guarda o arquivo verificado do Codex no Windows x64.
