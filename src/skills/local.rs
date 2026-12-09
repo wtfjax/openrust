@@ -41,7 +41,7 @@ pub(super) struct Document<'a> {
     pub(super) instructions: &'a str,
 }
 
-fn split_markdown(text: &str) -> Result<(&str, &str), String> {
+pub(crate) fn split_markdown(text: &str) -> Result<(&str, &str), String> {
     let (opening, text) = text
         .split_once('\n')
         .ok_or("SKILL.md needs YAML frontmatter.")?;
@@ -144,7 +144,7 @@ pub(super) fn reserved(slug: &str) -> bool {
     RESERVED.contains(&slug)
 }
 
-pub(super) fn safe_file(path: &str) -> bool {
+pub(crate) fn safe_file(path: &str) -> bool {
     if !crate::paths::portable_relative(path) {
         return false;
     }
@@ -162,7 +162,7 @@ pub(super) fn safe_file(path: &str) -> bool {
             .is_some_and(|(_, ext)| matches!(ext, "zip" | "tar" | "tgz" | "gz" | "7z" | "rar"))
 }
 
-pub(super) fn symlink(metadata: &Metadata) -> bool {
+pub(crate) fn symlink(metadata: &Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;

@@ -1,0 +1,43 @@
+{
+  "token": "fixture-preview",
+  "home": "~/hermes",
+  "profiles": [
+    {
+      "key": "default",
+      "name": "Hermes",
+      "path": "~/hermes",
+      "model": "fixture-provider · fixture-model",
+      "agent": { "id": "fixture-agent", "name": "Previously linked" },
+      "items": [
+        { "id": "instructions", "kind": "instructions", "status": "ready", "count": 7, "names": [], "reason": null },
+        { "id": "memories", "kind": "memories", "status": "ready", "count": 3, "names": [], "reason": null },
+        { "id": "skills", "kind": "skills", "status": "ready", "count": 1, "names": ["notes"], "reason": null },
+        { "id": "skill:sync-tool", "kind": "skill", "status": "approve", "count": 1, "names": ["sync-tool"], "reason": "scripts" },
+        { "id": "skipped-skill:broken", "kind": "skill", "status": "skipped", "count": 1, "names": ["broken"], "reason": "invalidSkill" },
+        { "id": "skipped-skill:leaky", "kind": "skill", "status": "skipped", "count": 1, "names": ["leaky"], "reason": "unsafeFile" },
+        { "id": "skipped-skill:notes", "kind": "skill", "status": "skipped", "count": 1, "names": ["notes"], "reason": "duplicateSkill" },
+        { "id": "builtInSkills", "kind": "builtInSkills", "status": "skipped", "count": 1, "names": [], "reason": "builtIn" },
+        { "id": "mcp:tracker", "kind": "mcpServer", "status": "skipped", "count": 1, "names": ["tracker"], "reason": "mcpNameTaken" },
+        { "id": "mcp:remote", "kind": "mcpServer", "status": "approve", "count": 1, "names": ["remote"], "reason": "mcpOff" },
+        { "id": "routines", "kind": "routines", "status": "ready", "count": 3, "names": ["Interval", "Cron", "Once"], "reason": null },
+        { "id": "routine:0", "kind": "routine", "status": "skipped", "count": 1, "names": ["Exec"], "reason": "routineScript" },
+        { "id": "routine:1", "kind": "routine", "status": "skipped", "count": 1, "names": ["Too soon"], "reason": "routineSchedule" },
+        { "id": "routine:2", "kind": "routine", "status": "skipped", "count": 1, "names": ["Too often"], "reason": "routineSchedule" },
+        { "id": "terminal", "kind": "terminal", "status": "skipped", "count": 0, "names": ["docker"], "reason": "terminalBackend" },
+        { "id": "gateway", "kind": "gateway", "status": "skipped", "count": 0, "names": ["discord"], "reason": "gateway" },
+        { "id": "secrets", "kind": "secrets", "status": "skipped", "count": 3, "names": ["EXAMPLE_KEY", "SECOND_KEY", "auth.json"], "reason": "secrets" },
+        { "id": "history", "kind": "history", "status": "skipped", "count": 0, "names": [], "reason": "history" }
+      ]
+    },
+    {
+      "key": "review_bot",
+      "name": "Review bot",
+      "path": "~/hermes/profiles/review_bot",
+      "model": null,
+      "agent": null,
+      "items": [
+        { "id": "instructions", "kind": "instructions", "status": "skipped", "count": 0, "names": [], "reason": "defaultSoul" }
+      ]
+    }
+  ]
+}

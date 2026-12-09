@@ -416,6 +416,14 @@ fn list(saved: &Saved) -> Value {
     Value::Array(saved.rows.iter().map(|(row, _)| row.as_json()).collect())
 }
 
+pub(crate) fn configured_names(store: &Store) -> Result<HashSet<String>, String> {
+    Ok(read(&store.db())?
+        .rows
+        .into_iter()
+        .map(|(config, _)| config.name.to_lowercase())
+        .collect())
+}
+
 fn default_access() -> Value {
     json!({ "agents": null, "everyone": "use", "roles": {} })
 }

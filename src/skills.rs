@@ -5,6 +5,10 @@
 //! a disabled skill moves to `.openbot/skills-disabled/<slug>`.
 
 mod local;
+pub(crate) use local::{
+    safe_file as safe_package_path, split_markdown as split_skill_markdown,
+    symlink as is_package_symlink,
+};
 
 use crate::store::Agent;
 use base64::Engine;
@@ -1277,7 +1281,7 @@ pub mod library {
         Ok((detail, files))
     }
 
-    pub(super) fn slugify(name: &str) -> String {
+    pub(crate) fn slugify(name: &str) -> String {
         let lower = name.to_lowercase();
         let normalized =
             icu_normalizer::DecomposingNormalizerBorrowed::new_nfkd().normalize(&lower);

@@ -2,6 +2,7 @@
 
 mod apply;
 mod archive;
+mod hermes;
 pub(crate) use apply::SCHEMA;
 
 use self::archive::{Archive, MANIFEST, MAX_ARCHIVE_BYTES};
@@ -35,6 +36,7 @@ const WARNING_LENGTH: usize = 500;
 #[derive(Default)]
 pub(crate) struct PreviewSession {
     active: Mutex<Option<Staged>>,
+    hermes: hermes::Session,
 }
 
 struct Staged {
@@ -506,6 +508,9 @@ impl PreviewSession {
         channel: &str,
         arg: &Value,
     ) -> Option<Result<Value, String>> {
+        if let Some(result) = self.hermes.dispatch(backend, channel, arg) {
+            return Some(result);
+        }
         self.handle(
             &backend.store,
             &crate::paths::root(),
