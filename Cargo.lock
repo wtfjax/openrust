@@ -2611,6 +2611,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-single-instance",
+ "tempfile",
  "tungstenite",
  "unicode-segmentation",
  "ureq",

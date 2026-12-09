@@ -72,13 +72,24 @@ fn by_id(db: &Connection, id: &str, memory: &str) -> Result<Option<Entry>, Strin
 }
 
 fn save(store: &Store, id: &str, memory: Option<&str>, text: &str) -> Result<Value, String> {
-    let text = crate::js::trim(text);
     let mut db = store.db();
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(db_error)?;
-    require_exists(&tx, id)?;
-    let duplicate = tx
+    let result = save_in(&tx, id, memory, text)?;
+    tx.commit().map_err(db_error)?;
+    Ok(result)
+}
+
+pub(crate) fn save_in(
+    db: &Connection,
+    id: &str,
+    memory: Option<&str>,
+    text: &str,
+) -> Result<Value, String> {
+    let text = crate::js::trim(text);
+    require_exists(db, id)?;
+    let duplicate = db
         .query_row(
             &format!("SELECT {FIELDS} FROM channel_memories WHERE channel_id = ?1 AND text = ?2"),
             params![id, text],
@@ -88,19 +99,18 @@ fn save(store: &Store, id: &str, memory: Option<&str>, text: &str) -> Result<Val
         .map_err(db_error)?;
     if let Some(duplicate) = duplicate.filter(|entry| Some(entry.id.as_str()) != memory) {
         if let Some(memory) = memory {
-            tx.execute(
+            db.execute(
                 "DELETE FROM channel_memories WHERE channel_id = ?1 AND id = ?2",
                 params![id, memory],
             )
             .map_err(db_error)?;
         }
-        tx.commit().map_err(db_error)?;
         return Ok(duplicate.value(id));
     }
 
     let now = now_ms();
     let entry = if let Some(memory) = memory {
-        let previous = by_id(&tx, id, memory)?.ok_or(MEMORY_GONE)?;
+        let previous = by_id(db, id, memory)?.ok_or(MEMORY_GONE)?;
         Entry {
             text: text.into(),
             origin: "manual".into(),
@@ -109,7 +119,7 @@ fn save(store: &Store, id: &str, memory: Option<&str>, text: &str) -> Result<Val
             ..previous
         }
     } else {
-        let count: i64 = tx
+        let count: i64 = db
             .query_row(
                 "SELECT COUNT(*) FROM channel_memories WHERE channel_id = ?1",
                 [id],
@@ -128,7 +138,7 @@ fn save(store: &Store, id: &str, memory: Option<&str>, text: &str) -> Result<Val
             updated_at: now,
         }
     };
-    tx.execute(
+    db.execute(
         "INSERT INTO channel_memories(id, channel_id, text, origin, source_turn_id, created_at, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
          ON CONFLICT(id) DO UPDATE SET text = excluded.text, origin = excluded.origin,
@@ -144,7 +154,6 @@ fn save(store: &Store, id: &str, memory: Option<&str>, text: &str) -> Result<Val
         ],
     )
     .map_err(db_error)?;
-    tx.commit().map_err(db_error)?;
     Ok(entry.value(id))
 }
 

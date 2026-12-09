@@ -197,6 +197,21 @@ fn trigger(routine_id: &str, schedule: Value, next: i64, stamp: &str) -> Trigger
 }
 
 fn create(store: &Store, channel_id: &str, payload: &Value, now: i64) -> Result<Value, String> {
+    let mut db = store.db();
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(db_error)?;
+    let result = insert_in(&tx, channel_id, payload, now)?;
+    tx.commit().map_err(db_error)?;
+    Ok(result)
+}
+
+pub(crate) fn insert_in(
+    db: &Connection,
+    channel_id: &str,
+    payload: &Value,
+    now: i64,
+) -> Result<Value, String> {
     let active = payload["active"]
         .as_bool()
         .ok_or("active must be a boolean.")?;
@@ -230,12 +245,8 @@ fn create(store: &Store, channel_id: &str, payload: &Value, now: i64) -> Result<
         updated_at: stamp.clone(),
         created_at: stamp,
     };
-    let mut db = store.db();
-    let tx = db
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(db_error)?;
-    require_exists(&tx, channel_id)?;
-    let count: i64 = tx
+    require_exists(db, channel_id)?;
+    let count: i64 = db
         .query_row(
             "SELECT COUNT(*) FROM channel_routines WHERE channel_id=?1",
             [channel_id],
@@ -248,11 +259,10 @@ fn create(store: &Store, channel_id: &str, payload: &Value, now: i64) -> Result<
         ));
     }
     let document = serde_json::to_value(&routine).map_err(|error| error.to_string())?;
-    tx.execute(
+    db.execute(
         "INSERT INTO channel_routines(id, channel_id, updated_at, document) VALUES (?1, ?2, ?3, ?4)",
         params![routine.id, channel_id, now, document.to_string()],
     ).map_err(db_error)?;
-    tx.commit().map_err(db_error)?;
     Ok(document)
 }
 

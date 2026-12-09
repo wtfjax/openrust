@@ -232,6 +232,7 @@ impl Store {
         conn.execute_batch(crate::channels::SCHEMA)?;
         conn.execute_batch(crate::messaging::SCHEMA)?;
         conn.execute_batch(crate::agent_waits::SCHEMA)?;
+        conn.execute_batch(crate::agent_import::SCHEMA)?;
         migrate(&conn);
         Ok(Store {
             conn: Mutex::new(conn),
@@ -247,6 +248,7 @@ impl Store {
         conn.execute_batch(crate::channels::SCHEMA).unwrap();
         conn.execute_batch(crate::messaging::SCHEMA).unwrap();
         conn.execute_batch(crate::agent_waits::SCHEMA).unwrap();
+        conn.execute_batch(crate::agent_import::SCHEMA).unwrap();
         migrate(&conn);
         Store {
             conn: Mutex::new(conn),

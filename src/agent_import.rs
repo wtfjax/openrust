@@ -1,6 +1,8 @@
-//! Validate and preview a local OpenBot agent export without changing the workspace.
+//! Preview and apply a local OpenBot agent export.
 
+mod apply;
 mod archive;
+pub(crate) use apply::SCHEMA;
 
 use self::archive::{Archive, MANIFEST, MAX_ARCHIVE_BYTES};
 use crate::agent_templates::{
@@ -13,8 +15,10 @@ use crate::paths::portable_relative;
 use crate::store::{Store, now_ms};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::collections::HashSet;
-use std::io::{Read, Seek};
+use std::fs::File;
+use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -28,11 +32,15 @@ const MAX_MEMORY_TEXT: usize = 500;
 const MAX_CHANNEL_MEMORIES: usize = 32;
 const MAX_WARNINGS: usize = 200;
 const WARNING_LENGTH: usize = 500;
-const PREVIEW_ONLY: &str = "This agent export can be previewed. Applying it is unavailable.";
-
 #[derive(Default)]
 pub(crate) struct PreviewSession {
-    token: Mutex<Option<String>>,
+    active: Mutex<Option<Staged>>,
+}
+
+struct Staged {
+    path: PathBuf,
+    token: String,
+    fingerprint: [u8; 32],
 }
 
 struct Target {
@@ -101,18 +109,7 @@ fn routine_count(values: &[Value], owner: &str, warnings: &mut Vec<String>) -> u
             );
             break;
         }
-        let source = &routine["schedule"];
-        let schedule = if source["kind"] == "interval" && source.get("anchorAt").is_none() {
-            let mut copy = source.clone();
-            copy["anchorAt"] = json!(anchor);
-            crate::schedule::Schedule::parse(&copy)
-        } else {
-            crate::schedule::Schedule::parse(source)
-        };
-        if name(&routine["name"], ROUTINE_NAME_LIMIT).is_some()
-            && required(&routine["instruction"], ROUTINE_INSTRUCTION_LIMIT).is_some()
-            && schedule.is_some()
-        {
+        if routine_fields(routine, &anchor).is_some() {
             valid += 1;
         } else {
             warning(
@@ -122,6 +119,19 @@ fn routine_count(values: &[Value], owner: &str, warnings: &mut Vec<String>) -> u
         }
     }
     valid
+}
+
+fn routine_fields<'a>(routine: &'a Value, anchor: &str) -> Option<(&'a str, &'a str, Value)> {
+    let mut schedule = routine["schedule"].clone();
+    if schedule["kind"] == "interval" && schedule.get("anchorAt").is_none() {
+        schedule["anchorAt"] = json!(anchor);
+    }
+    crate::schedule::Schedule::parse(&schedule)?;
+    Some((
+        name(&routine["name"], ROUTINE_NAME_LIMIT)?,
+        required(&routine["instruction"], ROUTINE_INSTRUCTION_LIMIT)?,
+        schedule,
+    ))
 }
 
 fn memory_count(values: &[Value], owner: &str, limit: usize, warnings: &mut Vec<String>) -> usize {
@@ -153,13 +163,17 @@ fn avatar_url(
     let Some(bytes) = archive.read(path, limit)? else {
         return Ok(None);
     };
-    let mime = ["image/png", "image/jpeg", "image/webp"]
-        .into_iter()
-        .find(|mime| crate::agent_duplicate::valid_image(mime, &bytes));
+    let mime = avatar_mime(&bytes);
     Ok(mime.map(|mime| {
         *remaining_bytes -= bytes.len() as u64;
         format!("data:{mime};base64,{}", STANDARD.encode(bytes))
     }))
+}
+
+fn avatar_mime(bytes: &[u8]) -> Option<&'static str> {
+    ["image/png", "image/jpeg", "image/webp"]
+        .into_iter()
+        .find(|mime| crate::agent_duplicate::valid_image(mime, bytes))
 }
 
 fn preview_agent(
@@ -268,11 +282,7 @@ fn preview_channel(
     })))
 }
 
-fn preview(
-    mut archive: Archive<impl Read + Seek>,
-    target: &Target,
-    token: &str,
-) -> Result<Value, String> {
+fn read_manifest(archive: &mut Archive<impl Read + Seek>) -> Result<Value, String> {
     let bytes = archive
         .read(MANIFEST, MANIFEST_BYTES)?
         .ok_or("openbot-import.json exceeds 64 MiB.")?;
@@ -283,6 +293,15 @@ fn preview(
     if manifest["format"] != "openbot-agent-import" || manifest["version"].as_f64() != Some(1.0) {
         return Err("The ZIP must contain an openbot-agent-import version 1 manifest.".into());
     }
+    Ok(manifest)
+}
+
+fn preview(
+    archive: &mut Archive<impl Read + Seek>,
+    manifest: &Value,
+    target: &Target,
+    token: &str,
+) -> Result<Value, String> {
     let agents = manifest["agents"]
         .as_array()
         .filter(|agents| (1..=MAX_AGENTS).contains(&agents.len()))
@@ -290,7 +309,7 @@ fn preview(
     let channels = array(manifest.get("channels"))
         .filter(|channels| channels.len() <= MAX_CHANNELS)
         .ok_or("The ZIP can contain at most 100 channels.")?;
-    let mut warnings = vec![PREVIEW_ONLY.to_owned()];
+    let mut warnings = Vec::new();
     if archive.skipped != 0 {
         warning(
             &mut warnings,
@@ -306,7 +325,7 @@ fn preview(
             return Err(format!("Two agents use the key \"{id}\"."));
         }
         shown_agents.push(preview_agent(
-            &mut archive,
+            archive,
             agent,
             id,
             target,
@@ -337,9 +356,8 @@ fn preview(
     }))
 }
 
-fn preview_file(path: &Path, store: &Store, token: &str) -> Result<Value, String> {
-    let valid_file = std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file());
-    if !valid_file {
+fn snapshot(path: &Path) -> Result<(Archive<File>, [u8; 32]), String> {
+    if !std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file()) {
         return Err("Choose an agent export ZIP file.".into());
     }
     let file = std::fs::File::open(path).map_err(|_| "The agent export could not be opened.")?;
@@ -349,15 +367,39 @@ fn preview_file(path: &Path, store: &Store, token: &str) -> Result<Value, String
     if !metadata.is_file() || metadata.len() > MAX_ARCHIVE_BYTES {
         return Err("Choose an agent export ZIP file of up to 500 MiB.".into());
     }
-    let target = Target {
+    // Parse and extract from the same private bytes even if the source file changes mid-read.
+    let mut copy = tempfile::tempfile().map_err(|error| error.to_string())?;
+    let mut source = file.take(MAX_ARCHIVE_BYTES + 1);
+    let mut hash = Sha256::new();
+    let mut length = 0;
+    let mut buffer = [0; 64 * 1024];
+    loop {
+        let read = source
+            .read(&mut buffer)
+            .map_err(|error| error.to_string())?;
+        if read == 0 {
+            break;
+        }
+        length += read as u64;
+        if length > MAX_ARCHIVE_BYTES {
+            return Err("Choose an agent export ZIP file of up to 500 MiB.".into());
+        }
+        let bytes = &buffer[..read];
+        hash.update(bytes);
+        copy.write_all(bytes).map_err(|error| error.to_string())?;
+    }
+    Ok((Archive::new(copy, length)?, hash.finalize().into()))
+}
+
+fn target(store: &Store) -> Target {
+    Target {
         names: store
             .agents()
             .into_iter()
             .map(|agent| agent.name.to_lowercase())
             .collect(),
         memory_limit: crate::memories::limit(&store.db()).max(0) as usize,
-    };
-    preview(Archive::new(file, metadata.len())?, &target, token)
+    }
 }
 
 fn choose_file(backend: &Backend) -> Option<PathBuf> {
@@ -389,7 +431,7 @@ fn choose_file(backend: &Backend) -> Option<PathBuf> {
 fn local_scope(arg: &Value) -> Result<(), String> {
     match arg.get("serverId").and_then(Value::as_str) {
         Some(LOCAL_SERVER) => Ok(()),
-        Some(_) => Err("Agent export preview is only available on the local server.".into()),
+        Some(_) => Err("ZIP agent import is only available on the local server.".into()),
         None => Err("serverId is required.".into()),
     }
 }
@@ -398,34 +440,62 @@ impl PreviewSession {
     fn handle(
         &self,
         store: &Store,
+        root: &Path,
         channel: &str,
         arg: &Value,
         pick: impl FnOnce() -> Option<PathBuf>,
+        applied: impl FnOnce(apply::Receipt, bool) -> Value,
     ) -> Option<Result<Value, String>> {
         Some(match channel {
             // coverage-partial: agent-import:choose — prévia e validação de ZIP local, sem upload remoto.
             "agent-import:choose" => local_scope(arg).and_then(|()| {
-                let mut active = self.token.lock().unwrap_or_else(|error| error.into_inner());
+                let mut active = self
+                    .active
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
                 let Some(path) = pick() else {
                     return Ok(Value::Null);
                 };
                 *active = None;
                 let token = uuid::Uuid::new_v4().to_string();
-                let preview = preview_file(&path, store, &token)?;
-                *active = Some(token);
-                Ok(preview)
+                let (mut archive, fingerprint) = snapshot(&path)?;
+                let manifest = read_manifest(&mut archive)?;
+                let result = preview(&mut archive, &manifest, &target(store), &token)?;
+                *active = Some(Staged {
+                    path,
+                    token,
+                    fingerprint,
+                });
+                Ok(result)
             }),
             // coverage-partial: agent-import:discard — encerra a prévia local, sem sessão de upload remoto.
             "agent-import:discard" => local_scope(arg).and_then(|()| {
                 let token = required(&arg["payload"], 128).ok_or("token is required.")?;
-                let mut active = self.token.lock().unwrap_or_else(|error| error.into_inner());
-                if active.as_deref() == Some(token) {
+                let mut active = self
+                    .active
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                if active.as_ref().is_some_and(|slot| slot.token == token) {
                     *active = None;
                 }
                 Ok(Value::Null)
             }),
-            // coverage-partial: agent-import:apply — recusa persistência nesta etapa de prévia.
-            "agent-import:apply" => local_scope(arg).and(Err(PREVIEW_ONLY.into())),
+            // coverage-partial: agent-import:apply — ZIP local; habilidades ficam em arquivo, rotinas ficam pausadas e servidores remotos seguem pendentes.
+            "agent-import:apply" => local_scope(arg).and_then(|()| {
+                let input = apply::Input::parse(&arg["payload"])?;
+                let mut active = self
+                    .active
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                let (receipt, fresh) = apply::run(store, root, active.as_ref(), &input)?;
+                if active
+                    .as_ref()
+                    .is_some_and(|slot| slot.token == input.token)
+                {
+                    *active = None;
+                }
+                Ok(applied(receipt, fresh))
+            }),
             _ => return None,
         })
     }
@@ -436,7 +506,20 @@ impl PreviewSession {
         channel: &str,
         arg: &Value,
     ) -> Option<Result<Value, String>> {
-        self.handle(&backend.store, channel, arg, || choose_file(backend))
+        self.handle(
+            &backend.store,
+            &crate::paths::root(),
+            channel,
+            arg,
+            || choose_file(backend),
+            |receipt, fresh| receipt.response(backend, fresh),
+        )
+    }
+}
+
+pub(crate) fn recover(store: &Store) {
+    if let Err(error) = apply::recover(store, &crate::paths::root()) {
+        eprintln!("[agent-import] {error}");
     }
 }
 
@@ -494,12 +577,20 @@ mod tests {
         }
     }
 
+    fn preview_fixture(
+        mut archive: Archive<Cursor<Vec<u8>>>,
+        token: &str,
+    ) -> Result<Value, String> {
+        let manifest = read_manifest(&mut archive)?;
+        preview(&mut archive, &manifest, &target(), token)
+    }
+
     #[test]
     fn previews_wrapped_zip_using_the_upstream_response_fixture() {
         let expected = fixture();
         let archive = open_zip(fixture_zip(&expected, &expected["manifest"])).unwrap();
         assert_eq!(
-            preview(archive, &target(), "fixture-preview").unwrap(),
+            preview_fixture(archive, "fixture-preview").unwrap(),
             expected["preview"]
         );
     }
@@ -621,79 +712,307 @@ mod tests {
             let mut manifest = data["manifest"].clone();
             manifest["agents"][0][field] = replacement;
             let archive = open_zip(fixture_zip(&data, &manifest)).unwrap();
-            assert!(preview(archive, &target(), "fixture").is_err(), "{field}");
+            assert!(preview_fixture(archive, "fixture").is_err(), "{field}");
         }
         let mut manifest = data["manifest"].clone();
         let duplicate = manifest["agents"][0].clone();
         manifest["agents"].as_array_mut().unwrap().push(duplicate);
         let archive = open_zip(fixture_zip(&data, &manifest)).unwrap();
-        assert!(preview(archive, &target(), "fixture").is_err());
+        assert!(preview_fixture(archive, "fixture").is_err());
+    }
+
+    struct LocalFixture {
+        store: Store,
+        session: PreviewSession,
+        path: PathBuf,
+        original: Vec<u8>,
+        root: tempfile::TempDir,
+    }
+
+    impl LocalFixture {
+        fn new(manifest: &Value) -> Self {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("fixture.zip");
+            let original = fixture_zip(&fixture(), manifest);
+            std::fs::write(&path, &original).unwrap();
+            let store = Store::open(&root.path().join("fixture.db")).unwrap();
+            let existing = root.path().join("Agents").join("local");
+            std::fs::create_dir_all(&existing).unwrap();
+            std::fs::write(existing.join("existing.txt"), "keep").unwrap();
+            store
+                .insert_agent(&crate::store::Agent {
+                    id: "local".into(),
+                    name: "Existing Name".into(),
+                    workspace: existing.to_string_lossy().into_owned(),
+                    ..Default::default()
+                })
+                .unwrap();
+            Self {
+                root,
+                store,
+                session: PreviewSession::default(),
+                path,
+                original,
+            }
+        }
+
+        fn request(
+            &self,
+            channel: &str,
+            server: &str,
+            payload: Value,
+            pick: Option<PathBuf>,
+        ) -> Result<Value, String> {
+            self.session
+                .handle(
+                    &self.store,
+                    self.root.path(),
+                    channel,
+                    &json!({ "serverId": server, "payload": payload }),
+                    || pick,
+                    |receipt, _| receipt.wire(Vec::new()),
+                )
+                .unwrap()
+        }
+
+        fn choose(&self) -> Value {
+            self.request(
+                "agent-import:choose",
+                "local",
+                Value::Null,
+                Some(self.path.clone()),
+            )
+            .unwrap()
+        }
+
+        fn apply(&self, payload: Value) -> Result<Value, String> {
+            self.request("agent-import:apply", "local", payload, None)
+        }
+    }
+
+    fn selection(token: &Value) -> Value {
+        json!({ "token": token, "keys": ["demo"], "channelKeys": ["review"] })
     }
 
     #[test]
-    fn ipc_keeps_only_the_active_preview_and_never_applies_the_export() {
-        let data = fixture();
-        let path =
-            std::env::temp_dir().join(format!("openrust-import-{}.zip", uuid::Uuid::new_v4()));
-        let original = fixture_zip(&data, &data["manifest"]);
-        std::fs::write(&path, &original).unwrap();
-        let store = Store::memory();
-        store
-            .insert_agent(&crate::store::Agent {
-                id: "local".into(),
-                name: "Existing Name".into(),
-                ..Default::default()
-            })
-            .unwrap();
-        let session = PreviewSession::default();
-        let scoped = |payload| json!({ "serverId": "local", "payload": payload });
-        let chosen = session
-            .handle(&store, "agent-import:choose", &scoped(Value::Null), || {
-                Some(path.clone())
-            })
-            .unwrap()
-            .unwrap();
-        let token = chosen["token"].clone();
-        assert!(chosen["agents"][0]["nameExists"] == true);
+    fn imports_profile_files_avatar_and_channel_without_activating_package_content() {
+        let mut manifest = fixture()["manifest"].clone();
+        manifest["channels"][0]["memories"] = json!(["Channel note"]);
+        manifest["channels"][0]["routines"] = manifest["agents"][0]["routines"].clone();
+        manifest["channels"][0]["lead"] = json!("demo");
+        let fixture = LocalFixture::new(&manifest);
+        let chosen = fixture.choose();
+        assert_eq!(chosen["agents"][0]["nameExists"], true);
+        let request = selection(&chosen["token"]);
+        let result = fixture.apply(request.clone()).unwrap();
+        assert_eq!(fixture.apply(request.clone()).unwrap(), result);
         assert!(
-            session
-                .handle(
-                    &store,
-                    "agent-import:choose",
-                    &json!({ "serverId": "other", "payload": null }),
-                    || panic!("opened a remote picker")
-                )
-                .unwrap()
+            fixture
+                .apply(json!({ "token": chosen["token"], "keys": ["demo"], "channelKeys": [] }))
                 .is_err()
         );
+
+        let agents = fixture.store.agents();
+        assert_eq!(agents.len(), 2);
+        let agent = agents.iter().find(|agent| agent.id != "local").unwrap();
+        assert_eq!(agent.name, "Existing Name");
+        assert_eq!(agent.instructions, "Example instructions");
+        let dir = Path::new(&agent.workspace);
+        assert_eq!(
+            std::fs::read(dir.join("imported/note.txt")).unwrap(),
+            b"note"
+        );
+        assert!(dir.join("imported-skills/1/skill/SKILL.md").is_file());
+        assert!(!dir.join(".agents/skills").exists());
+        assert!(!dir.join("imported/node_modules").exists());
+        assert!(!dir.join(".openrust-import-owner").exists());
+        assert_eq!(
+            std::fs::read(fixture.root.path().join("Agents/local/existing.txt")).unwrap(),
+            b"keep"
+        );
+        assert_eq!(std::fs::read(&fixture.path).unwrap(), fixture.original);
+        let meta = crate::ob::meta(agent);
+        let version = meta["avatar"]["version"].as_str().unwrap();
         assert!(
-            session
-                .handle(&store, "agent-import:choose", &scoped(Value::Null), || None)
-                .unwrap()
+            fixture
+                .root
+                .path()
+                .join("avatars")
+                .join(&agent.id)
+                .join(format!("{version}.png"))
+                .is_file()
+        );
+        assert_eq!(
+            crate::memories::list(&fixture.store.db(), &agent.id).unwrap()[0].text,
+            "Example note"
+        );
+        let routine = crate::routines::list(&fixture.store, &agent.id);
+        assert_eq!(routine.len(), 1);
+        assert!(!routine[0].active);
+        assert!(routine[0].check_script.is_none());
+        let channel = result["channels"][0]["id"].as_str().unwrap();
+        let db = fixture.store.db();
+        let record = crate::channels::get(&db, channel).unwrap().unwrap();
+        assert_eq!(record["members"][0]["agentId"], agent.id);
+        assert_eq!(record["leadAgentId"], agent.id);
+        let note: String = db
+            .query_row(
+                "SELECT text FROM channel_memories WHERE channel_id=?1",
+                [channel],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(note, "Channel note");
+        let active: bool = db.query_row("SELECT json_extract(document, '$.active') FROM channel_routines WHERE channel_id=?1", [channel], |row| row.get(0)).unwrap();
+        assert!(!active);
+        drop(db);
+        assert!(result["warnings"].to_string().contains("imported paused"));
+
+        let reopened = Store::open(&fixture.root.path().join("fixture.db")).unwrap();
+        let retried = apply::run(
+            &reopened,
+            fixture.root.path(),
+            None,
+            &apply::Input::parse(&request).unwrap(),
+        )
+        .unwrap();
+        assert!(!retried.1);
+        assert_eq!(retried.0.wire(Vec::new()), result);
+        assert_eq!(reopened.agents().len(), 2);
+    }
+
+    #[test]
+    fn verifies_scope_selections_limit_and_archive_fingerprint_before_importing() {
+        let fixture = LocalFixture::new(&fixture()["manifest"]);
+        assert!(
+            fixture
+                .request(
+                    "agent-import:choose",
+                    "remote",
+                    Value::Null,
+                    Some(fixture.path.clone())
+                )
+                .is_err()
+        );
+        let chosen = fixture.choose();
+        let token = &chosen["token"];
+        let request = selection(token);
+        assert!(
+            fixture
+                .request("agent-import:choose", "local", Value::Null, None)
                 .unwrap()
                 .is_null()
         );
-        assert_eq!(session.token.lock().unwrap().as_deref(), token.as_str());
         assert!(
-            session
-                .handle(
-                    &store,
-                    "agent-import:apply",
-                    &scoped(json!({ "token": token, "keys": ["demo"], "channelKeys": ["review"] })),
-                    || None
-                )
-                .unwrap()
+            fixture
+                .request("agent-import:apply", "remote", request.clone(), None)
                 .is_err()
         );
-        let discarded = session
-            .handle(&store, "agent-import:discard", &scoped(token), || None)
-            .unwrap()
+        for invalid in [
+            json!({ "token": token, "keys": ["demo", "demo"], "channelKeys": [] }),
+            json!({ "token": token, "keys": ["unknown"], "channelKeys": [] }),
+            json!({ "token": token, "keys": ["demo"], "channelKeys": ["omitted"] }),
+        ] {
+            assert!(fixture.apply(invalid).is_err());
+        }
+        fixture
+            .store
+            .set_setting("host-agent-limit", r#"{"version":1,"limit":1}"#);
+        assert!(
+            fixture
+                .apply(request.clone())
+                .unwrap_err()
+                .contains("up to 1")
+        );
+        fixture.store.delete_setting("host-agent-limit");
+        let changed = self::fixture();
+        let mut manifest = changed["manifest"].clone();
+        manifest["source"]["app"] = json!("changed");
+        std::fs::write(&fixture.path, fixture_zip(&changed, &manifest)).unwrap();
+        assert!(
+            fixture
+                .apply(request.clone())
+                .unwrap_err()
+                .contains("changed after preview")
+        );
+        std::fs::write(&fixture.path, &fixture.original).unwrap();
+        assert!(
+            fixture
+                .request("agent-import:discard", "local", token.clone(), None)
+                .unwrap()
+                .is_null()
+        );
+        assert!(fixture.apply(request).is_err());
+        assert_eq!(fixture.store.agents().len(), 1);
+    }
+
+    #[test]
+    fn rolls_back_published_folders_and_can_retry_the_same_preview() {
+        let fixture = LocalFixture::new(&fixture()["manifest"]);
+        let request = selection(&fixture.choose()["token"]);
+        fixture
+            .store
+            .db()
+            .execute_batch(
+                "CREATE TRIGGER fail_receipt BEFORE UPDATE OF receipt ON agent_imports
+             BEGIN SELECT RAISE(ABORT, 'fixture commit failure'); END;",
+            )
             .unwrap();
-        assert!(discarded.is_null());
-        assert!(session.token.lock().unwrap().is_none());
-        assert_eq!(store.agents().len(), 1);
-        assert_eq!(store.agents()[0].name, "Existing Name");
-        assert_eq!(std::fs::read(&path).unwrap(), original);
-        std::fs::remove_file(path).unwrap();
+        assert!(
+            fixture
+                .apply(request.clone())
+                .unwrap_err()
+                .contains("fixture commit failure")
+        );
+        assert_eq!(fixture.store.agents().len(), 1);
+        assert_eq!(
+            std::fs::read_dir(fixture.root.path().join("Agents"))
+                .unwrap()
+                .count(),
+            1
+        );
+        assert_eq!(
+            std::fs::read_dir(fixture.root.path().join("avatars"))
+                .unwrap()
+                .count(),
+            0
+        );
+        let db = fixture.store.db();
+        for table in [
+            "channels",
+            "routines",
+            "projection_agent_memories",
+            "agent_imports",
+        ] {
+            let count: i64 = db
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                    row.get(0)
+                })
+                .unwrap();
+            assert_eq!(count, 0, "{table}");
+        }
+        db.execute_batch("DROP TRIGGER fail_receipt;").unwrap();
+        drop(db);
+        assert!(fixture.apply(request).is_ok());
+        assert_eq!(fixture.store.agents().len(), 2);
+    }
+
+    #[test]
+    fn skips_channels_whose_selected_members_were_not_imported() {
+        let mut manifest = fixture()["manifest"].clone();
+        manifest["agents"].as_array_mut().unwrap().push(json!({
+            "key": "other", "name": "Other", "description": "",
+        }));
+        let fixture = LocalFixture::new(&manifest);
+        let token = fixture.choose()["token"].clone();
+        let result = fixture
+            .apply(json!({
+                "token": token, "keys": ["other"], "channelKeys": ["review"],
+            }))
+            .unwrap();
+        assert!(result["channels"].as_array().unwrap().is_empty());
+        assert_eq!(result["skippedChannels"][0]["key"], "review");
+        assert!(fixture.store.agent_by_name("Other").is_some());
+        assert_eq!(fixture.store.agents().len(), 2);
     }
 }

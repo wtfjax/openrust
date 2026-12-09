@@ -40,6 +40,7 @@ pub struct Backend {
 
 impl Backend {
     pub fn start(store: Arc<Store>, emit: Emit, bench: Option<Instant>) -> Arc<Backend> {
+        crate::agent_import::recover(&store);
         let ob_cell: Arc<std::sync::OnceLock<Arc<Ob>>> = Arc::new(std::sync::OnceLock::new());
         let cell = ob_cell.clone();
         let rt = Runtime::start(

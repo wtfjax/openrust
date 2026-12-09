@@ -72,7 +72,7 @@ fn avatars_root() -> PathBuf {
 }
 
 /// avatarFileExtension.
-fn extension(mime: &str) -> Option<&'static str> {
+pub(crate) fn extension(mime: &str) -> Option<&'static str> {
     match mime {
         "image/png" => Some("png"),
         "image/jpeg" => Some("jpg"),

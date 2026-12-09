@@ -316,6 +316,19 @@ fn write(db: &Connection, id: &str, channel: &mut Map<String, Value>) -> Result<
     Ok(())
 }
 
+/// Creates a new, validated channel as part of an agent import transaction.
+pub(crate) fn insert_import(db: &Connection, id: &str, fields: &Value) -> Result<u64, String> {
+    let draft = draft(fields).ok_or(BAD_COMMAND)?;
+    if get(db, id)?.is_some() {
+        return Err(BAD_COMMAND.into());
+    }
+    let mut channel = update_draft(db, id, None, draft, false)?;
+    write(db, id, &mut channel)?;
+    Ok(revision(&channel))
+}
+
+pub(crate) use routines::insert_in as insert_import_routine;
+
 fn list(store: &Store) -> Result<Value, String> {
     let db = store.db();
     let mut statement = db

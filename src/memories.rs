@@ -709,13 +709,6 @@ pub fn set_inclusions(c: &Connection, agent: &str, changes: &[Change], user: boo
 }
 
 /// initializeAgentMemorySelection: manual memories first, newest first, while they fit.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "agent import calls it, and agent import is not ported yet"
-    )
-)]
 pub fn initialize_selection(c: &Connection, agent: &str) -> R<()> {
     tx(c, || {
         let mut st = c.prepare(

@@ -565,7 +565,7 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 ### agent-import
 
 - `agent-import:choose` · parcial: prévia e validação de ZIP local, sem upload remoto.
-- `agent-import:apply` · parcial: recusa persistência nesta etapa de prévia.
+- `agent-import:apply` · parcial: ZIP local; habilidades ficam em arquivo, rotinas ficam pausadas e servidores remotos seguem pendentes.
 - `agent-import:discard` · parcial: encerra a prévia local, sem sessão de upload remoto.
 - `agent-import:read-skill`
 - `agent-import:save-skill`

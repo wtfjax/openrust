@@ -1,4 +1,4 @@
-//! A read-only index of an agent export ZIP. Files are never extracted.
+//! A bounded index and reader for agent export ZIP files.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Seek, SeekFrom};
@@ -10,6 +10,34 @@ const MAX_ENTRIES: u64 = 200_000;
 const ZIP_INVALID: &str = "The agent export is not a valid ZIP.";
 const ZIP_LIMIT: &str = "The compressed or expanded agent export exceeds 500 MiB.";
 pub(super) const MANIFEST: &str = "openbot-import.json";
+
+pub(super) struct ExtractionBudget {
+    entries: u64,
+    bytes: u64,
+}
+
+impl Default for ExtractionBudget {
+    fn default() -> Self {
+        Self {
+            entries: MAX_ENTRIES,
+            bytes: MAX_ARCHIVE_BYTES,
+        }
+    }
+}
+
+impl ExtractionBudget {
+    pub(super) fn charge(&mut self, size: u64) -> Result<(), String> {
+        self.entries = self
+            .entries
+            .checked_sub(1)
+            .ok_or("The selected files exceed the import file count limit.")?;
+        self.bytes = self
+            .bytes
+            .checked_sub(size)
+            .ok_or("The selected files exceed the import size limit.")?;
+        Ok(())
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Entry {
@@ -253,6 +281,33 @@ impl<R: Read + Seek> Archive<R> {
             .fold((0, 0), |(count, bytes), (_, entry)| {
                 (count + 1, bytes + entry.size)
             })
+    }
+
+    pub(super) fn extract_tree(
+        &mut self,
+        path: &str,
+        root: &std::path::Path,
+        budget: &mut ExtractionBudget,
+    ) -> Result<(), String> {
+        let prefix = format!("{}{path}/", self.wrapper);
+        for (name, entry) in self
+            .entries
+            .range(prefix.clone()..)
+            .take_while(|(name, _)| name.starts_with(&prefix))
+        {
+            budget.charge(entry.size)?;
+            let target = root.join(&name[prefix.len()..]);
+            let parent = target.parent().ok_or(ZIP_INVALID)?;
+            std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+            let mut output = std::fs::File::create_new(target).map_err(|err| err.to_string())?;
+            let input = self.zip.by_index(entry.index).map_err(|_| ZIP_INVALID)?;
+            let copied = std::io::copy(&mut input.take(entry.size + 1), &mut output)
+                .map_err(|err| err.to_string())?;
+            if copied != entry.size {
+                return Err(ZIP_INVALID.into());
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn read(&mut self, path: &str, limit: u64) -> Result<Option<Vec<u8>>, String> {
