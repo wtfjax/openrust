@@ -47,6 +47,7 @@ mod dashboard_chart;
 mod dashboard_command;
 mod dashboard_refresh;
 mod dashboard_tool;
+mod deep_links;
 mod desktop_notifications;
 mod detect;
 #[cfg(windows)]
@@ -237,10 +238,13 @@ fn main() {
     }
     webview_args(prefs::use_gpu_at_start(&store));
     let appearance = prefs::appearance_at_start(&store);
+    let links = deep_links::Links::default();
+    links.receive(args.iter().map(String::as_str), |_| false);
     let result = tauri::Builder::default()
-        // A second launch focuses the window and forwards a template link, if supplied.
+        .manage(links)
+        // A second launch focuses the window and forwards a link, if supplied.
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            if !receive_template_links(app, args.iter().map(String::as_str)) {
+            if !receive_deep_links(app, args.iter().map(String::as_str)) {
                 tray::show_window(app);
             }
         }))
@@ -332,9 +336,6 @@ fn main() {
                 }),
                 bench.then_some(start),
             );
-            backend
-                .template_links
-                .receive(args.iter().map(String::as_str), |_| false);
             // Once the interface is up, let WebView2 drop its startup caches.
             if let Some(window) = app.get_webview_window("main") {
                 *backend.on_ready.lock().unwrap_or_else(|e| e.into_inner()) =
@@ -366,9 +367,9 @@ fn main() {
         .on_page_load(|webview, load| {
             if load.event() == tauri::webview::PageLoadEvent::Started
                 && webview.label() == "main"
-                && let Some(backend) = webview.app_handle().try_state::<Arc<ipc::Backend>>()
+                && let Some(links) = webview.app_handle().try_state::<deep_links::Links>()
             {
-                backend.template_links.page_loading();
+                links.page_loading();
             }
             #[cfg(windows)]
             if load.event() == tauri::webview::PageLoadEvent::Started {
@@ -453,7 +454,7 @@ fn main() {
             app.run(|handle, event| {
                 #[cfg(target_os = "macos")]
                 if let tauri::RunEvent::Opened { urls } = &event {
-                    receive_template_links(handle, urls.iter().map(url::Url::as_str));
+                    receive_deep_links(handle, urls.iter().map(url::Url::as_str));
                 }
                 if matches!(event, tauri::RunEvent::Exit)
                     && let Some(backend) = handle.try_state::<Arc<ipc::Backend>>()
@@ -474,14 +475,11 @@ fn main() {
     }
 }
 
-fn receive_template_links<'a>(
-    app: &tauri::AppHandle,
-    urls: impl IntoIterator<Item = &'a str>,
-) -> bool {
-    let Some(backend) = app.try_state::<Arc<ipc::Backend>>() else {
+fn receive_deep_links<'a>(app: &tauri::AppHandle, urls: impl IntoIterator<Item = &'a str>) -> bool {
+    let Some(links) = app.try_state::<deep_links::Links>() else {
         return false;
     };
-    let received = backend.template_links.receive(urls, |id| {
+    let received = links.receive(urls, |link| {
         app.get_webview_window("main").is_some_and(|window| {
             window
                 .url()
@@ -490,7 +488,7 @@ fn receive_template_links<'a>(
                     .emit_to(
                         tauri::EventTarget::webview("main"),
                         "openbot-ipc",
-                        serde_json::json!({"channel": agent_templates::links::OPEN, "value": id}),
+                        link.event(),
                     )
                     .is_ok()
         })

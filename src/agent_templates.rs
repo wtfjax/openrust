@@ -1,6 +1,5 @@
 //! Agent template previews, public details and local installs.
 
-pub(crate) mod links;
 mod public;
 
 use crate::ob::{LOCAL_SERVER, Ob};
@@ -40,7 +39,7 @@ pub(crate) fn required(value: &Value, max: usize) -> Option<&str> {
     bounded(value, max).filter(|value| !crate::js::trim(value).is_empty())
 }
 
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     id.len() == 22
         && id
             .bytes()

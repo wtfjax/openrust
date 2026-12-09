@@ -17,7 +17,6 @@ pub struct Backend {
     pub store: Arc<Store>,
     pub(crate) central_account: Option<crate::central_account::Account>,
     pub(crate) telegram_relay: crate::messaging::TelegramRelay,
-    pub(crate) template_links: crate::agent_templates::links::Links,
     pub ob: Arc<Ob>,
     pub(crate) webhooks: crate::workflow_webhooks::LocalWebhooks,
     pub detected: crate::detect::Shared,
@@ -103,7 +102,6 @@ impl Backend {
             telegram_relay,
             store,
             central_account,
-            template_links: Default::default(),
             ob,
             webhooks,
             detected,
@@ -281,9 +279,6 @@ impl Backend {
         }
         if let Some(result) = self.ob.handle(channel, &payload) {
             return result;
-        }
-        if channel == crate::agent_templates::links::TAKE {
-            return Ok(serde_json::json!(self.template_links.take()));
         }
         if let Some(result) = crate::agent_templates::handle(&self.ob, channel, &arg) {
             return result;
@@ -494,6 +489,7 @@ pub fn bench_line(line: &str) {
 #[tauri::command]
 pub async fn openbot_ipc(
     state: tauri::State<'_, Arc<Backend>>,
+    links: tauri::State<'_, crate::deep_links::Links>,
     webview: tauri::Webview,
     channel: String,
     args: Vec<Value>,
@@ -502,8 +498,11 @@ pub async fn openbot_ipc(
     if crate::voice_server::requires_main(channel.as_str()) && !main_webview_allowed(&webview) {
         return Err("Voice server configuration is only available in the main window.".into());
     }
-    if channel == crate::agent_templates::links::TAKE && !main_webview_allowed(&webview) {
-        return Err("Agent template links are only available in the main window.".into());
+    if let Some(target) = crate::deep_links::Target::from_channel(&channel) {
+        if !main_webview_allowed(&webview) {
+            return Err("Deep links are only available in the main window.".into());
+        }
+        return Ok(links.take(target));
     }
     if (crate::central_account::requires_online_account(&channel)
         || (backend.central_account.is_some()

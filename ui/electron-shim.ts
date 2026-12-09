@@ -202,7 +202,9 @@ export const ipcRenderer = {
     const snapshot = () => dockRead ? dockSnapshot : snapshotChannel ? islandSnapshots.get(snapshotChannel) : undefined;
     const before = snapshot();
     const call = () => invokeBackend(channel, args);
-    const waitsForEvents = channel === "app:get-chat-windows" || channel === "agent-templates:take-pending-link";
+    const waitsForEvents = channel === "app:get-chat-windows" ||
+      channel === "agent-templates:take-pending-link" ||
+      channel === "marketplace:take-pending-listing";
     const request = waitsForEvents ? eventBridge.then(call) : call();
     return request.then((value) => {
       const after = snapshot();
