@@ -16,6 +16,7 @@ pub type Emit = Arc<dyn Fn(&str, Value) + Send + Sync>;
 pub struct Backend {
     pub store: Arc<Store>,
     pub(crate) central_account: Option<crate::central_account::Account>,
+    pub(crate) telegram_relay: crate::messaging::TelegramRelay,
     pub ob: Arc<Ob>,
     pub(crate) webhooks: crate::workflow_webhooks::LocalWebhooks,
     pub detected: crate::detect::Shared,
@@ -88,9 +89,17 @@ impl Backend {
             .append(true)
             .open(crate::paths::root().join(".openrust").join("ipc.log"))
             .ok();
+        let central_account = crate::central_account::Account::configured();
+        let telegram_relay = crate::messaging::TelegramRelay::new(store.clone());
+        if central_account.is_some() {
+            let _ = telegram_relay
+                .credentials
+                .set(Arc::new(crate::team_host::relay_credentials));
+        }
         Arc::new(Backend {
+            telegram_relay,
             store,
-            central_account: crate::central_account::Account::configured(),
+            central_account,
             ob,
             webhooks,
             detected,
@@ -412,9 +421,13 @@ impl Backend {
         if let Some(result) = crate::mcp_servers::handle(&self.store, channel, &arg, &payload) {
             return result;
         }
-        if let Some(result) = crate::messaging::handle(&self.store, channel, &arg, |url| {
-            crate::external_links::open(self, url.as_str()).map(|_| ())
-        }) {
+        if let Some(result) = crate::messaging::handle(
+            &self.store,
+            channel,
+            &arg,
+            |url| crate::external_links::open(self, url.as_str()).map(|_| ()),
+            Some(&self.telegram_relay),
+        ) {
             return result;
         }
         if let Some(result) = crate::messaging::add_orchestrator(&self.ob, channel, &arg) {
@@ -473,6 +486,15 @@ pub async fn openbot_ipc(
         && !main_webview_allowed(&webview)
     {
         return Err("Account sign-in is only available in the main window.".into());
+    }
+    if backend.central_account.is_some()
+        && crate::messaging::telegram_account_request(
+            &channel,
+            args.first().unwrap_or(&Value::Null),
+        )
+        && !main_webview_allowed(&webview)
+    {
+        return Err("Telegram account connections are only available in the main window.".into());
     }
     #[cfg(windows)]
     if crate::dynamic_island::owns_ipc(&channel, webview.label()) {

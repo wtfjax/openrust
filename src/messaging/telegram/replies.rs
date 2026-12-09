@@ -380,6 +380,7 @@ mod tests {
                 "messaging:disconnect-telegram-chat",
                 &json!({ "workspaceId": "-102" }),
                 |_| panic!("unexpected link page"),
+                None,
             ),
             Some(Ok(Value::Null))
         );

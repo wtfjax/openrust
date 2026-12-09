@@ -119,13 +119,17 @@ pub(crate) fn requires_online_account(channel: &str) -> bool {
         )
 }
 
+pub(crate) fn service_origin() -> Url {
+    Url::parse(ORIGIN).expect("valid account origin")
+}
+
 impl Account {
     pub(crate) fn enabled() -> bool {
         cfg!(windows) && std::env::var("OPENRUST_ACCOUNT_SIGN_IN").as_deref() == Ok("1")
     }
 
     pub(crate) fn configured() -> Option<Self> {
-        Self::enabled().then(|| Self::new(Url::parse(ORIGIN).expect("valid account origin")))
+        Self::enabled().then(|| Self::new(service_origin()))
     }
 
     fn new(base: Url) -> Self {
@@ -1219,6 +1223,14 @@ mod tests {
             })
             .unwrap();
         assert_eq!(status["phase"], "idle");
+        {
+            let db = store.db();
+            let credentials = crate::team_host::relay_credentials(&db).unwrap();
+            assert_eq!(credentials.host_id, status["serverId"]);
+            assert_eq!(credentials.machine_token, "fixture-machine-token");
+            assert_eq!(credentials.auth_epoch, 1);
+            assert_eq!(credentials.auth_origin, service_origin());
+        }
         assert_eq!(
             handle(&account, &store, LIST_DEVICES, json!("local")),
             json!([{"sessionId":"test-mobile", "name":"Fixture Phone", "platform":"ios",
@@ -1229,6 +1241,7 @@ mod tests {
             signed_out()
         );
         assert!(active_id(&store.db()).unwrap().is_none());
+        assert!(crate::team_host::relay_credentials(&store.db()).is_none());
         assert!(
             crate::team_host::take_credential(&store.db(), "fixture-owner")
                 .unwrap()

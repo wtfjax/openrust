@@ -2,6 +2,7 @@
 
 use crate::central_account::{self, Account};
 use crate::host_identity::Identity;
+use crate::messaging::telegram::relay::Credentials;
 use crate::ob::{LOCAL_SERVER, Ob, iso};
 use crate::store::{Store, now_ms};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -188,6 +189,19 @@ fn active_binding_in(db: &Connection) -> Result<Option<(String, Host)>, String> 
 
 pub(crate) fn account_host_id(db: &Connection) -> Result<Option<Uuid>, String> {
     Ok(active_binding_in(db)?.map(|(_, host)| host.id))
+}
+
+pub(crate) fn relay_credentials(db: &Connection) -> Option<Credentials> {
+    let (_, host) = active_binding_in(db).ok()??;
+    let registration = host.registration?;
+    let machine_token = crate::secret::unprotect(&registration.sealed_token)
+        .filter(|token| central_account::valid_token(token))?;
+    Some(Credentials {
+        auth_origin: central_account::service_origin(),
+        host_id: host.id.to_string(),
+        machine_token,
+        auth_epoch: registration.epoch,
+    })
 }
 
 fn save(db: &Connection, account: &str, host: &Host) -> Result<(), String> {

@@ -210,7 +210,8 @@ pub(super) fn enqueue(store: &Store, delivery: &Delivery) -> Result<Option<Strin
     let bot = &delivery.bot_id;
     let fresh: bool = tx.query_row(
         "SELECT EXISTS (SELECT 1 FROM messaging_telegram_chats
-                        WHERE workspace_id = ?1 AND bot_user_id = ?2 AND enabled = 1 AND disconnected = 0)
+                        WHERE workspace_id = ?1 AND bot_user_id = ?2 AND enabled = 1 AND disconnected = 0
+                        AND NOT EXISTS (SELECT 1 FROM messaging_telegram_relay_chats WHERE chat_id = ?1))
             AND NOT EXISTS (SELECT 1 FROM messaging_telegram_messages
                             WHERE chat_id = ?1 AND bot_id = ?2 AND message_id = ?3)",
         params![chat, bot, message.id],

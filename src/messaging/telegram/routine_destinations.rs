@@ -4,7 +4,8 @@ use serde_json::{Value, json};
 
 pub(in crate::messaging) const CONNECTION_PREFIX: &str = "telegram:";
 const ACTIVE_CHATS: &str = "SELECT workspace_id, bot_user_id, name FROM messaging_telegram_chats
-     WHERE enabled = 1 AND disconnected = 0 AND bot_user_id IS NOT NULL";
+     WHERE enabled = 1 AND disconnected = 0 AND bot_user_id IS NOT NULL
+     AND NOT EXISTS (SELECT 1 FROM messaging_telegram_relay_chats WHERE chat_id = workspace_id)";
 
 struct Chat {
     id: String,

@@ -6,11 +6,12 @@ mod places;
 mod post;
 mod replies;
 pub(crate) mod results;
-mod telegram;
+pub(crate) mod telegram;
 
 pub(crate) use inbound::Mention;
 pub(crate) use replies::{DISCORD_KIND, receive, stopped, turn_ended};
 pub(crate) use telegram::KIND as TELEGRAM_KIND;
+pub(crate) use telegram::relay::Linker as TelegramRelay;
 pub(crate) use telegram::turn_ended as telegram_turn_ended;
 
 use crate::store::{Store, now_ms};
@@ -111,6 +112,10 @@ CREATE TABLE IF NOT EXISTS messaging_telegram_pending_link (
     place TEXT NOT NULL,
     expires_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS messaging_telegram_relay_chats (
+    chat_id TEXT PRIMARY KEY REFERENCES messaging_telegram_chats(workspace_id) ON DELETE CASCADE,
+    host_id TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS messaging_telegram_routine_destinations (
     routine_id TEXT PRIMARY KEY REFERENCES routines(id) ON DELETE CASCADE,
     chat_id TEXT NOT NULL REFERENCES messaging_telegram_chats(workspace_id),
@@ -165,13 +170,30 @@ const CONNECTORS_UNSUPPORTED: &str =
     "This server cannot manage its connections from here. Update OpenRust on the host.";
 const MAX_ROLE_NAME: usize = 100;
 
+pub(crate) fn telegram_account_request(channel: &str, arg: &Value) -> bool {
+    match channel {
+        "messaging:get-telegram-overview"
+        | "messaging:connect-telegram-chat"
+        | "messaging:disconnect-telegram-chat"
+        | "messaging:reconnect-telegram-chat"
+        | "messaging:set-telegram-enabled" => true,
+        "messaging:host-overview"
+        | "messaging:host-connect"
+        | "messaging:host-disconnect"
+        | "messaging:host-reconnect"
+        | "messaging:host-set-enabled" => arg["payload"]["platform"] == "telegram",
+        _ => false,
+    }
+}
+
 pub fn handle(
     store: &Store,
     channel: &str,
     arg: &Value,
     open: impl FnOnce(&url::Url) -> Result<(), String>,
+    relay: Option<&TelegramRelay>,
 ) -> Option<Result<Value, String>> {
-    telegram::handle(store, channel, arg, open)
+    telegram::handle(store, channel, arg, open, relay)
         .or_else(|| handle_with_api(store, channel, arg, DISCORD_API, gateway::status))
 }
 
@@ -844,9 +866,13 @@ mod tests {
     }
 
     fn call(store: &Store, channel: &str, arg: Value) -> Result<Value, String> {
-        handle(store, &format!("messaging:{channel}"), &arg, |_| {
-            panic!("unexpected link page")
-        })
+        handle(
+            store,
+            &format!("messaging:{channel}"),
+            &arg,
+            |_| panic!("unexpected link page"),
+            None,
+        )
         .unwrap()
     }
 

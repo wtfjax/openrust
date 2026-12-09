@@ -392,7 +392,7 @@ mod tests {
             transport
         };
         let chats = || {
-            super::super::overview(&store).unwrap()["connections"]
+            super::super::overview(&store, None).unwrap()["connections"]
                 .as_array()
                 .unwrap()
                 .clone()
@@ -444,7 +444,7 @@ mod tests {
         assert_eq!(chats()[0]["workspaceId"], "-101");
         assert_eq!(chats()[0]["workspaceName"], "Group title");
         assert_eq!(chats()[0]["botUserId"], "42");
-        super::super::disconnect(&store, "-101").unwrap();
+        super::super::disconnect(&store, "-101", None).unwrap();
         assert_eq!(
             handle(&delivery(-101, "/start", SECOND, true, false)),
             Ok(true)
@@ -480,7 +480,7 @@ mod tests {
                 Ok(true)
             );
             assert!(transport.acknowledged.get());
-            let overview = super::super::overview(&store).unwrap();
+            let overview = super::super::overview(&store, None).unwrap();
             if sender == 123 {
                 assert_eq!(overview["connections"][0]["workspaceName"], "Ana Costa");
             } else {
