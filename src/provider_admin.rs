@@ -2,6 +2,8 @@
 //! passed to the provider process only when it launches.
 // coverage-partial: provider-admin:set-api-key — credencial local para Claude, Codex e Antigravity; instalação de CLI e login gerenciado ainda faltam.
 // coverage-partial: provider-admin:clear-api-key — remove a credencial do OpenRust; a conta global da CLI permanece intacta.
+// coverage-partial: provider-admin:host-default-provider — consulta do servidor local; falta a administração de servidores remotos.
+// coverage-partial: provider-admin:set-host-default-provider — preferência do servidor local; falta a administração de servidores remotos.
 // coverage-partial: app:set-provider-api-key — usa o mesmo armazenamento local de chaves do servidor.
 // coverage-partial: app:clear-provider-api-key — remove a credencial do OpenRust; a conta global da CLI permanece intacta.
 
@@ -246,6 +248,21 @@ fn refresh(b: &Backend, p: &Value) -> Result<Value, String> {
     Ok(status)
 }
 
+fn require_local_host(scope: &Value) -> Result<(), String> {
+    if scope["serverId"].as_str() != Some(crate::ob::LOCAL_SERVER) {
+        return Err("The default provider is only available on the local server.".into());
+    }
+    Ok(())
+}
+
+fn default_provider_snapshot(state: Value) -> Value {
+    let provider = provider_id(&state["preferredProvider"]).ok();
+    let model = state
+        .get("preferredModel")
+        .filter(|model| provider.is_some() && crate::model_visibility::is_model_id(model));
+    json!({ "preferredProvider": provider, "preferredModel": model })
+}
+
 pub fn handle(
     b: &Backend,
     channel: &str,
@@ -268,6 +285,11 @@ pub fn handle(
         Ok(())
     };
     let result = match channel {
+        "provider-admin:host-default-provider" => require_local_host(scope)
+            .map(|()| default_provider_snapshot(crate::prefs::setup_state(&b.store))),
+        "provider-admin:set-host-default-provider" => require_local_host(scope).and_then(|()| {
+            crate::prefs::save_setup(b, &scope["payload"]).map(default_provider_snapshot)
+        }),
         "app:refresh-agent-providers" => refresh(b, p),
         "app:choose-installed-cli" => local().and_then(|()| crate::installed_cli::choose(b, p)),
         "provider-admin:get-api-key-state" | "app:get-provider-api-key-state" => provider_id(p)

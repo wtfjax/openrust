@@ -328,7 +328,7 @@ fn parse_setup(input: &Value) -> Result<Value, String> {
     Ok(json!({"completed": true, "preferredProvider": provider, "preferredModel": model}))
 }
 
-fn save_setup(b: &Backend, input: &Value) -> Result<Value, String> {
+pub(crate) fn save_setup(b: &Backend, input: &Value) -> Result<Value, String> {
     let state = parse_setup(input)?;
     // The OpenRust runtime is initialized during startup, independently of this preference.
     crate::store::Store::set_setting_in(&b.store.db(), &key(SETUP_STATE), &state.to_string())
