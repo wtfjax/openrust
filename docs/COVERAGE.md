@@ -492,7 +492,7 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 
 - `browser:take-control`
 - `browser:release-control`
-- `browser:answer-permission`
+- `browser:answer-permission` · parcial: geolocalização pontual na aba ativa da janela principal; permitir sempre, coordenadas remotas e bloqueios legados pendentes
 - `browser:teach-start`
 - `browser:teach-stop`
 - `browser:start-live-view`

@@ -119,7 +119,7 @@ fn validate_model(value: &Value) -> Result<Value, String> {
     {
         return Err("Invalid local browser window model.".into());
     }
-    Ok(super::display_without_notes(value.clone()))
+    Ok(super::display_for_auxiliary(value.clone()))
 }
 
 fn validate_action(value: &Value) -> Result<Value, String> {

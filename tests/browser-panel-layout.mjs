@@ -14,6 +14,9 @@ const files = [
   ["src/renderer/src/features/browser/browser-pip-controls.tsx", /export function BrowserPictureInPictureControls\(\)[\s\S]+openrust:browser-pip-drag/],
   ["src/renderer/src/features/conversation/conversation-scope.ts", /\.openPictureInPicture[\s\S]+\.then\(saveBrowserPipBounds\)[\s\S]+agentId !== props\.agent\?\.id \|\| !browserPipOpen\(\)/],
   ["src/renderer/src/helper.tsx", /^import "@openbot-preload";[\s\S]+<BrowserDockSurface \/>/],
+  ["src/renderer/src/features/conversation/BrowserFullViewAdapter.tsx", /browserExpandedOpen\(\) && activeBrowserTab\(\)\?\.permissionRequest !== undefined,[\s\S]+if \(requesting\) setActiveRightPanel\("browser"\)/],
+  ["src/renderer/src/features/conversation/ConversationBrowserLocation.tsx", /allowAlways=\{Boolean\(props\.runtime\) \|\| props\.server\?\.kind !== "local" \|\| !navigator\.userAgent\.includes\("Windows"\)\}/],
+  ["packages/ui/src/features/conversation/ConversationPrompts.tsx", /<Show when=\{props\.allowAlways !== false\}>[\s\S]+onClick=\{\(\) => props\.onAnswer\(true, true\)\}[\s\S]+<\/Show>/],
 ];
 
 for (const [relative, expected] of files) {

@@ -4,6 +4,8 @@
 mod dock;
 #[path = "browser_element_notes.rs"]
 mod element_notes;
+#[path = "browser_permissions.rs"]
+mod permissions;
 #[path = "browser_pip.rs"]
 mod pip;
 #[path = "browser_window.rs"]
@@ -34,8 +36,7 @@ use webview2_com::{
     ClearBrowsingDataCompletedHandler, CoTaskMemPWSTR, DocumentTitleChangedEventHandler,
     DownloadStartingEventHandler, FocusChangedEventHandler, HistoryChangedEventHandler,
     LaunchingExternalUriSchemeEventHandler, NavigationCompletedEventHandler,
-    NavigationStartingEventHandler, PermissionRequestedEventHandler, SourceChangedEventHandler,
-    WindowCloseRequestedEventHandler,
+    NavigationStartingEventHandler, SourceChangedEventHandler, WindowCloseRequestedEventHandler,
 };
 use windows_core::{BOOL, HSTRING, Interface, PWSTR, w};
 use wry::{WebContext, WebView, WebViewBuilder, WebViewExtWindows};
@@ -93,6 +94,7 @@ struct Tab {
     app: AppHandle,
     page: RefCell<Page>,
     notes: RefCell<element_notes::State>,
+    permission: RefCell<Option<permissions::Pending>>,
     size: Cell<(i32, i32)>,
     visible: Cell<bool>,
     focused: Cell<bool>,
@@ -175,6 +177,7 @@ enum Request {
     Display,
     ChangeElementNotes(String, element_notes::Change),
     TakeElementNotes(String),
+    AnswerPermission(permissions::Answer),
     Pip(pip::Request),
     Dock(dock::Request),
     Window(window::Request),
@@ -417,6 +420,10 @@ fn parse(channel: &str, payload: &Value) -> Option<Result<Request, String>> {
         "browser:element-notes-change" => element_notes::parse_change(payload)
             .map(|(tab, change)| Request::ChangeElementNotes(tab, change)),
         "browser:element-notes-take" => id(payload).map(Request::TakeElementNotes),
+        // coverage-partial: browser:answer-permission — geolocalização pontual na aba ativa da janela principal; permitir sempre, coordenadas remotas e bloqueios legados pendentes
+        "browser:answer-permission" => {
+            permissions::Answer::parse(payload).map(Request::AnswerPermission)
+        }
         "browser:set-visible" => (|| {
             let visible = payload["visible"]
                 .as_bool()
@@ -496,6 +503,7 @@ fn dispatch(app: AppHandle, ob: Arc<Ob>, request: Request, reply: Reply, rendere
             Err(error) => Err(error),
         },
         Request::Activate(id) => find(&id).and_then(|_| {
+            permissions::cancel_for_tab_switch(&id);
             BROWSER.with_borrow_mut(|browser| browser.active = Some(id));
             persist(&ob)?;
             sync_view()?;
@@ -519,12 +527,13 @@ fn dispatch(app: AppHandle, ob: Arc<Ob>, request: Request, reply: Reply, rendere
         Request::ChangeData { payload, delete } => {
             return clear_data(app, ob, &payload, delete, reply);
         }
-        Request::Display if pip::owns(renderer) => Ok(display_without_notes(display())),
+        Request::Display if pip::owns(renderer) => Ok(display_for_auxiliary(display())),
         Request::Display => Ok(display()),
         Request::ChangeElementNotes(id, change) => {
             find(&id).and_then(|tab| element_notes::change(&tab, change))
         }
         Request::TakeElementNotes(id) => find(&id).map(|tab| element_notes::take(&tab)),
+        Request::AnswerPermission(answer) => permissions::answer(answer).map(|()| Value::Null),
         Request::Visible {
             visible,
             bounds,
@@ -603,12 +612,19 @@ fn expire(request_id: u64) {
 
 pub fn close_all() {
     dock::shutdown();
-    drop(BROWSER.take());
+    let browser = BROWSER.take();
+    for tab in &browser.tabs {
+        permissions::cancel(tab);
+    }
+    drop(browser);
     window::shutdown();
     pip::shutdown();
 }
 
 pub fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
+    if window.label() == "main" && matches!(event, tauri::WindowEvent::Resized(_)) {
+        permissions::cancel_inactive();
+    }
     window::on_event(window, event);
     pip::on_event(window, event);
     dock::on_event(window, event);
@@ -616,16 +632,21 @@ pub fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
 
 pub fn main_page_loading(app: &AppHandle) {
     dock::shutdown();
-    BROWSER.with_borrow_mut(|browser| {
+    let tabs = BROWSER.with_borrow_mut(|browser| {
         browser.visible = false;
         browser.bounds = None;
+        browser.tabs.clone()
     });
+    for tab in tabs {
+        permissions::cancel(&tab);
+    }
     window::main_page_loading(app);
     pip::main_page_loading(app);
     let _ = sync_view();
 }
 
 pub fn main_visibility_changed() {
+    permissions::cancel_inactive();
     dock::refresh();
 }
 
@@ -727,25 +748,28 @@ fn display() -> Value {
 fn emit(ob: &Ob) {
     let state = display();
     if pip::is_open() {
-        pip::emit_renderer(DISPLAY_EVENT, &display_without_notes(state.clone()));
+        pip::emit_renderer(DISPLAY_EVENT, &display_for_auxiliary(state.clone()));
     }
     ob.emit_channel(DISPLAY_EVENT, state);
 }
 
-fn display_without_notes(mut state: Value) -> Value {
+fn display_for_auxiliary(mut state: Value) -> Value {
     if let Some(tabs) = state["tabs"].as_array_mut() {
         for tab in tabs.iter_mut().filter_map(Value::as_object_mut) {
             tab.remove("elementNotes");
+            tab.remove("permissionRequest");
         }
     }
     state
 }
 
-pub fn emit_desktop_note_state(app: &AppHandle, channel: &str, state: &Value) -> bool {
+pub fn emit_private_browser_state(app: &AppHandle, channel: &str, state: &Value) -> bool {
     if channel != DISPLAY_EVENT
-        || !state["tabs"]
-            .as_array()
-            .is_some_and(|tabs| tabs.iter().any(|tab| tab.get("elementNotes").is_some()))
+        || !state["tabs"].as_array().is_some_and(|tabs| {
+            tabs.iter().any(|tab| {
+                tab.get("elementNotes").is_some() || tab.get("permissionRequest").is_some()
+            })
+        })
     {
         return false;
     }
@@ -756,7 +780,7 @@ pub fn emit_desktop_note_state(app: &AppHandle, channel: &str, state: &Value) ->
     );
     let _ = app.emit_filter(
         "openbot-ipc",
-        json!({"channel": channel, "value": display_without_notes(state.clone())}),
+        json!({"channel": channel, "value": display_for_auxiliary(state.clone())}),
         |target| match target {
             EventTarget::AnyLabel { label }
             | EventTarget::Webview { label }
@@ -804,6 +828,7 @@ fn main_page() -> Option<Bounds> {
 }
 
 fn sync_native_view() -> Result<(), String> {
+    permissions::cancel_inactive();
     let (tabs, active) =
         BROWSER.with_borrow(|browser| (browser.tabs.clone(), browser.active.clone()));
     let host = NativeHost::active();
@@ -883,6 +908,7 @@ fn forget_destroyed_views(host: NativeHost) {
     let tabs = BROWSER.with_borrow(|browser| browser.tabs.clone());
     for tab in tabs.iter().filter(|tab| tab.host.get() == host) {
         let url = tab.url();
+        permissions::cancel(tab);
         tab.initial_url.replace(url);
         let page = tab.page.take();
         let error = "The browser window closed.";
@@ -1128,6 +1154,7 @@ fn remove_tab(id: &str) -> bool {
     });
     if let Some(tab) = tab {
         tab.closed.set(true);
+        permissions::cancel(&tab);
         let page = tab.page.take();
         for reply in page
             .current
@@ -1175,6 +1202,7 @@ impl Tab {
             app,
             page: RefCell::default(),
             notes: RefCell::default(),
+            permission: RefCell::default(),
             size: Cell::new(INITIAL_VIEWPORT),
             visible: Cell::new(false),
             focused: Cell::new(false),
@@ -1318,6 +1346,9 @@ impl Tab {
         });
         if let Some(notes) = self.notes.borrow().snapshot() {
             details["elementNotes"] = notes;
+        }
+        if let Some(permission) = self.permission.borrow().as_ref() {
+            details["permissionRequest"] = permission.public();
         }
         details
     }
@@ -1573,6 +1604,7 @@ impl Tab {
         let controller = view.controller();
         let view = view.webview();
         element_notes::bind_context_events(self, &view);
+        permissions::bind(self, &view)?;
         let mut token = 0;
         unsafe {
             let weak = Rc::downgrade(self);
@@ -1618,6 +1650,7 @@ impl Tab {
                         current.id.get_or_insert(id);
                     }
                     drop(page);
+                    permissions::cancel(&tab);
                     emit(&tab.ob);
                     Ok(())
                 })),
@@ -1673,6 +1706,7 @@ impl Tab {
                         page.generation = page.generation.wrapping_add(1);
                         let waiting = page.current.as_ref().is_some_and(|nav| nav.id.is_none());
                         drop(page);
+                        permissions::cancel(&tab);
                         element_notes::document_changed(&tab, new_document);
                         if let Err(error) = persist(&tab.ob) {
                             eprintln!("{error}");
@@ -1717,15 +1751,6 @@ impl Tab {
                         after_callback(&tab.app, move || {
                             let _ = close(&ob, &id);
                         });
-                    }
-                    Ok(())
-                })),
-                &mut token,
-            )?;
-            view.add_PermissionRequested(
-                &PermissionRequestedEventHandler::create(Box::new(|_, args| {
-                    if let Some(args) = args {
-                        args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
                     }
                     Ok(())
                 })),

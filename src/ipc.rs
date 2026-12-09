@@ -185,6 +185,7 @@ impl Backend {
                 || (channel == "agent:channels:command"
                     && arg.get("payload").unwrap_or(&arg)["type"] == "send")
                 || channel.starts_with("browser:window-")
+                || channel == "browser:answer-permission"
                 || channel.starts_with("browser-dock:")
                 || channel == "workflows:rotate-webhook-secret"
                 || channel == "workflows:github-options"
@@ -442,6 +443,10 @@ pub async fn openbot_ipc(
     #[cfg(windows)]
     if crate::dynamic_island::owns_ipc(&channel, webview.label()) {
         return crate::dynamic_island::invoke(backend, webview, channel, args).await;
+    }
+    #[cfg(windows)]
+    if channel == "browser:answer-permission" && !main_webview_allowed(&webview) {
+        return Err("Browser permission IPC is unavailable in this window.".into());
     }
     if crate::terminal::is_request(&channel) {
         if !main_webview_allowed(&webview) {

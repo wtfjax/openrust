@@ -264,6 +264,9 @@ try {
   assert.equal((await getFirst()).environment.viewport.height, sidebar.height);
   assert.equal(hits.filter(({ pathname }) => pathname === "/first").length, 1);
 
+  const stalePermission = { tabId: first.id, requestId: "stale-fixture", allow: false };
+  await assert.rejects(browser("answer-permission", stalePermission), /no longer active/);
+
   const isBrowserDock = (url) => /tauri\.localhost\/helper\.html\?surface=browser-dock$/.test(url);
   const publishDock = (data) => evaluate(`window.openbot.browserDock.publishPresentation(${JSON.stringify(data)}).then(() => true)`);
   const waitForDock = (shown) => until(() => evaluate(`window.dockStates.at(-1) === ${shown}`), `browser dock shown=${shown}`);
@@ -284,6 +287,7 @@ try {
   await until(() => overlay("Boolean(window.openbot?.browserDock?.getPresentation)"), "the browser dock preload");
   await waitForDock(true);
   assert.equal(await overlay("window.openbot.browserDock.getPresentation().then(model => model.draft.text)"), "Fixture draft");
+  await assert.rejects(invokeIn(overlay, "browser:answer-permission", stalePermission), /unavailable/);
   await assert.rejects(invokeIn(overlay, "browser-dock:publish-presentation", null), /unavailable/);
   await assert.rejects(invokeIn(overlay, "browser:window-open"), /unavailable/);
   await assert.rejects(invokeIn(overlay, "app:set-language-preference", { language: "en" }), /unavailable/);
@@ -319,18 +323,23 @@ try {
   await detached("window.windowModels = []; window.openbot.browser.onWindowModel(model => window.windowModels.push(model)); true");
   await assert.rejects(invokeIn(detached, "browser:window-close"), /unavailable/);
   await assert.rejects(invokeIn(detached, "browser-dock:get-presentation"), /unavailable/);
+  await assert.rejects(invokeIn(detached, "browser:answer-permission", stalePermission), /unavailable/);
   await assert.rejects(invokeIn(detached, "browser-dock:set-frame", { seq: 402, height: 80, glass: [] }), /unavailable/);
   await assert.rejects(invokeIn(detached, "browser:element-notes-take", first.id), /unavailable/);
   await assert.rejects(invokeIn(detached, "browser:set-visible", { visible: true, target: "main", bounds: sidebar }), /unavailable/);
   await assert.rejects(invokeIn(detached, "agent:list", { serverId: "local", payload: null }), /unavailable/);
   const model = {
-    tabs: await browser("list-tabs"), activeTabId: first.id, details: [], history: [],
+    tabs: (await browser("list-tabs")).map(tab => tab.id === first.id ? {
+      ...tab, permissionRequest: { id: "fixture", origin, permission: "geolocation" },
+    } : tab),
+    activeTabId: first.id, details: [], history: [],
     canReopen: false, canCloseTabs: true, liveViewTabId: null, liveViewClipboard: false, shortcuts: "pc",
   };
   await browser("window-model-publish", model);
   await until(() => detached(`window.windowModels.some(model => model.activeTabId === ${JSON.stringify(first.id)})`), "the window-scoped model event");
   assert.equal(await detached("window.openbot.browser.getWindowModel().then(model => model.activeTabId)"), first.id);
   assert(await detached("window.openbot.browser.getWindowModel().then(model => model.tabs.every(tab => tab.elementNotes === undefined))"));
+  assert(await detached("window.openbot.browser.getWindowModel().then(model => model.tabs.every(tab => tab.permissionRequest === undefined))"));
   const detachedPage = await until(async () => {
     const { width, height } = (await getFirst()).environment.viewport;
     return width !== sidebar.width && viewportHit(beforeDetach, width, height);
@@ -381,6 +390,7 @@ try {
   await assert.rejects(invokeIn(pip, "browser:set-visible", { visible: true, target: "main", bounds: sidebar }), /unavailable/);
   await assert.rejects(invokeIn(pip, "browser:window-model-get"), /unavailable/);
   await assert.rejects(invokeIn(pip, "browser-dock:get-presentation"), /unavailable/);
+  await assert.rejects(invokeIn(pip, "browser:answer-permission", stalePermission), /unavailable/);
   await assert.rejects(invokeIn(pip, "browser-dock:set-frame", { seq: 402, height: 80, glass: [] }), /unavailable/);
   await assert.rejects(invokeIn(pip, "agent:list", { serverId: "local", payload: null }), /unavailable/);
   const floatingPage = await until(async () => {

@@ -289,7 +289,7 @@ fn main() {
                     #[cfg(windows)]
                     browser_runtime::dock_preference_changed(&emitter, channel, &value);
                     #[cfg(windows)]
-                    if browser_runtime::emit_desktop_note_state(&emitter, channel, &value) {
+                    if browser_runtime::emit_private_browser_state(&emitter, channel, &value) {
                         return;
                     }
                     let payload = serde_json::json!({ "channel": channel, "value": value });

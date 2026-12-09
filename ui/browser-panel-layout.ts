@@ -56,6 +56,59 @@ export function browserPanelLayout() {
           '      (!props.runtime && props.server?.kind === "local" && navigator.userAgent.includes("Windows")))\n' +
           '      ? pickElements : undefined;',
         );
+        code = replace(
+          code,
+          '  if (full()) {\n    createEffect(',
+          '  if (full()) {\n' +
+          '    createEffect(\n' +
+          '      () => !props.runtime && props.server?.kind === "local" && navigator.userAgent.includes("Windows") &&\n' +
+          '        browserExpandedOpen() && activeBrowserTab()?.permissionRequest !== undefined,\n' +
+          '      (requesting) => { if (requesting) setActiveRightPanel("browser"); },\n' +
+          '    );\n' +
+          '    createEffect(',
+        );
+        return { code, map: null };
+      }
+      if (path.endsWith("/src/renderer/src/features/conversation/ConversationBrowserLocation.tsx")) {
+        const source = input.replaceAll("\r\n", "\n");
+        let code = replace(
+          source,
+          "  const { browserTabs, answerBrowserPermission, permissionAnswerPending } = useConversationViewScope();",
+          "  const { props, browserTabs, answerBrowserPermission, permissionAnswerPending } = useConversationViewScope();",
+        );
+        code = replace(
+          code,
+          "          request={entry().request}",
+          '          request={entry().request}\n' +
+          '          allowAlways={Boolean(props.runtime) || props.server?.kind !== "local" || !navigator.userAgent.includes("Windows")}',
+        );
+        return { code, map: null };
+      }
+      if (path.endsWith("/packages/ui/src/features/conversation/ConversationPrompts.tsx")) {
+        const source = input.replaceAll("\r\n", "\n");
+        let code = replace(
+          source,
+          "  request: BrowserPermissionRequest;\n",
+          "  request: BrowserPermissionRequest;\n  allowAlways?: boolean;\n",
+        );
+        const button = [
+          '          <Button',
+          '            variant="secondary"',
+          '            size="sm"',
+          '            type="button"',
+          '            disabled={props.pending}',
+          '            onClick={() => props.onAnswer(true, true)}',
+          '          >',
+          '            {t("browser.location.allowAlways")}',
+          "          </Button>",
+        ].join("\n");
+        code = replace(
+          code,
+          button,
+          '          <Show when={props.allowAlways !== false}>\n' +
+          button.split("\n").map((line) => "  " + line).join("\n") +
+          "\n          </Show>",
+        );
         return { code, map: null };
       }
       if (path.endsWith("/src/renderer/src/features/browser/browser-pip.tsx")) {
