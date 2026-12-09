@@ -687,9 +687,9 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 
 ### routine-results
 
-- `routine-results:options` · parcial: catálogo de canais de texto do Discord local.
-- `routine-results:destination` · parcial: leitura de destino do Discord no host local.
-- `routine-results:set-destination` · parcial: grava destinos verificados do Discord no host local.
+- `routine-results:options` · parcial: lista canais de texto do Discord e chats verificados do Telegram no host local.
+- `routine-results:destination` · parcial: lê escolhas locais de Discord e Telegram, sem relay.
+- `routine-results:set-destination` · parcial: grava canais Discord e chats Telegram verificados; somente Discord entrega resultados.
 - `routine-results:resend` · parcial: repete apenas envios do Discord com falha confirmada, preservando as partes já aceitas.
 
 ### custom-providers

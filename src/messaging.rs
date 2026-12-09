@@ -104,6 +104,12 @@ CREATE TABLE IF NOT EXISTS messaging_telegram_chats (
     disconnected INTEGER NOT NULL DEFAULT 0 CHECK (disconnected IN (0, 1)),
     created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS messaging_telegram_routine_destinations (
+    routine_id TEXT PRIMARY KEY REFERENCES routines(id) ON DELETE CASCADE,
+    chat_id TEXT NOT NULL REFERENCES messaging_telegram_chats(workspace_id),
+    bot_id TEXT NOT NULL,
+    chat_name TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS messaging_telegram_orchestrator (
     singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
     agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE

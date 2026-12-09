@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 const ADMINISTRATOR: u128 = 1 << 3;
 const VIEW_AND_SEND: u128 = (1 << 10) | (1 << 11);
 
-pub(super) fn options(store: &Store, api: &str) -> Result<Value, String> {
+pub(super) fn options(store: &Store, api: &str) -> Result<Vec<Value>, String> {
     let configured = {
         let db = store.db();
         let mut query = db.prepare(
@@ -43,7 +43,7 @@ pub(super) fn options(store: &Store, api: &str) -> Result<Value, String> {
             }))
         })
         .collect::<Vec<_>>();
-    Ok(Value::Array(choices))
+    Ok(choices)
 }
 
 fn bits(value: &Value) -> Option<u128> {

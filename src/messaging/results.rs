@@ -1,5 +1,6 @@
-//! Durable Discord delivery for local routine results and workflow outputs.
+//! Local routine destinations and durable Discord delivery for routine and workflow results.
 
+use super::telegram::routine_destinations as telegram;
 use super::{DISCORD_API, database_error, discord_get, places, post, snowflake};
 use crate::{
     ob::Ob,
@@ -101,11 +102,29 @@ fn chosen(db: &Connection, routine: &str) -> rusqlite::Result<Option<Destination
     .optional()
 }
 
+fn options(store: &Store, api: &str) -> Result<Value, String> {
+    let mut options = places::options(store, api)?;
+    options.extend(telegram::options(&store.db()).map_err(database_error)?);
+    Ok(Value::Array(options))
+}
+
+fn routine_destination(db: &Connection, routine: &str) -> rusqlite::Result<Value> {
+    if let Some(destination) = telegram::chosen(db, routine)? {
+        return Ok(destination);
+    }
+    Ok(chosen(db, routine)?.map_or(Value::Null, |target| target.value()))
+}
+
+enum Choice<'a> {
+    Discord(&'a Destination),
+    Telegram { connection: &'a str, place: &'a str },
+}
+
 fn save_destination(
     store: &Store,
     agent: &str,
     routine: &str,
-    target: Option<&Destination>,
+    target: Option<Choice<'_>>,
 ) -> Result<Value, String> {
     let mut db = store.db();
     let tx = db
@@ -121,7 +140,18 @@ fn save_destination(
     {
         return Err("This routine no longer exists.".into());
     }
-    if let Some(target) = target {
+    let telegram = match &target {
+        Some(Choice::Telegram { connection, place }) => Some(
+            telegram::save(&tx, routine, connection, place)
+                .map_err(database_error)?
+                .ok_or(CONNECTION_OFF)?,
+        ),
+        _ => {
+            telegram::clear(&tx, routine).map_err(database_error)?;
+            None
+        }
+    };
+    let saved = if let Some(Choice::Discord(target)) = target {
         tx.execute(
             "INSERT INTO messaging_discord_routine_destinations
                (routine_id, connection_id, bot_id, connection_name, place_id, place_name)
@@ -130,13 +160,15 @@ fn save_destination(
                place_id = excluded.place_id, place_name = excluded.place_name",
             params![routine, target.connection, target.bot, target.connection_name, target.place, target.place_name],
         ).map_err(database_error)?;
+        target.value()
     } else {
         tx.execute(
             "DELETE FROM messaging_discord_routine_destinations WHERE routine_id = ?",
             [routine],
         )
         .map_err(database_error)?;
-    }
+        telegram.unwrap_or(Value::Null)
+    };
     tx.execute(
         "UPDATE messaging_discord_results SET status = 'failed', reason = 'stopped', updated_at = ?1
          WHERE routine_id = ?2 AND agent_id = ?3 AND status = 'pending'
@@ -146,7 +178,35 @@ fn save_destination(
         params![now_ms(), routine, agent],
     ).map_err(database_error)?;
     tx.commit().map_err(database_error)?;
-    Ok(target.map_or(Value::Null, Destination::value))
+    Ok(saved)
+}
+
+fn set_destination(
+    store: &Store,
+    api: &str,
+    agent: &str,
+    routine: &str,
+    choice: &Value,
+) -> Result<Value, String> {
+    if choice.is_null() {
+        return save_destination(store, agent, routine, None);
+    }
+    let connection = choice["connectionId"].as_str().ok_or(INVALID)?;
+    let place = choice["placeId"].as_str().ok_or(INVALID)?;
+    if connection.starts_with(telegram::CONNECTION_PREFIX) {
+        choice["placeName"]
+            .as_str()
+            .filter(|name| crate::js::len(name) <= 256)
+            .ok_or(INVALID)?;
+        return save_destination(
+            store,
+            agent,
+            routine,
+            Some(Choice::Telegram { connection, place }),
+        );
+    }
+    let target = catalog_destination(store, api, connection, place).ok_or(CONNECTION_OFF)?;
+    save_destination(store, agent, routine, Some(Choice::Discord(&target)))
 }
 
 pub(crate) fn queue_routine(
@@ -224,13 +284,13 @@ fn resend(store: &Store, agent: &str, run: &str) -> Result<Value, String> {
     }
 }
 
-// coverage-partial: routine-results:options — catálogo de canais de texto do Discord local.
-// coverage-partial: routine-results:destination — leitura de destino do Discord no host local.
-// coverage-partial: routine-results:set-destination — grava destinos verificados do Discord no host local.
+// coverage-partial: routine-results:options — lista canais de texto do Discord e chats verificados do Telegram no host local.
+// coverage-partial: routine-results:destination — lê escolhas locais de Discord e Telegram, sem relay.
+// coverage-partial: routine-results:set-destination — grava canais Discord e chats Telegram verificados; somente Discord entrega resultados.
 // coverage-partial: routine-results:resend — repete apenas envios do Discord com falha confirmada, preservando as partes já aceitas.
 pub(crate) fn handle(ob: &Ob, channel: &str, input: &Value) -> Option<Result<Value, String>> {
     match channel {
-        "routine-results:options" => return Some(places::options(&ob.store, DISCORD_API)),
+        "routine-results:options" => return Some(options(&ob.store, DISCORD_API)),
         "routine-results:destination"
         | "routine-results:set-destination"
         | "routine-results:deliveries"
@@ -257,23 +317,13 @@ pub(crate) fn handle(ob: &Ob, channel: &str, input: &Value) -> Option<Result<Val
             .ok_or(INVALID)?;
         crate::routines::get(&ob.store, agent, routine).ok_or("This routine no longer exists.")?;
         match channel {
-            "routine-results:destination" => chosen(&ob.store.db(), routine)
-                .map(|target| target.map_or(Value::Null, |target| target.value()))
-                .map_err(database_error),
+            "routine-results:destination" => {
+                routine_destination(&ob.store.db(), routine).map_err(database_error)
+            }
             "routine-results:deliveries" => deliveries(&ob.store, agent, routine),
             _ => {
                 let choice = input.get("destination").ok_or(INVALID)?;
-                let target = if choice.is_null() {
-                    None
-                } else {
-                    let guild = choice["connectionId"].as_str().ok_or(INVALID)?;
-                    let channel = choice["placeId"].as_str().ok_or(INVALID)?;
-                    Some(
-                        catalog_destination(&ob.store, DISCORD_API, guild, channel)
-                            .ok_or(CONNECTION_OFF)?,
-                    )
-                };
-                let result = save_destination(&ob.store, agent, routine, target.as_ref())?;
+                let result = set_destination(&ob.store, DISCORD_API, agent, routine, choice)?;
                 crate::routines::changed(ob, agent);
                 Ok(result)
             }
@@ -576,10 +626,12 @@ mod tests {
     #[test]
     fn persists_the_owned_choice_and_deduplicates_the_same_routine_run() {
         let (store, run, target) = fixture();
-        assert!(save_destination(&store, "agent-b", "routine", Some(&target)).is_err());
+        assert!(
+            save_destination(&store, "agent-b", "routine", Some(Choice::Discord(&target))).is_err()
+        );
         assert!(chosen(&store.db(), "routine").unwrap().is_none());
         assert_eq!(
-            save_destination(&store, "agent-a", "routine", Some(&target)).unwrap(),
+            save_destination(&store, "agent-a", "routine", Some(Choice::Discord(&target))).unwrap(),
             target.value()
         );
         assert_eq!(
@@ -614,7 +666,7 @@ mod tests {
     #[test]
     fn changing_a_destination_cancels_the_pending_snapshot() {
         let (store, run, target) = fixture();
-        save_destination(&store, "agent-a", "routine", Some(&target)).unwrap();
+        save_destination(&store, "agent-a", "routine", Some(Choice::Discord(&target))).unwrap();
         queue_routine(&store.db(), &run, Some("one answer")).unwrap();
         save_destination(&store, "agent-a", "routine", None).unwrap();
         assert!(claim(&store, "routine:run").unwrap().is_none());
@@ -623,6 +675,153 @@ mod tests {
             "stopped"
         );
         assert!(resend(&store, "agent-a", "run").is_err());
+    }
+
+    const OFFLINE_API: &str = "http://127.0.0.1:1";
+
+    fn register_telegram(store: &Store) {
+        store
+            .db()
+            .execute_batch(
+                "INSERT INTO messaging_telegram_chats
+                (workspace_id, name, bot_user_id, enabled, disconnected, created_at) VALUES
+              ('-101', 'Fixture group', '31', 1, 0, 1),
+              ('42', 'Fixture direct chat', '32', 1, 0, 2),
+              ('-103', 'Paused group', '31', 0, 0, 3),
+              ('-104', 'Disconnected group', '31', 0, 1, 4),
+              ('-105', 'Unverified group', NULL, 1, 0, 5);",
+            )
+            .unwrap();
+    }
+
+    fn telegram_choice(connection: &str, place: &str) -> Value {
+        json!({"connectionId": connection, "placeId": place, "placeName": "Client label"})
+    }
+
+    #[test]
+    fn options_offer_only_verified_telegram_chats_with_distinct_connection_ids() {
+        let store = Store::memory();
+        register_telegram(&store);
+        assert_eq!(
+            options(&store, OFFLINE_API).unwrap(),
+            json!([
+                {"connectionId": "telegram:-101:31", "platform": "telegram", "connectionName": "Fixture group",
+                 "places": [{"id": "-101", "name": "Fixture group"}], "placesFailed": false},
+                {"connectionId": "telegram:42:32", "platform": "telegram", "connectionName": "Fixture direct chat",
+                 "places": [{"id": "42", "name": "Fixture direct chat"}], "placesFailed": false},
+            ])
+        );
+    }
+
+    #[test]
+    fn telegram_choice_requires_the_owned_routine_and_the_active_chat_and_bot() {
+        let (store, _, _) = fixture();
+        register_telegram(&store);
+        let set = |agent, choice| set_destination(&store, OFFLINE_API, agent, "routine", &choice);
+        let group = telegram_choice("telegram:-101:31", "-101");
+        assert!(set("agent-b", group.clone()).is_err());
+        for (connection, place) in [
+            ("telegram:-101:31", "42"),
+            ("telegram:-101:31", "t7"),
+            ("telegram:-101:32", "-101"),
+            ("telegram:-103:31", "-103"),
+            ("telegram:-104:31", "-104"),
+            ("telegram:-105:31", "-105"),
+        ] {
+            assert_eq!(
+                set("agent-a", telegram_choice(connection, place)),
+                Err(CONNECTION_OFF.into())
+            );
+        }
+        assert_eq!(
+            routine_destination(&store.db(), "routine").unwrap(),
+            Value::Null
+        );
+        let saved = set("agent-a", group.clone()).unwrap();
+        assert_eq!(saved["placeName"], "Fixture group");
+        assert_eq!(saved["connectionId"], "telegram:-101:31");
+        assert_eq!(saved["placeId"], "-101");
+        store.db().execute("UPDATE messaging_telegram_chats SET bot_user_id = '33' WHERE workspace_id = '-101'", []).unwrap();
+        assert_eq!(set("agent-a", group), Err(CONNECTION_OFF.into()));
+        assert_eq!(routine_destination(&store.db(), "routine").unwrap(), saved);
+        assert_eq!(
+            set("agent-a", telegram_choice("telegram:-101:33", "-101")).unwrap()["connectionId"],
+            "telegram:-101:33"
+        );
+        assert_eq!(set("agent-a", Value::Null).unwrap(), Value::Null);
+        assert_eq!(
+            routine_destination(&store.db(), "routine").unwrap(),
+            Value::Null
+        );
+    }
+
+    #[test]
+    fn switching_platforms_replaces_the_choice_without_queueing_a_telegram_result() {
+        let (store, run, discord) = fixture();
+        register_telegram(&store);
+        store.db().execute_batch(
+            "INSERT INTO messaging_telegram_messages (chat_id, bot_id, message_id, thread_key, lane_id)
+             VALUES ('-101', '31', 87, 't7', 'fixture-lane');
+             INSERT INTO messaging_telegram_replies (queue_id, chat_id, bot_id, message_id, state)
+             VALUES (1, '-101', '31', 87, 'ready');",
+        ).unwrap();
+        let set_discord = || {
+            save_destination(
+                &store,
+                "agent-a",
+                "routine",
+                Some(Choice::Discord(&discord)),
+            )
+        };
+        let set_telegram =
+            |choice| set_destination(&store, OFFLINE_API, "agent-a", "routine", &choice);
+        set_discord().unwrap();
+        queue_routine(&store.db(), &run, Some("Discord answer")).unwrap();
+        assert!(set_telegram(telegram_choice("telegram:-101:31", "42")).is_err());
+        assert_eq!(
+            routine_destination(&store.db(), "routine").unwrap(),
+            discord.value()
+        );
+        assert_eq!(
+            deliveries(&store, "agent-a", "routine").unwrap()[0]["status"],
+            "pending"
+        );
+
+        let saved = set_telegram(telegram_choice("telegram:42:32", "42")).unwrap();
+        assert_eq!(routine_destination(&store.db(), "routine").unwrap(), saved);
+        assert_eq!(
+            deliveries(&store, "agent-a", "routine").unwrap()[0]["reason"],
+            "stopped"
+        );
+        assert!(resend(&store, "agent-a", "run").is_err());
+        store
+            .db()
+            .execute("DELETE FROM messaging_discord_results", [])
+            .unwrap();
+        queue_routine(&store.db(), &run, Some("Telegram answer")).unwrap();
+        assert_eq!(deliveries(&store, "agent-a", "routine").unwrap(), json!([]));
+
+        set_discord().unwrap();
+        assert_eq!(
+            routine_destination(&store.db(), "routine").unwrap(),
+            discord.value()
+        );
+        assert!(telegram::chosen(&store.db(), "routine").unwrap().is_none());
+        queue_routine(&store.db(), &run, Some("New Discord answer")).unwrap();
+        assert_eq!(
+            deliveries(&store, "agent-a", "routine").unwrap()[0]["status"],
+            "pending"
+        );
+        let origin: (String, String, i64, String, String) = store.db().query_row(
+            "SELECT chat_id, bot_id, message_id, thread_key, state FROM messaging_telegram_messages
+             JOIN messaging_telegram_replies USING (chat_id, bot_id, message_id)",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+        ).unwrap();
+        assert_eq!(
+            origin,
+            ("-101".into(), "31".into(), 87, "t7".into(), "ready".into())
+        );
     }
 
     #[cfg(windows)]
@@ -712,7 +911,7 @@ mod tests {
     #[test]
     fn a_confirmed_partial_routine_result_resumes_after_the_last_post() {
         let (store, run, target) = fixture();
-        save_destination(&store, "agent-a", "routine", Some(&target)).unwrap();
+        save_destination(&store, "agent-a", "routine", Some(Choice::Discord(&target))).unwrap();
         queue_routine(&store.db(), &run, Some(&"x".repeat(2_100))).unwrap();
         let (api, server) = http_fixture(vec![
             Request {
