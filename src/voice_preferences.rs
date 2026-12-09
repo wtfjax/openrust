@@ -1,12 +1,14 @@
-//! Local reads for the voice settings panel. Preference files use OpenBot's v1 format.
+//! Local voice settings in OpenBot's v1 preference-file format.
 
 use serde_json::{Value, json};
-use std::io::ErrorKind;
-use std::path::Path;
+use std::io::{ErrorKind, Write};
+use std::path::{Path, PathBuf};
 
 const PARAKEET: &str = "parakeet-tdt-0.6b-v3";
 const WHISPER: &str = "whisper-turbo";
 const AUTOMATIC: &str = "automatic";
+const SPEEDS: &[f64] = &[0.75, 1.0, 1.25, 1.5, 2.0];
+const PAUSES: &[f64] = &[1500.0, 2000.0, 3000.0, 5000.0];
 const VOICE_MODELS: &[&str] = &[
     PARAKEET,
     "parakeet-unified-en-0.6b",
@@ -50,6 +52,10 @@ const CODEX_VOICES: &[&str] = &[
     "rivage", "selva", "sonna", "tinta", "viola",
 ];
 
+pub(crate) fn valid_speech_voice(input: &Value) -> bool {
+    choice(input, SPEECH_VOICES).is_some()
+}
+
 fn read_v1(path: &Path) -> Result<Value, String> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
@@ -66,6 +72,18 @@ fn read_v1(path: &Path) -> Result<Value, String> {
 
 fn choice<'a>(value: &'a Value, allowed: &[&str]) -> Option<&'a str> {
     value.as_str().filter(|item| allowed.contains(item))
+}
+
+fn number(value: &Value, allowed: &[f64]) -> Option<f64> {
+    value.as_f64().filter(|number| allowed.contains(number))
+}
+
+fn dictation_language(input: &Value) -> Option<&str> {
+    if input.as_str() == Some(AUTOMATIC) {
+        Some(AUTOMATIC)
+    } else {
+        choice(input, WHISPER_LANGUAGES)
+    }
 }
 
 fn default_dictation_model(locale: &str) -> &'static str {
@@ -100,12 +118,7 @@ fn preferred_languages(value: &Value) -> Option<&[Value]> {
 
 fn read_dictation(path: &Path, locale: impl FnOnce() -> String) -> Result<Value, String> {
     let value = read_v1(path)?;
-    let language = &value["language"];
-    let language = if language.as_str() == Some(AUTOMATIC) {
-        Some(AUTOMATIC)
-    } else {
-        choice(language, WHISPER_LANGUAGES)
-    };
+    let language = dictation_language(&value["language"]);
     let (model, language, preferred, saved) =
         match (choice(&value["modelId"], VOICE_MODELS), language) {
             (Some(model), Some(language)) => (
@@ -130,26 +143,75 @@ fn read_speech(path: &Path) -> Result<Value, String> {
         (Some(_), Some(_)) => saved,
         _ => Value::Null,
     };
+    Ok(speech_settings(&saved))
+}
+
+fn speech_settings(saved: &Value) -> Value {
     let voice = |key, allowed, default| choice(&saved[key], allowed).unwrap_or(default);
-    let speed = saved["speed"]
-        .as_f64()
-        .filter(|value| [0.75, 1.0, 1.25, 1.5, 2.0].contains(value))
-        .unwrap_or(1.0);
-    let turn_pause = saved["turnPauseMs"]
-        .as_f64()
-        .filter(|value| [1500.0, 2000.0, 3000.0, 5000.0].contains(value))
-        .unwrap_or(1500.0);
-    Ok(json!({
+    json!({
         "readReplies": saved["readReplies"] == true,
         "modelId": voice("modelId", SPEECH_MODELS, "supertonic-3"),
         "voice": voice("voice", SPEECH_VOICES, "F1"),
         "elevenLabsVoice": voice("elevenLabsVoice", ELEVENLABS_VOICES, "alice"),
         "xaiVoice": voice("xaiVoice", XAI_VOICES, "eve"),
-        "speed": speed,
+        "speed": number(&saved["speed"], SPEEDS).unwrap_or(1.0),
         "codexLive": saved["codexLive"] == true,
         "codexLiveVoice": choice(&saved["codexLiveVoice"], CODEX_VOICES),
-        "turnPauseMs": turn_pause as u32,
-    }))
+        "turnPauseMs": number(&saved["turnPauseMs"], PAUSES).unwrap_or(1500.0) as u32,
+    })
+}
+
+fn write_v1(path: &Path, value: &Value) -> Result<(), String> {
+    let error = |_| "Local voice preferences could not be saved.".to_owned();
+    let parent = path
+        .parent()
+        .ok_or("The voice preference path is invalid.")?;
+    let mut file = tempfile::NamedTempFile::new_in(parent).map_err(error)?;
+    serde_json::to_writer(&mut file, value)
+        .map_err(|_| "Local voice preferences could not be saved.".to_owned())?;
+    file.flush().map_err(error)?;
+    file.as_file().sync_all().map_err(error)?;
+    file.persist(path).map_err(|failure| error(failure.error))?;
+    Ok(())
+}
+
+fn save_dictation(path: &Path, input: &Value) -> Result<Value, String> {
+    let invalid = "Voice settings need a known model and language.";
+    let model = choice(&input["modelId"], VOICE_MODELS).ok_or(invalid)?;
+    let language = dictation_language(&input["language"]).ok_or(invalid)?;
+    let preferred = &input["preferredLanguages"];
+    let mut saved = json!({"version": 1, "modelId": model, "language": language});
+    if !preferred.is_null() {
+        let languages = preferred_languages(preferred)
+            .ok_or("Voice settings need known, distinct preferred languages.")?;
+        saved["preferredLanguages"] = json!(languages);
+    }
+    write_v1(path, &saved)?;
+    Ok(
+        json!({"modelId": model, "language": language, "preferredLanguages": preferred, "saved": true}),
+    )
+}
+
+fn save_speech(path: &Path, input: &Value) -> Result<Value, String> {
+    if !input["readReplies"].is_boolean()
+        || choice(&input["modelId"], SPEECH_MODELS).is_none()
+        || choice(&input["voice"], SPEECH_VOICES).is_none()
+        || choice(&input["elevenLabsVoice"], ELEVENLABS_VOICES).is_none()
+        || choice(&input["xaiVoice"], XAI_VOICES).is_none()
+        || number(&input["speed"], SPEEDS).is_none()
+        || !input["codexLive"].is_boolean()
+        || !input
+            .get("codexLiveVoice")
+            .is_some_and(|voice| voice.is_null() || choice(voice, CODEX_VOICES).is_some())
+        || number(&input["turnPauseMs"], PAUSES).is_none()
+    {
+        return Err("Speech settings need a known model, voice, speed and pause.".into());
+    }
+    let settings = speech_settings(input);
+    let mut saved = settings.clone();
+    saved["version"] = json!(1);
+    write_v1(path, &saved)?;
+    Ok(settings)
 }
 
 #[cfg(windows)]
@@ -198,19 +260,28 @@ fn system_language() -> String {
 }
 
 pub(crate) fn dictation(store: &crate::store::Store) -> Result<Value, String> {
-    read_dictation(
-        &crate::paths::root().join(".openrust/voice-preference.json"),
-        || {
-            crate::prefs::current_in(store, "app:get-language-preference")
-                .and_then(|value| value["language"].as_str().map(str::to_owned))
-                .filter(|language| language != "system")
-                .unwrap_or_else(system_language)
-        },
-    )
+    read_dictation(&preference_path("voice-preference.json"), || {
+        crate::prefs::current_in(store, "app:get-language-preference")
+            .and_then(|value| value["language"].as_str().map(str::to_owned))
+            .filter(|language| language != "system")
+            .unwrap_or_else(system_language)
+    })
 }
 
 pub(crate) fn speech() -> Result<Value, String> {
-    read_speech(&crate::paths::root().join(".openrust/speech-preference.json"))
+    read_speech(&preference_path("speech-preference.json"))
+}
+
+pub(crate) fn set_dictation(input: &Value) -> Result<Value, String> {
+    save_dictation(&preference_path("voice-preference.json"), input)
+}
+
+pub(crate) fn set_speech(input: &Value) -> Result<Value, String> {
+    save_speech(&preference_path("speech-preference.json"), input)
+}
+
+fn preference_path(name: &str) -> PathBuf {
+    crate::paths::root().join(".openrust").join(name)
 }
 
 #[cfg(test)]
@@ -268,5 +339,43 @@ mod tests {
         std::fs::write(&path, r#"{"version":2,"readReplies":true,"voice":"M3"}"#).unwrap();
         assert_eq!(read_speech(&path).unwrap(), defaults);
         assert!(read_speech(root.path()).is_err());
+    }
+
+    #[test]
+    fn updates_replace_preferences_and_invalid_updates_preserve_the_previous_value() {
+        let root = tempfile::tempdir().unwrap();
+        let dictation = root.path().join("voice.json");
+        let saved = save_dictation(
+            &dictation,
+            &json!({"modelId": WHISPER, "language": "pt", "preferredLanguages": ["pt", "en"]}),
+        )
+        .unwrap();
+        assert_eq!(read_dictation(&dictation, String::new).unwrap(), saved);
+        assert!(
+            save_dictation(
+                &dictation,
+                &json!({
+                    "modelId": WHISPER, "language": "pt", "preferredLanguages": ["pt", "pt"]
+                })
+            )
+            .is_err()
+        );
+        assert_eq!(read_dictation(&dictation, String::new).unwrap(), saved);
+        save_dictation(
+            &dictation,
+            &json!({"modelId": PARAKEET, "language": AUTOMATIC}),
+        )
+        .unwrap();
+        assert!(read_dictation(&dictation, String::new).unwrap()["preferredLanguages"].is_null());
+
+        let speech = root.path().join("speech.json");
+        let mut value = read_speech(&speech).unwrap();
+        value["readReplies"] = json!(true);
+        value["speed"] = json!(1.5);
+        let saved = save_speech(&speech, &value).unwrap();
+        assert_eq!(read_speech(&speech).unwrap(), saved);
+        value["speed"] = json!(2.5);
+        assert!(save_speech(&speech, &value).is_err());
+        assert_eq!(read_speech(&speech).unwrap(), saved);
     }
 }

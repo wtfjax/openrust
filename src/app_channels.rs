@@ -55,10 +55,16 @@ pub fn handle(
             "Provider runtime inspection is only available locally.".into(),
         ));
     }
+    if let Some(result) = crate::voice_server::handle(b, channel, p) {
+        return Some(result);
+    }
     Some(match channel {
         "app:get-info" => Ok(app_info()),
         "voice:get-settings" => crate::voice_preferences::dictation(&b.store),
+        "voice:set-settings" => crate::voice_preferences::set_dictation(p),
         "voice:get-speech-settings" => crate::voice_preferences::speech(),
+        // coverage-partial: voice:set-speech-settings — grava a preferência local; falta atualizar o estado dos modelos de fala.
+        "voice:set-speech-settings" => crate::voice_preferences::set_speech(p),
         // coverage-partial: update:get-status — estado da consulta de versões, sem fluxo de instalação.
         // coverage-partial: update:check — consulta a versão estável publicada no GitHub, sem instalador integrado.
         // coverage-partial: update:event — emite mudanças da consulta, sem eventos de instalação.

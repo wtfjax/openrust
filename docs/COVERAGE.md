@@ -3,7 +3,7 @@
 Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 (`packages/contracts/src/ipc-endpoints.ts`) que o backend em Rust responde. A contagem é estática e exclui os canais marcados como parciais no código.
 
-**464 de 1004 canais (46%).**
+**469 de 1004 canais (47%).**
 
 | Área | Em Rust | Faltam |
 |---|---:|---:|
@@ -11,7 +11,7 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 | `servers` | 12 | 43 |
 | `provider-admin` | 2 | 42 |
 | `agent` | 168 | 36 |
-| `voice` | 2 | 32 |
+| `voice` | 7 | 27 |
 | `app` | 49 | 25 |
 | `email` | 2 | 25 |
 | `auth` | 16 | 19 |
@@ -262,12 +262,11 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 
 - `voice:get-model-status`
 - `voice:get-model-statuses`
-- `voice:prepare-model`
+- `voice:prepare-model` · parcial: prepara o ditado pela rota configurada; faltam os modelos locais.
 - `voice:download-model`
 - `voice:cancel-model-download`
 - `voice:remove-model`
-- `voice:set-settings`
-- `voice:transcribe`
+- `voice:transcribe` · parcial: usa servidor de voz configurado; faltam os modelos locais e os provedores nativos.
 - `voice:set-api-key`
 - `voice:start-stream`
 - `voice:append-stream`
@@ -275,20 +274,16 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `voice:cancel-stream`
 - `voice:model-status`
 - `voice:stream-transcript`
-- `voice:set-speech-settings`
+- `voice:set-speech-settings` · parcial: grava a preferência local; falta atualizar o estado dos modelos de fala.
 - `voice:get-speech-model-status`
 - `voice:set-speech-api-key`
 - `voice:download-speech-model`
 - `voice:cancel-speech-model-download`
 - `voice:remove-speech-model`
-- `voice:speak`
+- `voice:speak` · parcial: usa servidor de voz configurado; faltam os modelos locais e os provedores nativos.
 - `voice:warm-speech`
 - `voice:keep-recording`
 - `voice:speech-model-status`
-- `voice:get-server`
-- `voice:probe-server`
-- `voice:set-server`
-- `voice:server-settings`
 - `voice:start-live`
 - `voice:stop-live`
 - `voice:live-event`

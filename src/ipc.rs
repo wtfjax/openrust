@@ -215,6 +215,7 @@ impl Backend {
                 || channel == "workflows:rotate-webhook-secret"
                 || channel == "workflows:github-options"
                 || channel.starts_with("instance-transfer:")
+                || crate::voice_server::contains_private_input(channel)
                 || channel == "workflows:github-run-last-event"
             {
                 let outcome = if result.is_ok() { "" } else { " -> ERR" };
@@ -488,6 +489,9 @@ pub async fn openbot_ipc(
     args: Vec<Value>,
 ) -> Result<Value, String> {
     let backend = state.inner().clone();
+    if crate::voice_server::requires_main(channel.as_str()) && !main_webview_allowed(&webview) {
+        return Err("Voice server configuration is only available in the main window.".into());
+    }
     if channel == crate::agent_templates::links::TAKE && !main_webview_allowed(&webview) {
         return Err("Agent template links are only available in the main window.".into());
     }

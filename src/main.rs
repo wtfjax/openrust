@@ -119,6 +119,7 @@ mod updates;
 mod usage;
 mod usage_limits;
 mod voice_preferences;
+mod voice_server;
 #[cfg(windows)]
 mod windows_notifications;
 mod workflow_answers;
