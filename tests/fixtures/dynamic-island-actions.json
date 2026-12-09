@@ -1,0 +1,8 @@
+[
+  { "type": "open-app" },
+  { "type": "open-agent", "serverId": "local", "agentId": "agent-1" },
+  { "type": "open-message", "serverId": "local", "agentId": "agent-1", "messageId": "m-1" },
+  { "type": "review-attention", "serverId": "local", "agentId": "agent-1", "requestId": 7 },
+  { "type": "open-failure", "serverId": "local", "agentId": "agent-1", "turnId": "t-1" },
+  { "type": "dismiss-failure", "serverId": "local", "agentId": "agent-1", "turnId": "t-1" }
+]

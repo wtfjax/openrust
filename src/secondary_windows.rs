@@ -315,7 +315,7 @@ impl SecondaryWindows {
 }
 
 // Registry changes and snapshots run on the UI thread so a close cannot overtake an open event.
-fn on_ui<T: Send + 'static>(
+pub(crate) fn on_ui<T: Send + 'static>(
     app: &AppHandle,
     task: impl FnOnce(AppHandle) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {

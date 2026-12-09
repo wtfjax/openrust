@@ -1,9 +1,13 @@
-use crate::{dynamic_island_presentation::*, ipc::Backend};
+use crate::{
+    dynamic_island_actions::{self, ACTION, PERFORM},
+    dynamic_island_presentation::*,
+    ipc::Backend,
+};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 use tauri::{
     AppHandle, Emitter, EventTarget, Manager, PhysicalPosition, PhysicalSize, Webview, WebviewUrl,
-    WebviewWindow, WebviewWindowBuilder,
+    WebviewWindowBuilder,
 };
 
 const REJECTED: &str = "Rejected Dynamic Island IPC request from this window.";
@@ -32,11 +36,7 @@ pub(crate) async fn invoke(
         webview.label(),
         webview.window().label(),
         url.as_str(),
-        crate::ipc::main_webview_url_allowed(&webview, &url)
-            && matches!(url.path(), "/" | "/index.html")
-            && !url
-                .query_pairs()
-                .any(|(key, _)| key == "window" || key == "surface"),
+        trusted_main_route(&webview, &url),
     );
     match (sender, channel.as_str()) {
         (Sender::Main, PUBLISH | SET_PREFERENCE) => {
@@ -49,20 +49,38 @@ pub(crate) async fn invoke(
             .map_err(|error| error.to_string())?
         }
         (Sender::Overlay, GET) => {
-            let island = backend.dynamic_island.state.lock().unwrap();
-            if island.sender(
-                webview.label(),
-                webview.window().label(),
-                url.as_str(),
-                false,
-            ) != Sender::Overlay
-            {
-                return Err(REJECTED.into());
-            }
-            Ok(island.presentation.clone())
+            let presentation = {
+                let island = backend.dynamic_island.state.lock().unwrap();
+                if island.sender(
+                    webview.label(),
+                    webview.window().label(),
+                    url.as_str(),
+                    false,
+                ) != Sender::Overlay
+                {
+                    return Err(REJECTED.into());
+                }
+                island.presentation.clone()
+            };
+            // The renderer requests its first snapshot while setting up the event listeners.
+            let _ = emit(&webview, GEOMETRY, &windows_notch_geometry());
+            Ok(presentation)
         }
+        (Sender::Overlay, PERFORM) => tauri::async_runtime::spawn_blocking(move || {
+            backend.dynamic_island.perform_action(
+                &app,
+                &backend,
+                webview.label(),
+                url.as_str(),
+                &input,
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())?,
         (Sender::Main | Sender::Overlay, GET_PREFERENCE) => Ok(preference(&backend)),
-        (Sender::Main, "dynamic-island:get-built-in-display-geometry") => Ok(Value::Null),
+        (Sender::Main, "dynamic-island:get-built-in-display-geometry") => {
+            Ok(windows_notch_geometry())
+        }
         (Sender::Overlay, "app:get-info") => Ok(crate::app_channels::app_info()),
         (Sender::Overlay, "app:get-language-preference" | "app:get-logo-color-preference") => {
             Ok(crate::prefs::current(&backend, &channel).unwrap_or(Value::Null))
@@ -77,6 +95,14 @@ pub(crate) async fn invoke(
     }
 }
 
+fn trusted_main_route(webview: &Webview, url: &url::Url) -> bool {
+    crate::ipc::main_webview_url_allowed(webview, url)
+        && matches!(url.path(), "/" | "/index.html")
+        && !url
+            .query_pairs()
+            .any(|(key, _)| key == "window" || key == "surface")
+}
+
 fn preference(backend: &Backend) -> Value {
     backend
         .store
@@ -87,6 +113,47 @@ fn preference(backend: &Backend) -> Value {
 }
 
 impl DynamicIsland {
+    fn perform_action(
+        &self,
+        app: &AppHandle,
+        backend: &Backend,
+        label: &str,
+        url: &str,
+        input: &Value,
+    ) -> Result<Value, String> {
+        let _update = self.updates.lock().unwrap();
+        let preference = preference(backend);
+        let action = {
+            let state = self.state.lock().unwrap();
+            if !visible(&state.presentation, &preference) {
+                return Err(REJECTED.into());
+            }
+            dynamic_island_actions::plan(
+                state.sender(label, label, url, false),
+                input,
+                &state.presentation,
+                |agent| backend.store.agent(agent).is_some(),
+            )?
+        };
+        let label = label.to_owned();
+        let url = url.to_owned();
+        crate::secondary_windows::on_ui(app, move |app| {
+            let overlay = app.get_webview_window(&label).ok_or(REJECTED)?;
+            if !overlay.url().is_ok_and(|current| current.as_str() == url) {
+                return Err(REJECTED.into());
+            }
+            let main = app.get_webview_window("main").ok_or(CLOSED)?;
+            let main_url = main.url().map_err(|_| REJECTED)?;
+            if !trusted_main_route(main.as_ref(), &main_url) {
+                return Err(REJECTED.into());
+            }
+            action.dispatch(
+                || crate::tray::show_window(&app),
+                |payload| emit(main.as_ref(), ACTION, payload),
+            )
+        })
+    }
+
     fn update(
         &self,
         app: &AppHandle,
@@ -172,7 +239,7 @@ impl DynamicIsland {
         if let Some(overlay) = overlay {
             if let Some(window) = app.get_webview_window(&overlay.label) {
                 if let Some((channel, value)) = event {
-                    emit(&window, channel, value)?;
+                    emit(window.as_ref(), channel, value)?;
                 }
                 if window.is_visible().map_err(|error| error.to_string())? != visible {
                     if visible {
@@ -276,7 +343,7 @@ impl DynamicIsland {
     }
 }
 
-fn emit(window: &WebviewWindow, channel: &str, value: &Value) -> Result<(), String> {
+fn emit(window: &Webview, channel: &str, value: &Value) -> Result<(), String> {
     let event = json!({"channel": channel, "value": value});
     let encoded = Value::String(event.to_string());
     window.eval(format!(

@@ -6,6 +6,7 @@ pub(crate) const PRESENTATION: &str = "dynamic-island:presentation";
 pub(crate) const GET_PREFERENCE: &str = "dynamic-island:get-preference";
 pub(crate) const SET_PREFERENCE: &str = "dynamic-island:set-preference";
 pub(crate) const PREFERENCE: &str = "dynamic-island:preference";
+pub(crate) const GEOMETRY: &str = "dynamic-island:geometry";
 pub(crate) const OVERLAY_PREFIX: &str = "dynamic-island-";
 pub(crate) const PAGE: &str =
     "helper.html?surface=dynamic-island&display=island&variant=production";
@@ -85,6 +86,10 @@ pub(crate) fn visible(presentation: &Value, preference: &Value) -> bool {
 
 pub(crate) fn idle() -> Value {
     json!({"serverId":"local","mode":"idle"})
+}
+
+pub(crate) const fn windows_notch_geometry() -> Value {
+    Value::Null
 }
 
 pub(crate) fn default_preference() -> Value {
@@ -185,11 +190,13 @@ fn summary(row: &Value) -> bool {
 }
 
 fn requested(row: &Value) -> bool {
+    summary(row) && valid_request_id(&row["requestId"])
+}
+
+pub(crate) fn valid_request_id(value: &Value) -> bool {
     const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
-    summary(row)
-        && (short(&row["requestId"], 160)
-            || integer(&row["requestId"])
-                .is_some_and(|id| (-MAX_SAFE_INTEGER..=MAX_SAFE_INTEGER).contains(&id)))
+    short(value, 160)
+        || integer(value).is_some_and(|id| (-MAX_SAFE_INTEGER..=MAX_SAFE_INTEGER).contains(&id))
 }
 
 fn question(row: &Value) -> bool {
@@ -229,7 +236,7 @@ fn list(value: &Value, limit: usize, check: impl Fn(&Value) -> bool) -> bool {
         .is_some_and(|rows| rows.len() <= limit && rows.iter().all(check))
 }
 
-fn short(value: &Value, max: usize) -> bool {
+pub(crate) fn short(value: &Value, max: usize) -> bool {
     value
         .as_str()
         .is_some_and(|value| !value.is_empty() && value.encode_utf16().count() <= max)

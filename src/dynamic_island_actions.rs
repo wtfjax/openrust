@@ -1,0 +1,256 @@
+use crate::dynamic_island_presentation::{Sender, short, valid_request_id};
+use serde_json::{Value, json};
+
+// coverage-partial: dynamic-island:perform-action — navegação local; faltam ações críticas e transferência do navegador.
+pub(crate) const PERFORM: &str = "dynamic-island:perform-action";
+// coverage-partial: dynamic-island:action — emite apenas as ações locais de navegação para a janela principal.
+pub(crate) const ACTION: &str = "dynamic-island:action";
+const INVALID: &str = "Dynamic Island action is invalid.";
+const UNAVAILABLE: &str = "This Dynamic Island action is unavailable.";
+const STALE: &str = "The Dynamic Island target is no longer available.";
+
+pub(crate) struct LocalAction {
+    reveal_main: bool,
+    event: Option<Value>,
+}
+
+impl LocalAction {
+    pub(crate) fn dispatch(
+        self,
+        show_main: impl FnOnce(),
+        send: impl FnOnce(&Value) -> Result<(), String>,
+    ) -> Result<Value, String> {
+        if self.reveal_main {
+            show_main();
+        }
+        if let Some(payload) = self.event {
+            send(&payload)?;
+        }
+        Ok(Value::Null)
+    }
+}
+
+pub(crate) fn plan(
+    sender: Sender,
+    input: &Value,
+    presentation: &Value,
+    local_agent_exists: impl FnOnce(&str) -> bool,
+) -> Result<LocalAction, String> {
+    if sender != Sender::Overlay {
+        return Err(UNAVAILABLE.into());
+    }
+    let kind = input["type"].as_str().ok_or(INVALID)?;
+    if kind == "open-app" {
+        return Ok(LocalAction {
+            reveal_main: true,
+            event: None,
+        });
+    }
+    if !short(&input["serverId"], 160) || !short(&input["agentId"], 160) {
+        return Err(INVALID.into());
+    }
+    let agent = input["agentId"].as_str().ok_or(INVALID)?;
+    if input["serverId"] != "local" || presentation["serverId"] != "local" {
+        return Err(UNAVAILABLE.into());
+    }
+
+    let mode = presentation["mode"].as_str().unwrap_or("");
+    let item = &presentation["item"];
+    let matches_agent = |row: &Value| row["agent"]["id"] == agent;
+    let target_field = match kind {
+        "open-agent" => {
+            if mode != "working"
+                || !presentation["working"]
+                    .as_array()
+                    .is_some_and(|rows| rows.iter().any(matches_agent))
+            {
+                return Err(STALE.into());
+            }
+            None
+        }
+        "open-message" => {
+            let message = &presentation["message"];
+            check_target(
+                input,
+                message,
+                "messageId",
+                |value| short(value, 160),
+                mode == "message" && matches_agent(message),
+            )?;
+            Some("messageId")
+        }
+        "review-attention" => {
+            check_target(
+                input,
+                item,
+                "requestId",
+                valid_request_id,
+                matches!(mode, "question" | "approval" | "takeover") && matches_agent(item),
+            )?;
+            Some("requestId")
+        }
+        "open-failure" | "dismiss-failure" => {
+            check_target(
+                input,
+                item,
+                "turnId",
+                |value| short(value, 160),
+                mode == "failed" && matches_agent(item),
+            )?;
+            Some("turnId")
+        }
+        _ => return Err(UNAVAILABLE.into()),
+    };
+    if !local_agent_exists(agent) {
+        return Err(STALE.into());
+    }
+    let mut event = json!({"type": kind, "serverId": "local", "agentId": agent});
+    if let Some(field) = target_field {
+        event[field] = input[field].clone();
+    }
+    Ok(LocalAction {
+        reveal_main: kind != "dismiss-failure",
+        event: Some(event),
+    })
+}
+
+fn check_target(
+    input: &Value,
+    presented: &Value,
+    field: &str,
+    well_formed: impl FnOnce(&Value) -> bool,
+    matches_agent_and_mode: bool,
+) -> Result<(), String> {
+    let id = &input[field];
+    if !well_formed(id) {
+        return Err(INVALID.into());
+    }
+    if !matches_agent_and_mode || id != &presented[field] {
+        return Err(STALE.into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    fn actions() -> Vec<Value> {
+        serde_json::from_str(include_str!(
+            "../tests/fixtures/dynamic-island-actions.json"
+        ))
+        .unwrap()
+    }
+
+    fn presentation(action: &Value) -> Value {
+        let agent = json!({"id":"agent-1"});
+        match action["type"].as_str().unwrap() {
+            "open-app" => json!({"serverId":"local","mode":"idle"}),
+            "open-agent" => {
+                json!({"serverId":"local","mode":"working","working":[{"agent":agent}]})
+            }
+            "open-message" => {
+                json!({"serverId":"local","mode":"message","message":{"agent":agent,"messageId":"m-1"}})
+            }
+            "review-attention" => {
+                json!({"serverId":"local","mode":"question","item":{"agent":agent,"requestId":7}})
+            }
+            _ => json!({"serverId":"local","mode":"failed","item":{"agent":agent,"turnId":"t-1"}}),
+        }
+    }
+
+    #[test]
+    fn navigation_dispatches_only_the_normalized_local_action() {
+        for action in actions() {
+            let shown = presentation(&action);
+            let mut input = action.clone();
+            input["unused"] = json!("not forwarded");
+            let effects = RefCell::new(Vec::new());
+            let value = plan(Sender::Overlay, &input, &shown, |agent| agent == "agent-1")
+                .unwrap()
+                .dispatch(
+                    || effects.borrow_mut().push(json!("show")),
+                    |event| {
+                        effects.borrow_mut().push(event.clone());
+                        Ok(())
+                    },
+                )
+                .unwrap();
+            assert_eq!(value, Value::Null);
+            let expected = match action["type"].as_str().unwrap() {
+                "open-app" => vec![json!("show")],
+                "dismiss-failure" => vec![action],
+                _ => vec![json!("show"), action],
+            };
+            assert_eq!(effects.into_inner(), expected);
+        }
+    }
+
+    #[test]
+    fn non_overlay_and_stale_or_remote_targets_cannot_dispatch() {
+        let mut actions = actions();
+        let action = actions.remove(2);
+        let shown = presentation(&action);
+        for sender in [Sender::Main, Sender::Other] {
+            assert!(
+                plan(sender, &action, &shown, |_| panic!(
+                    "unexpected local lookup"
+                ))
+                .is_err()
+            );
+        }
+        for (key, value) in [
+            ("serverId", json!("remote")),
+            ("agentId", json!("different")),
+            ("messageId", json!("older")),
+            ("messageId", json!("🙂".repeat(81))),
+            ("messageId", json!(42)),
+        ] {
+            let mut bad = action.clone();
+            bad[key] = value;
+            assert!(
+                plan(Sender::Overlay, &bad, &shown, |_| panic!(
+                    "unexpected local lookup"
+                ))
+                .is_err()
+            );
+        }
+        assert!(plan(Sender::Overlay, &action, &shown, |_| false).is_err());
+        let mut remote = shown.clone();
+        remote["serverId"] = json!("joined");
+        assert!(plan(Sender::Overlay, &action, &remote, |_| true).is_err());
+        for kind in [
+            "send-message",
+            "stop-agent",
+            "answer-prompt",
+            "respond-approval",
+            "open-browser-takeover",
+        ] {
+            let mut unsupported = action.clone();
+            unsupported["type"] = json!(kind);
+            assert!(plan(Sender::Overlay, &unsupported, &shown, |_| true).is_err());
+        }
+    }
+
+    #[test]
+    fn request_and_failure_actions_match_the_current_token_and_mode() {
+        let mut fixtures = actions().into_iter().skip(3);
+        let request = fixtures.next().unwrap();
+        let mut approval = presentation(&request);
+        approval["mode"] = json!("approval");
+        assert!(plan(Sender::Overlay, &request, &approval, |_| true).is_ok());
+        approval["item"]["requestId"] = json!(8);
+        assert!(plan(Sender::Overlay, &request, &approval, |_| true).is_err());
+        let mut oversized = request;
+        oversized["requestId"] = json!(9_007_199_254_740_992u64);
+        approval["item"]["requestId"] = oversized["requestId"].clone();
+        assert!(plan(Sender::Overlay, &oversized, &approval, |_| true).is_err());
+
+        for fail in fixtures {
+            let mut stale = presentation(&fail);
+            stale["item"]["turnId"] = json!("new-turn");
+            assert!(plan(Sender::Overlay, &fail, &stale, |_| true).is_err());
+        }
+    }
+}

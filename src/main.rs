@@ -41,6 +41,8 @@ mod detect;
 #[cfg(windows)]
 mod dynamic_island;
 #[cfg(windows)]
+mod dynamic_island_actions;
+#[cfg(windows)]
 mod dynamic_island_presentation;
 mod external_links;
 mod host_identity;

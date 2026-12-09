@@ -55,16 +55,27 @@ const islandSnapshotEvents = new Map([
   ["dynamic-island:get-presentation", "dynamic-island:presentation"],
   ["dynamic-island:get-preference", "dynamic-island:preference"],
 ]);
-if (islandHelper) {
+export function dynamicIslandEventAllowed(renderer: string, channel: string, source: "private" | "public"): boolean {
+  const overlay = renderer.startsWith("dynamic-island-");
+  if (channel === "dynamic-island:action") return source === "private" && renderer === "main";
+  if (channel === "dynamic-island:geometry" || channel === "dynamic-island:presentation") {
+    return source === "private" && overlay;
+  }
+  return source === "public" || (overlay && channel === "dynamic-island:preference");
+}
+if (islandHelper || webview.label === "main") {
   window.addEventListener("openrust-dynamic-island-event", (event) => {
     const payload: BackendEvent = (event as CustomEvent).detail;
+    if (!dynamicIslandEventAllowed(webview.label, payload.channel, "private")) return;
     if (payload.channel === "dynamic-island:presentation" || payload.channel === "dynamic-island:preference") {
       islandSnapshots.set(payload.channel, payload);
-      deliver({ payload });
     }
+    deliver({ payload });
   });
 }
-const eventBridge = browserHelper || islandHelper ? Promise.resolve() : webview.listen<BackendEvent>("openbot-ipc", deliver);
+const eventBridge = browserHelper || islandHelper ? Promise.resolve() : webview.listen<BackendEvent>("openbot-ipc", (event) => {
+  if (dynamicIslandEventAllowed(webview.label, event.payload.channel, "public")) deliver(event);
+});
 const terminalEvents = webview.label === "main"
   ? webview.listen<BackendEvent>("openrust-terminal", deliver)
   : Promise.resolve();
