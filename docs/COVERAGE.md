@@ -3,7 +3,7 @@
 Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 (`packages/contracts/src/ipc-endpoints.ts`) que o backend em Rust responde. A contagem é estática e exclui os canais marcados como parciais no código.
 
-**443 de 1004 canais (44%).**
+**444 de 1004 canais (44%).**
 
 | Área | Em Rust | Faltam |
 |---|---:|---:|
@@ -31,9 +31,9 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 | `agent-import` | 1 | 8 |
 | `instance-transfer` | 0 | 8 |
 | `provider-runtimes` | 0 | 7 |
-| `dynamic-island` | 8 | 7 |
 | `computer-use` | 0 | 7 |
 | `remote-desktop` | 1 | 7 |
+| `dynamic-island` | 9 | 6 |
 | `acp-registry` | 0 | 6 |
 | `bitwarden-connector` | 1 | 6 |
 | `link-account` | 0 | 5 |
@@ -208,8 +208,8 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `provider-admin:set-api-key` · parcial: credencial local para Claude, Codex e Antigravity; instalação de CLI e login gerenciado ainda faltam.
 - `provider-admin:clear-api-key` · parcial: remove a credencial do OpenRust; a conta global da CLI permanece intacta.
 - `provider-admin:get-runtimes` · parcial: consulta de runtimes apenas no servidor local.
-- `provider-admin:download-runtime`
-- `provider-admin:cancel-runtime`
+- `provider-admin:download-runtime` · parcial: armazena o arquivo verificado do Codex no servidor local Windows x64, sem instalar.
+- `provider-admin:cancel-runtime` · parcial: cancela apenas a transferência local do arquivo do Codex no Windows x64.
 - `provider-admin:check-runtime-updates` · parcial: no servidor local, confere apenas os metadados do Codex.
 - `provider-admin:save-custom-provider` · parcial: endpoint HTTP local; administração remota e configuração gerenciada de CLI ainda faltam.
 - `provider-admin:update-custom-provider` · parcial: endpoint HTTP local; administração remota e migração automática de agentes ainda faltam.
@@ -246,7 +246,7 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `agent:channel-folders:remove` · parcial: remove a pasta das configurações; a concessão aos membros ainda falta
 - `agent:channel-routines:create` · parcial: salva o agendamento, sem disparo automático no canal.
 - `agent:channel-routines:update` · parcial: altera o agendamento, sem disparo automático no canal.
-- `agent:channel-routines:test` · parcial: registra o resultado da tentativa; o executor do canal continua pendente.
+- `agent:channel-routines:test` · parcial: executa testes locais pelo responsável ou único membro; faltam roteamento por tarefas e remoto.
 - `agent:attachment-download` · parcial: progresso no salvamento individual local; a interface original acompanha apenas transferências remotas
 - `agent:attachment-import-progress` · parcial: progresso da gravação local na janela que iniciou a importação; transferência remota pendente
 - `agent:admin:preview-template` · parcial: prévia local, sem publicação ou leitura remota.
@@ -603,19 +603,9 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `provider-runtimes:download` · parcial: guarda o arquivo verificado do Codex no Windows x64.
 - `provider-runtimes:cancel` · parcial: cancela e limpa a transferência do Codex no Windows x64.
 - `provider-runtimes:measure-download` · parcial: mede versões removíveis no armazenamento local do OpenRust.
-- `provider-runtimes:remove-download` · parcial: operação indisponível, sem simulação pelo renderer.
+- `provider-runtimes:remove-download` · parcial: remove o arquivo reconhecido e expirado do Codex no Windows x64.
 - `provider-runtimes:check-for-updates` · parcial: confere apenas os metadados do Codex.
 - `provider-runtimes:event` · parcial: publica mudanças do catálogo e transferências do Codex.
-
-### dynamic-island
-
-- `dynamic-island:geometry`
-- `dynamic-island:perform-action`
-- `dynamic-island:perform-haptic`
-- `dynamic-island:action`
-- `dynamic-island:open-browser-takeover`
-- `dynamic-island:set-input-region`
-- `dynamic-island:set-xwayland`
 
 ### computer-use
 
@@ -636,6 +626,15 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `remote-desktop:select-display`
 - `remote-desktop:disconnect`
 - `remote-desktop:event`
+
+### dynamic-island
+
+- `dynamic-island:perform-action` · parcial: navegação local; faltam ações críticas e transferência do navegador.
+- `dynamic-island:perform-haptic`
+- `dynamic-island:action` · parcial: emite apenas as ações locais de navegação para a janela principal.
+- `dynamic-island:open-browser-takeover`
+- `dynamic-island:set-input-region`
+- `dynamic-island:set-xwayland`
 
 ### acp-registry
 
