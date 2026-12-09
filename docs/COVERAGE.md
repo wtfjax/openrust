@@ -681,7 +681,7 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 
 - `agent-templates:publish`
 - `agent-templates:unpublish`
-- `agent-templates:open-link` · parcial: entrega links recebidos pelo app; falta associação do protocolo no instalador.
+- `agent-templates:open-link` · parcial: entrega ao app por argumentos; falta associação do protocolo no instalador.
 
 ### notifications
 
@@ -750,7 +750,7 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 
 ### marketplace
 
-- `marketplace:open-listing`
+- `marketplace:open-listing` · parcial: entrega ao app por argumentos; falta associação do protocolo no instalador.
 
 ## Canais completos
 
