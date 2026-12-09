@@ -751,3 +751,609 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 ### marketplace
 
 - `marketplace:open-listing`
+
+## Canais completos
+
+<details>
+<summary>Mostrar os canais completos por área</summary>
+
+**`messaging`**
+
+- `messaging:set-discord-enabled`
+- `messaging:add-discord-orchestrator`
+- `messaging:get-discord-access`
+- `messaging:set-discord-access`
+
+**`servers`**
+
+- `servers:list`
+- `servers:set-muted`
+- `servers:set-notification-level`
+- `servers:take-pending-invite`
+- `servers:event`
+- `servers:mcp:list`
+- `servers:mcp:save`
+- `servers:mcp:remove`
+- `servers:mcp:set-enabled`
+- `servers:mcp:test`
+- `servers:mcp:get-access`
+- `servers:mcp:set-access`
+
+**`provider-admin`**
+
+- `provider-admin:get-api-key-state`
+- `provider-admin:list-custom-providers`
+
+**`agent`**
+
+- `agent:get-status`
+- `agent:get-runtime-snapshot`
+- `agent:get-usage`
+- `agent:list-models`
+- `agent:list`
+- `agent:session-settings:read`
+- `agent:session-settings:set`
+- `agent:session-settings:reset`
+- `agent:list-installed-skills`
+- `agent:channels:delete`
+- `agent:channels:set-image`
+- `agent:get-sidebar-layout`
+- `agent:mutate-sidebar-layout`
+- `agent:sidebar-pins:get`
+- `agent:sidebar-pins:set`
+- `agent:sidebar-pins:seed`
+- `agent:hidden:list`
+- `agent:hidden:set`
+- `agent:notification-levels:list`
+- `agent:notification-levels:set`
+- `agent:notification-rules:get`
+- `agent:notification-rules:set-defaults`
+- `agent:notification-rules:set-exception`
+- `agent:notification-rules:remove-exception`
+- `agent:save-profile`
+- `agent:create`
+- `agent:duplicate`
+- `agent:update`
+- `agent:set-avatar`
+- `agent:set-voices`
+- `agent:delete`
+- `agent:read-conversation`
+- `agent:read-conversation-page`
+- `agent:search-conversation-messages`
+- `agent:open-message-link`
+- `agent:search-conversation-files`
+- `agent:list-conversation-reads`
+- `agent:mark-conversation-read`
+- `agent:mark-conversation-unread`
+- `agent:send-message`
+- `agent:set-message-reaction`
+- `agent:delete-conversation-message`
+- `agent:list-queue`
+- `agent:list-active-queues`
+- `agent:list-waits`
+- `agent:cancel-wait`
+- `agent:list-pinned-messages`
+- `agent:set-message-pinned`
+- `agent:tasks:list`
+- `agent:tasks:list-archived`
+- `agent:tasks:read`
+- `agent:tasks:read-page`
+- `agent:tasks:read-around`
+- `agent:tasks:start`
+- `agent:tasks:run-queued-message`
+- `agent:tasks:branch`
+- `agent:tasks:stop`
+- `agent:tasks:close`
+- `agent:tasks:reopen`
+- `agent:tasks:rename`
+- `agent:tasks:delete`
+- `agent:tasks:reads`
+- `agent:tasks:mark-read`
+- `agent:acknowledge-failed-turn`
+- `agent:cancel-queued-message`
+- `agent:steer-queued-message`
+- `agent:edit-queued-message`
+- `agent:update-queued-message`
+- `agent:reorder-queue`
+- `agent:interrupt`
+- `agent:retry-turn`
+- `agent:clear-context`
+- `agent:delete-history`
+- `agent:compact-context`
+- `agent:tasks:compact-context`
+- `agent:respond-to-prompt`
+- `agent:respond-to-approval`
+- `agent:read-pending-approval`
+- `agent:set-credits-ask-muted`
+- `agent:read-credits-ask-muted`
+- `agent:list-pending-prompts`
+- `agent:event`
+- `agent:get-memory-selection`
+- `agent:set-memory-inclusion`
+- `agent:list-memories`
+- `agent:create-memory`
+- `agent:update-memory`
+- `agent:delete-memory`
+- `agent:clear-memories`
+- `agent:list-routines`
+- `agent:create-routine`
+- `agent:update-routine`
+- `agent:delete-routine`
+- `agent:test-routine`
+- `agent:list-routine-runs`
+- `agent:routine-calendar`
+- `agent:channel-memories:list`
+- `agent:channel-memories:create`
+- `agent:channel-memories:update`
+- `agent:channel-memories:delete`
+- `agent:channel-memories:clear`
+- `agent:channel-folders:list`
+- `agent:channel-folders:browse`
+- `agent:channel-routines:list`
+- `agent:channel-routines:delete`
+- `agent:channel-routines:runs`
+- `agent:import-attachment-data`
+- `agent:choose-attachments`
+- `agent:discard-draft-attachment`
+- `agent:download-attachments`
+- `agent:open-attachment`
+- `agent:stop-attachment-download`
+- `agent:open-shared-file`
+- `agent:open-workspace-file`
+- `agent:preview-shared-file`
+- `agent:preview-workspace-file`
+- `agent:release-file-preview`
+- `agent:add-preview-page`
+- `agent:list-workspace-directory`
+- `agent:folders:list`
+- `agent:folders:choose`
+- `agent:folders:add`
+- `agent:folders:remove`
+- `agent:folders:exclusions:choose`
+- `agent:folders:exclusions:add`
+- `agent:folders:exclusions:remove`
+- `agent:folders:browse`
+- `agent:instructions:read`
+- `agent:instructions:save`
+- `agent:instructions:reveal`
+- `agent:import-attachments`
+- `agent:admin:get-host-settings`
+- `agent:admin:update-host-settings`
+- `agent:admin:get-backup-models`
+- `agent:admin:update-backup-models`
+- `agent:admin:get-new-chat`
+- `agent:admin:update-new-chat`
+- `agent:admin:get-plan-card`
+- `agent:admin:update-plan-card`
+- `agent:admin:get-builtin-memory`
+- `agent:admin:update-builtin-memory`
+- `agent:admin:get-fast-mode`
+- `agent:admin:update-fast-mode`
+- `agent:admin:list-browser-profiles`
+- `agent:admin:create-browser-profile`
+- `agent:admin:edit-browser-profile`
+- `agent:admin:clear-browser-data`
+- `agent:admin:delete-browser-profile`
+- `agent:admin:get-browser-profile`
+- `agent:admin:update-browser-profile`
+- `agent:admin:get-agent-defaults`
+- `agent:admin:update-agent-defaults`
+- `agent:admin:set-agent-default-choice`
+- `agent:admin:list-browser-proxies`
+- `agent:admin:save-browser-proxy`
+- `agent:admin:delete-browser-proxy`
+- `agent:admin:get-browser-computer-sharing`
+- `agent:admin:set-browser-computer-sharing`
+- `agent:admin:list-browser-tab-profiles`
+- `agent:admin:get-settings`
+- `agent:admin:update-settings`
+- `agent:admin:list-skills`
+- `agent:admin:install-skill`
+- `agent:admin:uninstall-skill`
+- `agent:admin:set-skill-enabled`
+- `agent:admin:list-library-skills`
+- `agent:admin:delete-library-skills`
+- `agent:admin:add-marketplace-agent`
+
+**`voice`**
+
+- `voice:get-settings`
+- `voice:set-settings`
+- `voice:get-speech-settings`
+- `voice:get-server`
+- `voice:probe-server`
+- `voice:set-server`
+- `voice:server-settings`
+
+**`app`**
+
+- `app:get-info`
+- `app:get-setup-state`
+- `app:save-setup`
+- `app:setup-state`
+- `app:get-analytics-preference`
+- `app:get-analytics-default`
+- `app:analytics-preference`
+- `app:set-analytics-preference`
+- `app:report-renderer-timing`
+- `app:get-approval-automation`
+- `app:approval-automation`
+- `app:get-busy-message-mode`
+- `app:get-agent-defaults`
+- `app:get-agent-memory-limit`
+- `app:agent-memory-limit`
+- `app:get-remote-session-reuse`
+- `app:set-remote-session-reuse`
+- `app:get-behavior-preference`
+- `app:set-behavior-preference`
+- `app:get-language-preference`
+- `app:set-language-preference`
+- `app:language-preference`
+- `app:get-logo-color-preference`
+- `app:set-logo-color-preference`
+- `app:logo-color-preference`
+- `app:get-appearance-preference`
+- `app:set-appearance-preference`
+- `app:appearance-preference`
+- `app:list-installed-fonts`
+- `app:get-interface-size-preference`
+- `app:set-interface-size-preference`
+- `app:interface-size-preference`
+- `app:open-settings`
+- `app:open-update-settings`
+- `app:open-external`
+- `app:get-sent-message-stats`
+- `app:open-url`
+- `app:get-external-link-preference`
+- `app:set-external-link-preference`
+- `app:list-external-link-browsers`
+- `app:choose-external-link-app`
+- `app:external-link-fallback`
+- `app:get-chat-windows`
+- `app:chat-windows`
+- `app:quit-shortcut-hint`
+- `app:refresh-agent-providers`
+- `app:get-provider-api-key-state`
+- `app:provider-usage-resets`
+- `app:reset-provider-usage`
+
+**`email`**
+
+- `email:settings`
+- `email:set-settings`
+
+**`auth`**
+
+- `auth:get-state`
+- `auth:retry`
+- `auth:update-name`
+- `auth:update-avatar`
+- `auth:update-chat-color`
+- `auth:list-mobile-connected-devices`
+- `auth:list-account-sessions`
+- `auth:revoke-account-session`
+- `auth:revoke-mobile-connected-device`
+- `auth:logout`
+- `auth:list-owner-transfers`
+- `auth:list-extension-sign-in-requests`
+- `auth:answer-extension-sign-in-request`
+- `auth:deny-extension-sign-in-request`
+- `auth:unsnooze-extension-sign-in`
+- `auth:event`
+
+**`host`**
+
+- `host:get-status`
+- `host:event`
+
+**`host-admin`**
+
+- `host-admin:get-timezone`
+- `host-admin:set-timezone`
+- `host-admin:get-turn-limits`
+- `host-admin:set-turn-limits`
+- `host-admin:get-agent-limit`
+- `host-admin:set-agent-limit`
+- `host-admin:get-personality`
+- `host-admin:set-personality`
+- `host-admin:get-agent-memory-limit`
+- `host-admin:set-agent-memory-limit`
+- `host-admin:get-memory-review`
+- `host-admin:set-memory-review`
+- `host-admin:get-skill-learning`
+- `host-admin:set-skill-learning`
+- `host-admin:get-browsing-memory`
+- `host-admin:set-browsing-memory`
+- `host-admin:get-remote-chat-content`
+- `host-admin:set-remote-chat-content`
+- `host-admin:remote-chat-content`
+- `host-admin:get-machine-alerts`
+- `host-admin:set-machine-alerts`
+- `host-admin:get-prompt-cache-ttl`
+- `host-admin:set-prompt-cache-ttl`
+- `host-admin:get-cache-expiry-compaction`
+- `host-admin:set-cache-expiry-compaction`
+- `host-admin:get-media-approval-credits`
+- `host-admin:set-media-approval-credits`
+- `host-admin:get-claude-user-setup`
+- `host-admin:set-claude-user-setup`
+- `host-admin:get-context-compaction-sizes`
+- `host-admin:set-context-compaction-size`
+- `host-admin:get-provider-environment`
+- `host-admin:set-provider-environment`
+- `host-admin:get-model-visibility`
+- `host-admin:set-model-visibility`
+- `host-admin:get-agent-access`
+- `host-admin:set-agent-access`
+- `host-admin:get-audit-log`
+
+**`near-wallet`**
+
+- `near-wallet:status`
+
+**`github-connector`**
+
+- `github-connector:status`
+
+**`browser`**
+
+- `browser:open`
+- `browser:activate`
+- `browser:navigate`
+- `browser:reload`
+- `browser:stop`
+- `browser:close`
+- `browser:list-tabs`
+- `browser:get-display-state`
+- `browser:get-control-state`
+- `browser:capture-preview`
+- `browser:set-visible`
+- `browser:display-state-event`
+- `browser:picture-in-picture-close`
+- `browser:picture-in-picture-dock`
+- `browser:picture-in-picture-hide`
+- `browser:picture-in-picture-event`
+- `browser:window-open`
+- `browser:window-close`
+- `browser:window-focus`
+- `browser:window-dock`
+- `browser:window-model-publish`
+- `browser:window-model-get`
+- `browser:window-action`
+- `browser:window-model-event`
+- `browser:window-event`
+- `browser:element-notes-change`
+- `browser:element-notes-take`
+
+**`onepassword-connector`**
+
+- `onepassword-connector:status`
+
+**`password-managers`**
+
+- `password-managers:list`
+
+**`hosted-servers`**
+
+- `hosted-servers:list`
+
+**`update`**
+
+- `update:get-preference`
+- `update:set-preference`
+- `update:cancel-idle-restart`
+- `update:preference-event`
+
+**`crm`**
+
+- `crm:settings`
+- `crm:set-settings`
+
+**`instance-transfer`**
+
+- `instance-transfer:show-export`
+
+**`remote-desktop`**
+
+- `remote-desktop:list`
+
+**`bitwarden-connector`**
+
+- `bitwarden-connector:status`
+
+**`agent-import`**
+
+- `agent-import:read-skill`
+- `agent-import:save-skill`
+- `agent-import:choose-hermes`
+
+**`routine-results`**
+
+- `routine-results:deliveries`
+
+**`dynamic-island`**
+
+- `dynamic-island:get-preference`
+- `dynamic-island:set-preference`
+- `dynamic-island:publish-presentation`
+- `dynamic-island:get-presentation`
+- `dynamic-island:presentation`
+- `dynamic-island:preference`
+- `dynamic-island:geometry`
+- `dynamic-island:get-built-in-display-geometry`
+- `dynamic-island:perform-haptic`
+- `dynamic-island:set-interactive`
+- `dynamic-island:set-input-region`
+- `dynamic-island:set-xwayland`
+
+**`custom-providers`**
+
+- `custom-providers:list`
+
+**`custom-agents`**
+
+- `custom-agents:check`
+- `custom-agents:usage`
+
+**`credits`**
+
+- `credits:get-state`
+- `credits:get-activity`
+- `credits:get-catalog`
+
+**`agent-templates`**
+
+- `agent-templates:preview`
+- `agent-templates:get`
+- `agent-templates:install`
+- `agent-templates:take-pending-link`
+
+**`notifications`**
+
+- `notifications:get-preference`
+- `notifications:set-preference`
+- `notifications:open-settings`
+
+**`workflows`**
+
+- `workflows:list`
+- `workflows:get`
+- `workflows:create`
+- `workflows:rename`
+- `workflows:export-file`
+- `workflows:delete`
+- `workflows:save-graph`
+- `workflows:versions`
+- `workflows:version-graph`
+- `workflows:restore-version`
+- `workflows:start-run`
+- `workflows:run-step`
+- `workflows:stop-step`
+- `workflows:stop-run`
+- `workflows:retry-step`
+- `workflows:decide`
+- `workflows:runs`
+- `workflows:run`
+- `workflows:step-settings`
+- `workflows:github-catalog`
+- `workflows:github-history`
+- `workflows:keep-picture`
+- `workflows:media-providers`
+- `workflows:media-credits`
+- `workflows:media-catalog`
+- `workflows:media-price`
+- `workflows:folders`
+- `workflows:folder-action`
+- `workflows:set-spot`
+
+**`agent-dock`**
+
+- `agent-dock:publish-presentation`
+- `agent-dock:get-presentation`
+- `agent-dock:presentation`
+- `agent-dock:set-interactive`
+- `agent-dock:set-input-region`
+- `agent-dock:set-extent`
+- `agent-dock:set-xwayland`
+- `agent-dock:close-chat`
+- `agent-dock:list-displays`
+- `agent-dock:drag`
+- `agent-dock:moved`
+
+**`skills`**
+
+- `skills:local-list`
+- `skills:local-get`
+- `skills:local-create`
+- `skills:local-revise`
+- `skills:local-install`
+- `skills:list`
+- `skills:get`
+- `skills:get-by-slug`
+- `skills:plugin-catalog`
+- `skills:list-mine`
+- `skills:list-installed`
+- `skills:install`
+- `skills:uninstall`
+- `skills:set-enabled`
+
+**`marketplace-agents`**
+
+- `marketplace-agents:list`
+- `marketplace-agents:get`
+- `marketplace-agents:get-listing`
+- `marketplace-agents:list-mine`
+- `marketplace-agents:install`
+
+**`maintenance`**
+
+- `maintenance:export-data`
+
+**`browser-dock`**
+
+- `browser-dock:publish-presentation`
+- `browser-dock:get-presentation`
+- `browser-dock:presentation`
+- `browser-dock:perform-action`
+- `browser-dock:action`
+- `browser-dock:shown`
+
+**`provider-detection`**
+
+- `provider-detection:scan-model-servers`
+- `provider-detection:get-settings`
+- `provider-detection:set-settings`
+- `provider-detection:scan-agents`
+
+**`storage`**
+
+- `storage:get-usage`
+- `storage:get-disk`
+- `storage:get-machine-metrics`
+- `storage:delete-file`
+- `storage:clear`
+- `storage:open-file`
+- `storage:open-location`
+- `storage:get-library-folders`
+- `storage:change-library-folders`
+- `storage:get-dashboard`
+- `storage:change-dashboard`
+- `storage:get-removable-runtimes`
+
+**`plugins`**
+
+- `plugins:take-pending-listing`
+
+**`marketplace`**
+
+- `marketplace:take-pending-listing`
+
+**`terminal`**
+
+- `terminal:open`
+- `terminal:write`
+- `terminal:resize`
+- `terminal:output`
+- `terminal:exit`
+
+**`routine-feed`**
+
+- `routine-feed:get`
+- `routine-feed:create`
+- `routine-feed:remove`
+
+**`events`**
+
+- `events:get-status`
+- `events:list-routines`
+- `events:save-routine`
+- `events:delete-routine`
+- `events:test-routine`
+- `events:rotate-secret`
+- `events:set-secret`
+- `events:give-secret-to-agent`
+- `events:send-test-event`
+- `events:list-activity`
+- `events:list-routine-runs`
+
+</details>

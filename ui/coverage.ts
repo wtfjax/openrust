@@ -53,5 +53,13 @@ for (const [name, a] of rows) {
   if (a.missing.length === 0) continue;
   md += `\n### ${name}\n\n${a.missing.map((c) => `- \`${c}\`${partial.has(c) ? ` · parcial: ${partial.get(c)}` : ""}`).join("\n")}\n`;
 }
+
+md += `\n## Canais completos\n\n<details>\n<summary>Mostrar os canais completos por área</summary>\n`;
+for (const [name, a] of rows) {
+  if (a.done.length === 0) continue;
+  md += `\n**\`${name}\`**\n\n${a.done.map((c) => `- \`${c}\``).join("\n")}\n`;
+}
+md += `\n</details>\n`;
+
 writeFileSync(join(root, "docs/COVERAGE.md"), md);
 console.log(`${done}/${total} channels in Rust; ${rows.filter(([, a]) => a.missing.length).length} areas with gaps`);
