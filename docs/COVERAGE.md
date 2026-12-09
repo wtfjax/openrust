@@ -3,7 +3,7 @@
 Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 (`packages/contracts/src/ipc-endpoints.ts`) que o backend em Rust responde. A contagem é estática e exclui os canais marcados como parciais no código.
 
-**469 de 1004 canais (47%).**
+**471 de 1004 canais (47%).**
 
 | Área | Em Rust | Faltam |
 |---|---:|---:|
@@ -29,22 +29,22 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 | `crm` | 2 | 8 |
 | `provider-runtimes` | 0 | 7 |
 | `computer-use` | 0 | 7 |
-| `agent-import` | 2 | 7 |
 | `instance-transfer` | 1 | 7 |
 | `remote-desktop` | 1 | 7 |
 | `acp-registry` | 0 | 6 |
 | `bitwarden-connector` | 1 | 6 |
+| `agent-import` | 3 | 6 |
 | `link-account` | 0 | 5 |
 | `hosted-sites` | 0 | 5 |
 | `license` | 0 | 5 |
 | `agent-dock` | 9 | 4 |
-| `agent-templates` | 3 | 4 |
 | `routine-results` | 1 | 4 |
 | `dynamic-island` | 12 | 3 |
 | `custom-providers` | 1 | 3 |
 | `custom-agents` | 2 | 3 |
 | `credits` | 3 | 3 |
 | `local-servers` | 0 | 3 |
+| `agent-templates` | 4 | 3 |
 | `notifications` | 3 | 3 |
 | `workflows` | 29 | 3 |
 | `background-processes` | 0 | 2 |
@@ -256,7 +256,7 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `agent:admin:unpublish-template`
 - `agent:admin:set-browser-profile-proxy` · parcial: persiste a configuração; sai com erro se houver abas no perfil
 - `agent:admin:read-github-skills`
-- `agent:admin:add-template-agent` · parcial: instalação no servidor local pelo catálogo empacotado.
+- `agent:admin:add-template-agent` · parcial: instalação de modelos empacotados e públicos no servidor local.
 
 ### voice
 
@@ -569,22 +569,12 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `computer-use:reveal-permission-app`
 - `computer-use:highlight-placement`
 
-### agent-import
-
-- `agent-import:choose` · parcial: prévia e validação de ZIP local, sem upload remoto.
-- `agent-import:apply` · parcial: ZIP local; habilidades ficam em arquivo, rotinas ficam pausadas e servidores remotos seguem pendentes.
-- `agent-import:discard` · parcial: encerra a prévia local, sem sessão de upload remoto.
-- `agent-import:save-skill` · parcial: exporta o guia Markdown e preserva arquivos existentes; sem a opção de sobrescrever do upstream.
-- `agent-import:read-hermes` · parcial: prévia local, sem leitura por servidor remoto.
-- `agent-import:apply-hermes` · parcial: aplicação local com rotinas pausadas e arquivos de habilidades para agentes novos. MCP e modo remoto pendentes.
-- `agent-import:discard-hermes` · parcial: encerra o token da prévia local.
-
 ### instance-transfer
 
 - `instance-transfer:summary` · parcial: resumo local; faltam servidores remotos
-- `instance-transfer:export` · parcial: ZIP local de agentes, arquivos, rotinas, memórias e habilidades; faltam histórico, canais, configurações e servidores remotos
+- `instance-transfer:export` · parcial: ZIP local inclui histórico de texto e pastas da barra lateral; faltam anexos, tarefas, canais, preferências e servidores remotos
 - `instance-transfer:choose` · parcial: prévia de ZIP local; falta upload para servidores remotos
-- `instance-transfer:apply` · parcial: aplica ZIP local de agentes; faltam histórico, canais, instalação de habilidades, configurações e servidores remotos
+- `instance-transfer:apply` · parcial: restaura agentes, histórico de texto e pastas da barra lateral; faltam anexos, tarefas, canais, instalação de habilidades, preferências e servidores remotos
 - `instance-transfer:discard` · parcial: encerra a prévia local; falta descarte em servidor remoto
 - `instance-transfer:copy`
 - `instance-transfer:upload-progress`
@@ -617,6 +607,15 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `bitwarden-connector:host-connect`
 - `bitwarden-connector:host-disconnect`
 
+### agent-import
+
+- `agent-import:choose` · parcial: prévia e validação de ZIP local, sem upload remoto.
+- `agent-import:apply` · parcial: ZIP local; habilidades ficam em arquivo, rotinas ficam pausadas e servidores remotos seguem pendentes.
+- `agent-import:discard` · parcial: encerra a prévia local, sem sessão de upload remoto.
+- `agent-import:read-hermes` · parcial: prévia local, sem leitura por servidor remoto.
+- `agent-import:apply-hermes` · parcial: aplicação local com rotinas pausadas e arquivos de habilidades para agentes novos. MCP e modo remoto pendentes.
+- `agent-import:discard-hermes` · parcial: encerra o token da prévia local.
+
 ### link-account
 
 - `link-account:status`
@@ -647,13 +646,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `agent-dock:action` · parcial: emite navegação local para a janela principal.
 - `agent-dock:drag`
 - `agent-dock:moved`
-
-### agent-templates
-
-- `agent-templates:publish`
-- `agent-templates:unpublish`
-- `agent-templates:install` · parcial: instalação pelo catálogo empacotado, sem modelos públicos externos.
-- `agent-templates:open-link` · parcial: entrega links recebidos pelo app; falta associação do protocolo no instalador.
 
 ### routine-results
 
@@ -691,6 +683,12 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `local-servers:create`
 - `local-servers:restart`
 - `local-servers:delete`
+
+### agent-templates
+
+- `agent-templates:publish`
+- `agent-templates:unpublish`
+- `agent-templates:open-link` · parcial: entrega links recebidos pelo app; falta associação do protocolo no instalador.
 
 ### notifications
 
