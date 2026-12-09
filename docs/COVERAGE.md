@@ -3,7 +3,7 @@
 Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 (`packages/contracts/src/ipc-endpoints.ts`) que o backend em Rust responde. A contagem é estática e exclui os canais marcados como parciais no código.
 
-**471 de 1004 canais (47%).**
+**473 de 1004 canais (47%).**
 
 | Área | Em Rust | Faltam |
 |---|---:|---:|
@@ -37,7 +37,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 | `link-account` | 0 | 5 |
 | `hosted-sites` | 0 | 5 |
 | `license` | 0 | 5 |
-| `agent-dock` | 9 | 4 |
 | `routine-results` | 1 | 4 |
 | `dynamic-island` | 12 | 3 |
 | `custom-providers` | 1 | 3 |
@@ -47,6 +46,7 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 | `agent-templates` | 4 | 3 |
 | `notifications` | 3 | 3 |
 | `workflows` | 29 | 3 |
+| `agent-dock` | 11 | 2 |
 | `background-processes` | 0 | 2 |
 | `skills` | 14 | 2 |
 | `marketplace-agents` | 5 | 2 |
@@ -640,13 +640,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `license:change-plan`
 - `license:set-renewal`
 
-### agent-dock
-
-- `agent-dock:perform-action` · parcial: navegação local; faltam edição de assentos, mensagens e ações críticas.
-- `agent-dock:action` · parcial: emite navegação local para a janela principal.
-- `agent-dock:drag`
-- `agent-dock:moved`
-
 ### routine-results
 
 - `routine-results:options` · parcial: lista canais de texto do Discord e chats verificados do Telegram no host local.
@@ -701,6 +694,11 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `workflows:rotate-webhook-secret` · parcial: receptor local em loopback no Windows; faltam relay e assinaturas Standard Webhooks
 - `workflows:github-options` · parcial: consulta local com credencial do Windows; faltam conector GitHub App, catálogo e servidores remotos
 - `workflows:github-run-last-event` · parcial: recupera o mesmo pedido gravado localmente; novos eventos exigem o conector GitHub.
+
+### agent-dock
+
+- `agent-dock:perform-action` · parcial: navegação local; faltam edição de assentos, mensagens e ações críticas.
+- `agent-dock:action` · parcial: emite navegação local para a janela principal.
 
 ### background-processes
 
