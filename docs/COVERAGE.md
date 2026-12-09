@@ -3,13 +3,13 @@
 Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 (`packages/contracts/src/ipc-endpoints.ts`) que o backend em Rust responde. A contagem é estática e exclui os canais marcados como parciais no código.
 
-**456 de 1004 canais (45%).**
+**455 de 1004 canais (45%).**
 
 | Área | Em Rust | Faltam |
 |---|---:|---:|
 | `messaging` | 4 | 60 |
 | `servers` | 12 | 43 |
-| `provider-admin` | 3 | 41 |
+| `provider-admin` | 2 | 42 |
 | `agent` | 168 | 36 |
 | `voice` | 2 | 32 |
 | `app` | 49 | 25 |
@@ -182,20 +182,21 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `provider-admin:start-host-sign-in`
 - `provider-admin:host-sign-in-status`
 - `provider-admin:cancel-host-sign-in`
-- `provider-admin:accounts` · parcial: lê os metadados de contas registrados no servidor local, sem login, pools ou administração remota.
+- `provider-admin:accounts` · parcial: contas, vínculos e preferências de pools locais; faltam modelos por conta, Live Voice e administração remota.
+- `provider-admin:account-usage` · parcial: retorna as leituras das contas padrão locais; faltam contas de assinatura adicionais e servidores remotos.
 - `provider-admin:start-account-sign-in`
-- `provider-admin:account-sign-in-status`
+- `provider-admin:account-sign-in-status` · parcial: indica que não há tentativa local de login em andamento; o login gerenciado ainda falta.
 - `provider-admin:cancel-account-sign-in`
-- `provider-admin:connect-account-key`
+- `provider-admin:connect-account-key` · parcial: cadastro local de chaves de Claude e Codex; seleção em turnos apenas no Codex.
 - `provider-admin:start-account-code-login`
 - `provider-admin:submit-account-code-login`
-- `provider-admin:account-code-login-status`
+- `provider-admin:account-code-login-status` · parcial: indica que não há tentativa local de login em andamento; o login por código ainda falta.
 - `provider-admin:cancel-account-code-login`
 - `provider-admin:host-default-provider` · parcial: consulta do servidor local; falta a administração de servidores remotos.
 - `provider-admin:set-host-default-provider` · parcial: preferência do servidor local; falta a administração de servidores remotos.
 - `provider-admin:rename-account` · parcial: altera o nome de uma conta registrada no servidor local.
-- `provider-admin:remove-account`
-- `provider-admin:set-account-pool`
+- `provider-admin:remove-account` · parcial: remove conta adicional local e sua chave; preserva contas em uso e não gerencia sessões externas.
+- `provider-admin:set-account-pool` · parcial: grava estratégia e exclusões locais para Claude e Codex, sem roteamento automático.
 - `provider-admin:set-live-voice-account`
 - `provider-admin:usage-resets`
 - `provider-admin:reset-usage`
@@ -312,11 +313,11 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `app:start-provider-code-login`
 - `app:cancel-provider-code-login`
 - `app:connect-provider-account`
-- `app:connect-provider-account-key`
+- `app:connect-provider-account-key` · parcial: cadastro local de chaves oficiais de Claude e Codex; faltam outros provedores.
 - `app:cancel-provider-account-sign-in`
 - `app:rename-provider-account` · parcial: altera apenas metadados de contas registradas no OpenRust.
-- `app:remove-provider-account`
-- `app:set-provider-account-pool`
+- `app:remove-provider-account` · parcial: remove conta adicional local e sua chave; preserva contas em uso e não gerencia sessões externas.
+- `app:set-provider-account-pool` · parcial: grava preferências locais para Claude e Codex, sem roteamento automático.
 - `app:set-live-voice-account`
 - `app:sign-out-provider`
 

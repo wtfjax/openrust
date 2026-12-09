@@ -156,6 +156,12 @@ impl Ob {
             "avatarUrl": crate::agent_duplicate::avatar_url(&a.id, &m),
         });
         let obj = v.as_object_mut().unwrap();
+        if let Some(account) = m
+            .get("providerAccountId")
+            .filter(|account| account.is_string())
+        {
+            obj.insert("providerAccountId".into(), account.clone());
+        }
         for key in [
             "avatarColor",
             "chatColor",
@@ -750,6 +756,13 @@ impl Ob {
     pub(crate) fn update_agent(&self, p: &Value, returning: bool) -> Result<Value, String> {
         let id = p["agentId"].as_str().unwrap_or("");
         let mut a = self.store.agent(id).ok_or("Agente não encontrado.")?;
+        let previous_provider = a.provider.clone();
+        let previous_account = crate::provider_admin::explicit_account(&a);
+        if p.get("providerAccountId")
+            .is_some_and(|value| !value.is_null() && !value.is_string())
+        {
+            return Err("Invalid provider account.".into());
+        }
         let mut p = p.clone();
         let switch_note = crate::usage_limits::update_fields(&a, &mut p, returning);
         let p = &p;
@@ -781,8 +794,61 @@ impl Ob {
                 }
             }
         }
+        let provider_changed = a.provider != previous_provider;
+        if provider_changed && p.get("providerAccountId").is_none() {
+            m.remove("providerAccountId");
+        }
         a.meta = Value::Object(m).to_string();
-        self.store.update_agent(&a).map_err(|e| e.to_string())?;
+        let next_account = crate::provider_admin::explicit_account(&a);
+        let account_changed =
+            previous_account != next_account || (provider_changed && next_account.is_some());
+        if account_changed {
+            let activity = self.store.provider_activity();
+            if activity.contains_key(&previous_provider) || activity.contains_key(&a.provider) {
+                return Err("Wait for active work before changing the provider account.".into());
+            }
+            let mut db = self.store.db();
+            let tx = db
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .map_err(|error| error.to_string())?;
+            let in_flight = tx
+                .query_row(
+                    "SELECT EXISTS (
+                    SELECT 1 FROM queue
+                    WHERE state = 'running' AND (
+                        agent_id = ?1
+                        OR agent_id IN (SELECT id FROM agent_tasks WHERE agent_id = ?1)
+                        OR agent_id IN (SELECT id FROM channel_threads WHERE agent_id = ?1)
+                    )
+                 )",
+                    [&a.id],
+                    |row| row.get::<_, bool>(0),
+                )
+                .map_err(|error| error.to_string())?;
+            if in_flight {
+                return Err("Wait for active work before changing the provider account.".into());
+            }
+            if let Some(id) = &next_account {
+                crate::provider_admin::validate_account_assignment(&tx, &a.provider, id)?;
+            }
+            a.session_id = None;
+            crate::store::Store::update_agent_in(&tx, &a).map_err(|error| error.to_string())?;
+            tx.execute(
+                "UPDATE agent_tasks SET session_id = NULL WHERE agent_id = ?1",
+                [&a.id],
+            )
+            .map_err(|error| error.to_string())?;
+            tx.execute(
+                "UPDATE channel_threads SET session_id = NULL, provider = NULL WHERE agent_id = ?1",
+                [&a.id],
+            )
+            .map_err(|error| error.to_string())?;
+            tx.commit().map_err(|error| error.to_string())?;
+        } else {
+            self.store
+                .update_agent(&a)
+                .map_err(|error| error.to_string())?;
+        }
         if let Some((item, text)) = switch_note {
             self.store.add_message(&a.id, "event", item, &text);
             self.rt.changed();

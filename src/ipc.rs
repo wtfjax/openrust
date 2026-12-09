@@ -535,6 +535,10 @@ pub async fn openbot_ipc(
         .await
         .map_err(|error| error.to_string())?;
     }
+    if crate::provider_admin::account_mutation_channel(&channel) && !main_webview_allowed(&webview)
+    {
+        return Err("Provider accounts can only be changed in the main window.".into());
+    }
     if crate::terminal::is_request(&channel) {
         if !main_webview_allowed(&webview) {
             return Err("Rejected terminal IPC request outside the main window.".into());

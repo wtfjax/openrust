@@ -179,7 +179,8 @@ pub fn spent_window_reset(usage: &Value) -> Option<f64> {
 
 /// mayDrain: an agent whose model is at its limit starts no turn.
 pub fn may_drain(a: &Agent) -> bool {
-    !gate().limits.contains_key(&agent_key(a))
+    crate::provider_admin::explicit_account(a).is_some()
+        || !gate().limits.contains_key(&agent_key(a))
 }
 
 /// retry: a message the user sends to a held agent gets one try.
@@ -844,6 +845,9 @@ fn choice_name(provider: &str, model: &str, provider_changed: bool) -> String {
 /// back to its own model. True when this pass must not drain the agent (it moved, or the return
 /// waits for a usage read).
 pub fn follow(a: &Agent) -> bool {
+    if crate::provider_admin::explicit_account(a).is_some() {
+        return false;
+    }
     let Some(mv) = usage_limit_move(a) else {
         let m = meta(a);
         return m

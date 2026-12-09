@@ -161,8 +161,6 @@ pub fn handle(
             p.as_str().unwrap_or(""),
         )),
         "app:reset-provider-usage" => crate::usage::reset_usage(&b.ob, p),
-        // OpenRust has no extra provider accounts (OpenBot's ProviderAccounts).
-        "provider-admin:account-usage" => Ok(json!({ "limits": [] })),
         // Slack and WhatsApp still have no local connections.
         // coverage-partial: messaging:get-slack-overview — estado vazio, sem integração local.
         // coverage-partial: messaging:get-whatsapp-overview — estado vazio, sem integração local.

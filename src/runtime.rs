@@ -614,8 +614,10 @@ impl Runtime {
         let live = self.live(&id);
         // A turn that stopped at the usage limit (turn-lifecycle.ts): the provider said so, or the
         // error is a plan-limit diagnostic.
+        // Limits collected here belong to the provider's default account.
+        let default_account = crate::provider_admin::explicit_account(&agent).is_none();
         let limit = match (&result, status) {
-            (Err(e), "failed") => live
+            (Err(e), "failed") if default_account => live
                 .as_ref()
                 .and_then(|l| l.limit)
                 .or_else(|| crate::usage_limits::limit_from_error(&agent.provider, e)),
@@ -717,7 +719,7 @@ impl Runtime {
         self.version.fetch_add(1, Ordering::SeqCst);
         match limit {
             Some(resets_at) => crate::usage_limits::reached(&owner, resets_at, Some(&turn_model)),
-            None if status == "completed" => {
+            None if status == "completed" && default_account => {
                 crate::usage_limits::completed(&owner, Some(&turn_model))
             }
             None => {}

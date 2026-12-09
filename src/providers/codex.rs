@@ -17,7 +17,7 @@ const COMPACTION_RUN_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 
 /// Use the saved key for this app-server process without modifying the system
 /// Codex login or putting the key on the command line.
-fn key_config(cmd: &mut std::process::Command, key: &str) {
+fn key_config(cmd: &mut std::process::Command, key: &str, additional_account: bool) {
     cmd.env("OPENRUST_CODEX_API_KEY", key);
     for config in [
         r#"model_provider="openrust_api_key""#,
@@ -28,6 +28,12 @@ fn key_config(cmd: &mut std::process::Command, key: &str) {
         "model_providers.openrust_api_key.requires_openai_auth=false",
     ] {
         cmd.arg("-c").arg(config);
+    }
+    if additional_account {
+        cmd.arg("-c")
+            .arg("shell_environment_policy.ignore_default_excludes=false")
+            .arg("-c")
+            .arg(r#"shell_environment_policy.filters.OPENRUST_CODEX_API_KEY="exclude""#);
     }
 }
 
@@ -153,7 +159,11 @@ impl Server {
         }
         cmd.envs(variables);
         if let Some(key) = api_key {
-            key_config(&mut cmd, key);
+            key_config(
+                &mut cmd,
+                key,
+                crate::provider_admin::explicit_account(input.agent).is_some(),
+            );
         }
         let mut child = cmd
             .spawn()
@@ -757,12 +767,15 @@ mod tests {
     fn key_config_keeps_credential_out_of_arguments() {
         let mut command = std::process::Command::new("codex");
         let fixture = "local-test-input";
-        key_config(&mut command, fixture);
+        key_config(&mut command, fixture, true);
         assert!(
             command
                 .get_args()
                 .all(|arg| !arg.to_string_lossy().contains(fixture))
         );
+        assert!(command.get_args().any(|arg| {
+            arg == r#"shell_environment_policy.filters.OPENRUST_CODEX_API_KEY="exclude""#
+        }));
         assert!(command.get_envs().any(|(name, value)| {
             name == "OPENRUST_CODEX_API_KEY" && value.is_some_and(|value| value == fixture)
         }));

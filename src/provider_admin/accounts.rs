@@ -1,12 +1,100 @@
 use crate::{js, store::Store};
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 
+mod keys;
+
 const MAX_ACCOUNTS: usize = 100;
 const LABEL_LIMIT: usize = 60;
+const DEFAULT_ACCOUNT: &str = "default";
+const INVALID_ACCOUNT: &str = "Invalid provider account.";
+const MISSING_ACCOUNT: &str = "The provider account was not found.";
 const RELOAD_PARTS: &[&str] = &["accounts", "models", "pools", "poolStrategies", "liveVoice"];
 const ACCOUNT_STATES: &[&str] = &["connected", "connecting", "checking", "signed-out", "error"];
+
+pub(super) fn connect(store: &Store, input: &Value) -> Result<(), String> {
+    keys::connect(store, input, |provider, key| {
+        if !keys::supports(provider) {
+            return Err("Account keys are not supported for this provider in OpenRust.".into());
+        }
+        if !keys::default_key_route(provider) {
+            return Err(
+                "Turn off the provider's custom connection settings before adding an account key."
+                    .into(),
+            );
+        }
+        if crate::provider_use::is_off(store, provider) {
+            return Err("Turn on the provider before adding an account key.".into());
+        }
+        keys::check(provider, key)
+    })
+}
+
+pub(super) fn launch_key(
+    store: Option<&Store>,
+    provider: &str,
+    id: &str,
+) -> Result<String, String> {
+    ensure_runtime_supported(provider, id)?;
+    if !keys::default_key_route(provider) {
+        return Err("This account key requires the provider's default connection settings.".into());
+    }
+    let store = store.ok_or("The local provider account store is unavailable.")?;
+    keys::open(&store.db(), provider, id)
+}
+
+fn ensure_runtime_supported(provider: &str, id: &str) -> Result<(), String> {
+    if !valid_account_id(id) || id == DEFAULT_ACCOUNT {
+        return Err(INVALID_ACCOUNT.into());
+    }
+    if provider != "codex" {
+        return Err("Additional account keys can run turns only with Codex in OpenRust.".into());
+    }
+    Ok(())
+}
+
+pub(super) fn validate_assignment(db: &Connection, provider: &str, id: &str) -> Result<(), String> {
+    ensure_runtime_supported(provider, id)?;
+    let connected = db
+        .query_row(
+            "SELECT EXISTS(
+            SELECT 1 FROM provider_account_metadata AS metadata
+            JOIN provider_account_keys USING (provider, account_id)
+            WHERE metadata.provider = ?1 AND metadata.account_id = ?2
+              AND metadata.state = 'connected' AND metadata.uses_api_key = 1
+         )",
+            params![provider, id],
+            |row| row.get::<_, bool>(0),
+        )
+        .map_err(|_| "Could not read local provider accounts.")?;
+    if !connected {
+        return Err("Choose a connected provider account with a saved key.".into());
+    }
+    Ok(())
+}
+
+pub(super) fn preview_keys(store: &Store) -> Vec<String> {
+    keys::preview_keys(&store.db())
+}
+
+fn exists(db: &Connection, provider: &str, id: &str) -> rusqlite::Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM provider_account_metadata
+         WHERE provider = ?1 AND account_id = ?2)",
+        params![provider, id],
+        |row| row.get(0),
+    )
+}
+
+pub(super) fn reference(input: &Value) -> Result<(&str, &str), String> {
+    let provider = super::provider_id(&input["provider"])?;
+    let id = input["accountId"]
+        .as_str()
+        .filter(|id| valid_account_id(id))
+        .ok_or(INVALID_ACCOUNT)?;
+    Ok((provider, id))
+}
 
 pub(super) fn list(store: &Store, reload: &Value) -> Result<Value, String> {
     if !valid_reload(reload) {
@@ -16,25 +104,18 @@ pub(super) fn list(store: &Store, reload: &Value) -> Result<Value, String> {
 }
 
 pub(super) fn rename(store: &Store, input: &Value) -> Result<(), String> {
-    const INVALID: &str = "Invalid provider account.";
-    let fields = input.as_object().ok_or(INVALID)?;
-    let label = match fields.get("label") {
+    let (provider, id) = reference(input)?;
+    let label = match input.get("label") {
         Some(Value::Null) => None,
         Some(Value::String(label)) => {
             let label = js::trim(label);
             if js::len(label) > LABEL_LIMIT {
-                return Err(INVALID.into());
+                return Err(INVALID_ACCOUNT.into());
             }
             (!label.is_empty()).then_some(label)
         }
-        _ => return Err(INVALID.into()),
+        _ => return Err(INVALID_ACCOUNT.into()),
     };
-    let id = fields
-        .get("accountId")
-        .and_then(Value::as_str)
-        .filter(|id| valid_account_id(id))
-        .ok_or(INVALID)?;
-    let provider = super::provider_id(&input["provider"])?;
     let updated = store
         .db()
         .execute(
@@ -44,9 +125,190 @@ pub(super) fn rename(store: &Store, input: &Value) -> Result<(), String> {
         )
         .map_err(|_| "Could not rename the local provider account.")?;
     if updated == 0 {
-        return Err("The provider account was not found.".into());
+        return Err(MISSING_ACCOUNT.into());
     }
     Ok(())
+}
+
+pub(super) fn remove(store: &Store, input: &Value) -> Result<(), String> {
+    const REMOVE_ERROR: &str = "Could not remove the local provider account.";
+    let (provider, id) = reference(input)?;
+    if id == DEFAULT_ACCOUNT {
+        return Err("The default provider account cannot be removed.".into());
+    }
+    let activity = store.provider_activity();
+    if activity.contains_key(provider) {
+        return Err("Wait for active work on this provider before removing an account.".into());
+    }
+    let mut db = store.db();
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|_| REMOVE_ERROR)?;
+    if !exists(&tx, provider, id).map_err(|_| REMOVE_ERROR)? {
+        return Err(MISSING_ACCOUNT.into());
+    }
+    let assigned: bool = tx
+        .query_row(
+            "WITH profiles AS (
+                 SELECT provider, CASE WHEN json_valid(meta) THEN meta ELSE '{}' END AS fields
+                 FROM agents
+             )
+             SELECT EXISTS(
+                 SELECT 1 FROM profiles
+                 WHERE (provider = ?1 AND json_extract(fields, '$.providerAccountId') = ?2)
+                    OR (json_extract(fields, '$.usageLimitReturn.provider') = ?1
+                        AND json_extract(fields, '$.usageLimitReturn.providerAccountId') = ?2)
+                    OR EXISTS(
+                        SELECT 1 FROM json_each(fields, '$.backupModels.order') AS choice
+                        WHERE CASE WHEN choice.type = 'object' THEN
+                            json_extract(choice.value, '$.provider') = ?1
+                            AND json_extract(choice.value, '$.providerAccountId') = ?2
+                        END
+                    )
+             )",
+            params![provider, id],
+            |row| row.get(0),
+        )
+        .map_err(|_| REMOVE_ERROR)?;
+    if assigned {
+        return Err(
+            "Choose a different account for the agents using this one before removing it.".into(),
+        );
+    }
+    if let Some((mut left_out, strategy)) = read_pool(&tx, provider).map_err(|_| REMOVE_ERROR)? {
+        left_out.retain(|item| item != id);
+        save_pool(&tx, provider, &left_out, strategy.as_deref()).map_err(|_| REMOVE_ERROR)?;
+    }
+    tx.execute(
+        "DELETE FROM provider_account_keys WHERE provider = ?1 AND account_id = ?2",
+        params![provider, id],
+    )
+    .map_err(|_| REMOVE_ERROR)?;
+    tx.execute(
+        "DELETE FROM provider_account_metadata WHERE provider = ?1 AND account_id = ?2",
+        params![provider, id],
+    )
+    .map_err(|_| REMOVE_ERROR)?;
+    tx.commit().map_err(|_| REMOVE_ERROR.into())
+}
+
+pub(super) fn set_pool(store: &Store, input: &Value) -> Result<(), String> {
+    const INVALID: &str = "Invalid provider account pool.";
+    const SAVE_ERROR: &str = "Could not save the local provider account pool.";
+    let provider = super::provider_id(&input["provider"])?;
+    if !matches!(provider, "codex" | "claude" | "antigravity") {
+        return Err("Account pools are not available for this provider in OpenRust.".into());
+    }
+    let enabled = input["enabled"].as_bool().ok_or(INVALID)?;
+    if enabled && provider == "antigravity" {
+        return Err("Account pools are unavailable for Antigravity.".into());
+    }
+    let requested = input["leftOut"]
+        .as_array()
+        .filter(|ids| ids.len() <= MAX_ACCOUNTS)
+        .ok_or(INVALID)?;
+    let strategy = match input.get("strategy").and_then(Value::as_str) {
+        Some(strategy @ ("fillFirst" | "spread")) => Some(strategy),
+        None if input.get("strategy").is_none() => None,
+        _ => return Err(INVALID.into()),
+    };
+    let mut seen = HashSet::new();
+    let requested: Vec<_> = requested
+        .iter()
+        .map(|id| id.as_str().filter(|id| valid_account_id(id)).ok_or(INVALID))
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .filter(|id| seen.insert(*id))
+        .collect();
+    let mut db = store.db();
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|_| SAVE_ERROR)?;
+    if enabled {
+        let mut known = Vec::new();
+        for id in requested {
+            if id == DEFAULT_ACCOUNT || exists(&tx, provider, id).map_err(|_| SAVE_ERROR)? {
+                known.push(id);
+            }
+        }
+        let previous_strategy = read_pool(&tx, provider)
+            .map_err(|_| SAVE_ERROR)?
+            .and_then(|(_, strategy)| strategy);
+        save_pool(
+            &tx,
+            provider,
+            &known,
+            strategy.or(previous_strategy.as_deref()),
+        )
+        .map_err(|_| SAVE_ERROR)?;
+    } else {
+        tx.execute(
+            "DELETE FROM provider_account_pools WHERE provider = ?1",
+            [provider],
+        )
+        .map_err(|_| SAVE_ERROR)?;
+    }
+    tx.commit().map_err(|_| SAVE_ERROR.into())
+}
+
+fn read_pool(
+    db: &Connection,
+    provider: &str,
+) -> rusqlite::Result<Option<(Vec<String>, Option<String>)>> {
+    db.query_row(
+        "SELECT left_out, strategy FROM provider_account_pools WHERE provider = ?1",
+        [provider],
+        |row| {
+            let encoded: String = row.get(0)?;
+            let left_out = serde_json::from_str(&encoded).map_err(|error| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    0,
+                    rusqlite::types::Type::Text,
+                    Box::new(error),
+                )
+            })?;
+            Ok((left_out, row.get(1)?))
+        },
+    )
+    .optional()
+}
+
+fn save_pool(
+    db: &Connection,
+    provider: &str,
+    ids: &[impl AsRef<str>],
+    strategy: Option<&str>,
+) -> rusqlite::Result<()> {
+    let left_out = json!(ids.iter().map(AsRef::as_ref).collect::<Vec<_>>());
+    db.execute(
+        "INSERT INTO provider_account_pools (provider, left_out, strategy) VALUES (?1, ?2, ?3)
+         ON CONFLICT(provider) DO UPDATE SET left_out = excluded.left_out, strategy = excluded.strategy",
+        params![provider, left_out.to_string(), strategy.filter(|strategy| *strategy == "spread")],
+    )?;
+    Ok(())
+}
+
+pub(super) fn pools(db: &Connection) -> rusqlite::Result<BTreeMap<&'static str, Value>> {
+    let mut pools = BTreeMap::new();
+    for provider in ["codex", "claude"] {
+        if let Some((left_out, strategy)) = read_pool(db, provider)? {
+            let mut pool = json!({ "leftOut": left_out, "inUse": null });
+            if let Some(strategy) = strategy {
+                pool["strategy"] = json!(strategy);
+            }
+            pools.insert(provider, pool);
+        }
+    }
+    Ok(pools)
+}
+
+pub(super) fn default_usage(mut usage: Value) -> Value {
+    if let Some(limits) = usage["limits"].as_array_mut() {
+        for limit in limits {
+            limit["accountId"] = json!(DEFAULT_ACCOUNT);
+        }
+    }
+    usage
 }
 
 fn valid_reload(value: &Value) -> bool {
@@ -64,7 +326,7 @@ fn valid_reload(value: &Value) -> bool {
 }
 
 fn valid_account_id(id: &str) -> bool {
-    id == "default"
+    id == DEFAULT_ACCOUNT
         || id.strip_prefix('a').is_some_and(|hex| {
             hex.len() == 16
                 && hex
@@ -141,7 +403,15 @@ fn snapshot(db: &Connection) -> rusqlite::Result<Value> {
         .into_iter()
         .map(|(provider, accounts)| json!({ "provider": provider, "accounts": accounts }))
         .collect();
-    Ok(json!({ "providers": providers, "agents": agents }))
+    let pools: Vec<_> = pools(db)?
+        .into_iter()
+        .map(|(provider, pool)| json!({ "provider": provider, "pool": pool }))
+        .collect();
+    let mut result = json!({ "providers": providers, "agents": agents });
+    if !pools.is_empty() {
+        result["pools"] = json!(pools);
+    }
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -352,5 +622,156 @@ mod tests {
             );
         }
         assert_eq!(list(&store, &json!("all")).unwrap(), before);
+    }
+
+    #[test]
+    fn pool_filters_unknown_and_duplicate_ids_and_preserves_strategy() {
+        let store = Store::memory();
+        let id = "a0123456789abcdef";
+        store
+            .db()
+            .execute(
+                "INSERT INTO provider_account_metadata (provider, account_id, state)
+             VALUES ('codex', ?1, 'signed-out')",
+                [id],
+            )
+            .unwrap();
+        set_pool(
+            &store,
+            &json!({
+                "provider": "codex", "enabled": true,
+                "leftOut": ["default", id, id, "a0000000000000000"], "strategy": "spread"
+            }),
+        )
+        .unwrap();
+        set_pool(
+            &store,
+            &json!({
+                "provider": "codex", "enabled": true, "leftOut": [id]
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            list(&store, &json!("all")).unwrap()["pools"],
+            json!([{ "provider": "codex", "pool": {
+                "leftOut": [id], "strategy": "spread", "inUse": null
+            }}])
+        );
+        for invalid in [
+            json!({ "provider": "codex", "enabled": true, "leftOut": [], "strategy": null }),
+            json!({ "provider": "codex", "enabled": true, "leftOut": ["invalid"] }),
+            json!({ "provider": "antigravity", "enabled": true, "leftOut": [] }),
+        ] {
+            assert!(set_pool(&store, &invalid).is_err());
+        }
+        set_pool(
+            &store,
+            &json!({
+                "provider": "codex", "enabled": true, "leftOut": [], "strategy": "fillFirst"
+            }),
+        )
+        .unwrap();
+        let snapshot = list(&store, &json!("all")).unwrap();
+        assert!(snapshot["pools"][0]["pool"].get("strategy").is_none());
+        set_pool(
+            &store,
+            &json!({
+                "provider": "codex", "enabled": false, "leftOut": []
+            }),
+        )
+        .unwrap();
+        assert!(list(&store, &json!("all")).unwrap().get("pools").is_none());
+    }
+
+    #[test]
+    fn removal_protects_assignments_and_deletes_only_the_selected_account() {
+        let store = Store::memory();
+        let id = "a0123456789abcdef";
+        store
+            .db()
+            .execute(
+                "INSERT INTO provider_account_metadata (provider, account_id, state)
+             VALUES ('codex', ?1, 'connected'), ('claude', ?1, 'connected')",
+                [id],
+            )
+            .unwrap();
+        store
+            .db()
+            .execute(
+                "INSERT INTO provider_account_keys (provider, account_id, encrypted)
+             VALUES ('codex', ?1, 'fixture-ciphertext'), ('claude', ?1, 'another-ciphertext')",
+                [id],
+            )
+            .unwrap();
+        store.set_setting("provider-key:codex", "legacy-ciphertext");
+        set_pool(&store, &json!({
+            "provider": "codex", "enabled": true, "leftOut": [id, "default"], "strategy": "spread"
+        })).unwrap();
+        agent(&store, "broken-json", "codex", "{");
+        agent(
+            &store,
+            "different-provider",
+            "claude",
+            &json!({ "providerAccountId": id }).to_string(),
+        );
+        agent(
+            &store,
+            "direct",
+            "codex",
+            &json!({ "providerAccountId": id }).to_string(),
+        );
+        let target = json!({ "provider": "codex", "accountId": id });
+        assert!(remove(&store, &target).is_err());
+        store
+            .db()
+            .execute("DELETE FROM agents WHERE id = 'direct'", [])
+            .unwrap();
+        agent(&store, "backup", "claude", &json!({
+                "backupModels": { "order": ["bad-legacy-value", { "provider": "codex", "providerAccountId": id }] }
+        }).to_string());
+        assert!(remove(&store, &target).is_err());
+        store
+            .db()
+            .execute("DELETE FROM agents WHERE id = 'backup'", [])
+            .unwrap();
+        remove(&store, &target).unwrap();
+        assert!(!exists(&store.db(), "codex", id).unwrap());
+        assert!(exists(&store.db(), "claude", id).unwrap());
+        let keys: u32 = store
+            .db()
+            .query_row(
+                "SELECT count(*) FROM provider_account_keys WHERE provider = 'codex'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(keys, 0);
+        assert_eq!(
+            store.setting("provider-key:codex").as_deref(),
+            Some("legacy-ciphertext")
+        );
+        let snapshot = list(&store, &json!("all")).unwrap();
+        assert_eq!(snapshot["pools"][0]["pool"]["leftOut"], json!(["default"]));
+        assert_eq!(snapshot["pools"][0]["pool"]["strategy"], "spread");
+        assert!(remove(&store, &target).is_err());
+        assert!(
+            remove(
+                &store,
+                &json!({ "provider": "codex", "accountId": "default" })
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn usage_labels_default_accounts_without_creating_usage_rows() {
+        assert_eq!(
+            default_usage(json!({ "limits": [] })),
+            json!({ "limits": [] })
+        );
+        assert_eq!(
+            default_usage(json!({ "limits": [{ "id": "claude", "primary": null }] })),
+            json!({ "limits": [{ "id": "claude", "primary": null, "accountId": "default" }] })
+        );
     }
 }

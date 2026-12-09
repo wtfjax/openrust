@@ -332,16 +332,24 @@ fn run_provider(
         let _ = std::fs::create_dir_all(&input.agent.workspace);
         write_instruction_files(input.agent);
     }
+    let account = crate::provider_admin::explicit_account(input.agent);
     if let Some(store) = input.store
         && let Some(selection) = crate::custom_providers::selection(store, input.agent)?
     {
+        if account.is_some() {
+            return Err("A provider account key cannot be used with a custom endpoint.".into());
+        }
         return openai::run_custom(input, &selection, sink, cancel);
     }
     if input.agent.provider == "pi" {
         return Err("Choose an available custom endpoint model for Pi.".into());
     }
     let d = def(&input.agent.provider);
-    let key = crate::provider_admin::launch_key(input.store, &input.agent.provider);
+    let key = crate::provider_admin::agent_launch_key(
+        input.store,
+        &input.agent.provider,
+        account.as_deref(),
+    )?;
     let redact = |text: String| match key.as_deref() {
         Some(secret) if secret.len() >= 8 && text.contains(secret) => {
             text.replace(secret, "[redacted]")

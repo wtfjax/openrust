@@ -177,6 +177,19 @@ CREATE TABLE IF NOT EXISTS provider_account_metadata (
     uses_api_key INTEGER CHECK (uses_api_key IN (0, 1)),
     PRIMARY KEY (provider, account_id)
 );
+CREATE TABLE IF NOT EXISTS provider_account_keys (
+    provider TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    encrypted TEXT NOT NULL,
+    PRIMARY KEY (provider, account_id),
+    FOREIGN KEY (provider, account_id) REFERENCES provider_account_metadata(provider, account_id)
+        ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS provider_account_pools (
+    provider TEXT PRIMARY KEY,
+    left_out TEXT NOT NULL,
+    strategy TEXT CHECK (strategy IN ('spread'))
+);
 PRAGMA user_version = 1;
 "#;
 

@@ -2,9 +2,18 @@
 //! passed to the provider process only when it launches.
 // coverage-partial: provider-admin:set-api-key — credencial local para Claude, Codex e Antigravity; instalação de CLI e login gerenciado ainda faltam.
 // coverage-partial: provider-admin:clear-api-key — remove a credencial do OpenRust; a conta global da CLI permanece intacta.
-// coverage-partial: provider-admin:accounts — lê os metadados de contas registrados no servidor local, sem login, pools ou administração remota.
+// coverage-partial: provider-admin:accounts — contas, vínculos e preferências de pools locais; faltam modelos por conta, Live Voice e administração remota.
 // coverage-partial: provider-admin:rename-account — altera o nome de uma conta registrada no servidor local.
 // coverage-partial: app:rename-provider-account — altera apenas metadados de contas registradas no OpenRust.
+// coverage-partial: provider-admin:connect-account-key — cadastro local de chaves de Claude e Codex; seleção em turnos apenas no Codex.
+// coverage-partial: app:connect-provider-account-key — cadastro local de chaves oficiais de Claude e Codex; faltam outros provedores.
+// coverage-partial: provider-admin:remove-account — remove conta adicional local e sua chave; preserva contas em uso e não gerencia sessões externas.
+// coverage-partial: app:remove-provider-account — remove conta adicional local e sua chave; preserva contas em uso e não gerencia sessões externas.
+// coverage-partial: provider-admin:set-account-pool — grava estratégia e exclusões locais para Claude e Codex, sem roteamento automático.
+// coverage-partial: app:set-provider-account-pool — grava preferências locais para Claude e Codex, sem roteamento automático.
+// coverage-partial: provider-admin:account-usage — retorna as leituras das contas padrão locais; faltam contas de assinatura adicionais e servidores remotos.
+// coverage-partial: provider-admin:account-sign-in-status — indica que não há tentativa local de login em andamento; o login gerenciado ainda falta.
+// coverage-partial: provider-admin:account-code-login-status — indica que não há tentativa local de login em andamento; o login por código ainda falta.
 // coverage-partial: provider-admin:host-default-provider — consulta do servidor local; falta a administração de servidores remotos.
 // coverage-partial: provider-admin:set-host-default-provider — preferência do servidor local; falta a administração de servidores remotos.
 // coverage-partial: provider-admin:provider-use — consulta quais provedores estão desligados no servidor local.
@@ -157,12 +166,55 @@ pub fn launch_key(store: Option<&Store>, provider: &str) -> Option<String> {
     read(store?, provider).ok().flatten()
 }
 
+pub(crate) fn explicit_account(agent: &crate::store::Agent) -> Option<String> {
+    let meta = crate::ob::meta(agent);
+    account_selection(meta.get("providerAccountId")).map(str::to_owned)
+}
+
+fn account_selection(value: Option<&Value>) -> Option<&str> {
+    value.and_then(Value::as_str).filter(|id| *id != "default")
+}
+
+pub(crate) fn validate_account_assignment(
+    db: &rusqlite::Connection,
+    provider: &str,
+    id: &str,
+) -> Result<(), String> {
+    accounts::validate_assignment(db, provider, id)
+}
+
+pub(crate) fn account_mutation_channel(channel: &str) -> bool {
+    matches!(
+        channel,
+        "provider-admin:connect-account-key"
+            | "app:connect-provider-account-key"
+            | "provider-admin:rename-account"
+            | "app:rename-provider-account"
+            | "provider-admin:remove-account"
+            | "app:remove-provider-account"
+            | "provider-admin:set-account-pool"
+            | "app:set-provider-account-pool"
+    )
+}
+
+pub(crate) fn agent_launch_key(
+    store: Option<&Store>,
+    provider: &str,
+    account: Option<&str>,
+) -> Result<Option<String>, String> {
+    match account {
+        Some(id) => accounts::launch_key(store, provider, id).map(Some),
+        None => Ok(launch_key(store, provider)),
+    }
+}
+
 /// Only local credentials already held by the provider settings. No account request is made.
 pub(crate) fn notification_preview_keys(store: &Store) -> Vec<String> {
     let mut values: Vec<_> = ["claude", "codex", "antigravity"]
         .into_iter()
         .filter_map(|provider| read(store, provider).ok().flatten())
         .collect();
+    values.extend(accounts::preview_keys(store));
     for provider in crate::providers::PROVIDERS {
         values.extend(
             crate::host_settings::provider_variables(provider.id)
@@ -215,27 +267,33 @@ pub fn status(store: &Store, detected: &crate::detect::Shared) -> Value {
         status["capabilities"]["chat"] = json!("ready");
         status["message"] = Value::Null;
     }
-    if let Ok(mut accounts) = accounts::records(&store.db())
-        && let Some(rows) = status["providers"].as_array_mut()
-    {
+    if let Some(rows) = status["providers"].as_array_mut() {
+        let db = store.db();
+        let mut accounts = accounts::records(&db).unwrap_or_default();
+        let mut pools = accounts::pools(&db).unwrap_or_default();
         for row in rows {
             if row["state"] == "available"
                 && let Some(provider) = row["id"].as_str()
-                && let Some(records) = accounts.remove(provider)
             {
-                row["accounts"] = Value::Array(records);
+                let records = accounts.remove(provider);
+                let pool = pools.remove(provider);
+                if let Some(records) = records {
+                    row["accounts"] = Value::Array(records);
+                }
+                if let Some(pool) = pool {
+                    row["accountPool"] = pool;
+                }
             }
         }
     }
     status
 }
 
-fn rename_account(b: &Backend, input: &Value) -> Result<Value, String> {
-    accounts::rename(&b.store, input)?;
+fn accounts_changed(b: &Backend, parts: &[&str]) -> Value {
     let status = status(&b.store, &b.detected);
     b.ob.event(json!({ "type": "status", "status": status }));
-    b.ob.event(json!({ "type": "provider-accounts-changed", "parts": ["accounts"] }));
-    Ok(status)
+    b.ob.event(json!({ "type": "provider-accounts-changed", "parts": parts }));
+    status
 }
 
 fn change(b: &Backend, provider: &str, key: Option<&str>) -> Result<Value, String> {
@@ -264,7 +322,10 @@ fn change(b: &Backend, provider: &str, key: Option<&str>) -> Result<Value, Strin
 pub fn contains_secret(channel: &str) -> bool {
     matches!(
         channel,
-        "provider-admin:set-api-key" | "app:set-provider-api-key"
+        "provider-admin:set-api-key"
+            | "app:set-provider-api-key"
+            | "provider-admin:connect-account-key"
+            | "app:connect-provider-account-key"
     )
 }
 
@@ -283,6 +344,23 @@ fn require_local_host(scope: &Value, error: &str) -> Result<(), String> {
         return Err(error.into());
     }
     Ok(())
+}
+
+fn account_mutation(
+    b: &Backend,
+    channel: &str,
+    scope: &Value,
+    payload: &Value,
+    action: fn(&Store, &Value) -> Result<(), String>,
+    parts: &[&str],
+) -> Result<Value, String> {
+    let scoped = channel.starts_with("provider-admin:");
+    if scoped || scope.get("serverId").is_some() {
+        require_local_host(scope, LOCAL_ACCOUNTS_ONLY)?;
+    }
+    action(&b.store, if scoped { &scope["payload"] } else { payload })?;
+    let status = accounts_changed(b, parts);
+    Ok(if scoped { Value::Null } else { status })
 }
 
 fn default_provider_snapshot(state: Value) -> Value {
@@ -329,15 +407,45 @@ pub fn handle(
     let result = match channel {
         "provider-admin:accounts" => require_local_host(scope, LOCAL_ACCOUNTS_ONLY)
             .and_then(|()| accounts::list(&b.store, &scope["payload"])),
-        "provider-admin:rename-account" => require_local_host(scope, LOCAL_ACCOUNTS_ONLY)
-            .and_then(|()| rename_account(b, &scope["payload"]))
-            .map(|_| Value::Null),
-        "app:rename-provider-account" => (|| {
-            if scope.get("serverId").is_some() {
-                require_local_host(scope, LOCAL_ACCOUNTS_ONLY)?;
-            }
-            rename_account(b, p)
-        })(),
+        "provider-admin:rename-account" | "app:rename-provider-account" => {
+            account_mutation(b, channel, scope, p, accounts::rename, &["accounts"])
+        }
+        "provider-admin:connect-account-key" | "app:connect-provider-account-key" => {
+            account_mutation(b, channel, scope, p, accounts::connect, &["accounts"])
+        }
+        "provider-admin:remove-account" | "app:remove-provider-account" => account_mutation(
+            b,
+            channel,
+            scope,
+            p,
+            accounts::remove,
+            &["accounts", "pools"],
+        ),
+        "provider-admin:set-account-pool" | "app:set-provider-account-pool" => account_mutation(
+            b,
+            channel,
+            scope,
+            p,
+            accounts::set_pool,
+            &["pools", "poolStrategies"],
+        ),
+        "provider-admin:account-usage" => require_local_host(scope, LOCAL_ACCOUNTS_ONLY)
+            .and_then(|()| crate::usage::get_usage(&b.ob, &b.detected, None))
+            .map(accounts::default_usage),
+        "provider-admin:account-sign-in-status" => require_local_host(scope, LOCAL_ACCOUNTS_ONLY)
+            .and_then(|()| provider_id(&scope["payload"]))
+            .map(|_| {
+                json!({
+                    "tabId": null,
+                    "result": { "error": "No local account sign-in is active." }
+                })
+            }),
+        "provider-admin:account-code-login-status" => require_local_host(
+            scope,
+            LOCAL_ACCOUNTS_ONLY,
+        )
+        .and_then(|()| accounts::reference(&scope["payload"]))
+        .map(|_| json!({ "result": { "error": "No local account code sign-in is active." } })),
         "provider-admin:host-default-provider" => require_local_host(scope, LOCAL_DEFAULT_ONLY)
             .map(|()| default_provider_snapshot(crate::prefs::setup_state(&b.store))),
         "provider-admin:set-host-default-provider" => require_local_host(scope, LOCAL_DEFAULT_ONLY)
@@ -412,6 +520,27 @@ mod tests {
         assert_eq!(key_state(&store, "codex")["status"], "unreadable");
         write(&store, "codex", None).unwrap();
         assert_eq!(key_state(&store, "codex")["status"], "missing");
+    }
+
+    #[test]
+    fn account_admin_requires_the_local_server_and_redacts_key_payloads() {
+        assert!(
+            require_local_host(
+                &json!({ "serverId": crate::ob::LOCAL_SERVER }),
+                LOCAL_ACCOUNTS_ONLY
+            )
+            .is_ok()
+        );
+        for remote in [
+            Value::Null,
+            json!({}),
+            json!({ "serverId": false }),
+            json!({ "serverId": "fixture-remote" }),
+        ] {
+            assert!(require_local_host(&remote, LOCAL_ACCOUNTS_ONLY).is_err());
+        }
+        assert!(contains_secret("provider-admin:connect-account-key"));
+        assert!(contains_secret("app:connect-provider-account-key"));
     }
 
     #[cfg(windows)]
