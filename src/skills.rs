@@ -521,6 +521,7 @@ fn folder_skills(agent: &Agent, exclude: &[String]) -> Vec<Value> {
 }
 
 fn frontmatter_description(text: &str) -> Option<String> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let rest = text.strip_prefix("---")?;
     let end = rest.find("\n---")?;
     rest[..end].lines().find_map(|line| {

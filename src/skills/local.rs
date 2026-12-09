@@ -44,6 +44,7 @@ pub(super) struct Document<'a> {
 }
 
 pub(crate) fn split_markdown(text: &str) -> Result<(&str, &str), String> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let (opening, text) = text
         .split_once('\n')
         .ok_or("SKILL.md needs YAML frontmatter.")?;
@@ -1039,6 +1040,66 @@ mod tests {
         assert!(save_learned(&root, &agent, edit(2, "example-failed-receipt")).is_err());
         assert_eq!(library::get_at(&root, id, None).unwrap()["version"], 2);
         assert_eq!(fs::read_to_string(installed).unwrap(), "example user edit");
+    }
+
+    #[test]
+    fn bom_preview_and_learned_revision_preserve_the_original_skill() {
+        let fixture = Fixture::new();
+        let agent = fixture.agent();
+        let root = fixture.library();
+        let imported = Path::new(&agent.workspace).join("imported/hermes/skills/notes");
+        fs::create_dir_all(&imported).unwrap();
+        let original = "\u{feff}---\r\nname: Notes\r\ndescription: A synthetic note skill.\r\n---\r\n\r\nKeep the original steps.\r\n";
+        fs::write(imported.join("SKILL.md"), original).unwrap();
+        fs::write(imported.join("fixture.txt"), b"Example asset").unwrap();
+
+        let folder_preview = preview_package(|| Some(imported.clone())).unwrap();
+        assert_eq!(folder_preview["slug"], "notes");
+        assert_eq!(folder_preview["description"], "A synthetic note skill.");
+        let archive = fixture.0.join("notes.zip");
+        fs::write(
+            &archive,
+            zip_files(&directory_files(&imported).unwrap()).unwrap(),
+        )
+        .unwrap();
+        let zip_preview = preview_package(|| Some(archive)).unwrap();
+        assert_eq!(zip_preview["files"], folder_preview["files"]);
+        assert_eq!(zip_preview["size"], folder_preview["size"]);
+        assert!(!root.exists());
+
+        let first = create(&root, &agent, "imported/hermes/skills/notes").unwrap();
+        let id = first["id"].as_str().unwrap();
+        assert_eq!(first["version"], 1);
+        assert_eq!(
+            super::super::template_skills(&agent).unwrap()[0]["markdown"],
+            original
+        );
+        let next = save_learned(
+            &root,
+            &agent,
+            LearnedDraft {
+                id,
+                expected: Some(1),
+                name: "Notes",
+                description: "A reviewed note skill.",
+                instructions: "Keep the original steps. Then check the result.",
+                receipt: "example-bom-receipt",
+            },
+        )
+        .unwrap();
+        assert_eq!(next["version"], 2);
+        let (_, old_files) = library::load(&root, id, Some(1)).unwrap();
+        let (_, new_files) = library::load(&root, id, Some(2)).unwrap();
+        assert_eq!(old_files["SKILL.md"].bytes, original.as_bytes());
+        assert_eq!(
+            new_files["fixture.txt"].bytes,
+            old_files["fixture.txt"].bytes
+        );
+        super::super::install_local_at(&root, &agent, id, 1).unwrap();
+        assert_eq!(
+            super::super::template_skills(&agent).unwrap()[0]["markdown"],
+            original
+        );
     }
 
     #[test]

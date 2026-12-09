@@ -260,8 +260,7 @@ fn header(path: &Path) -> Result<Option<Header>, String> {
     let Ok(text) = std::str::from_utf8(&bytes) else {
         return Ok(None);
     };
-    let Ok((yaml, _)) = crate::skills::split_skill_markdown(text.trim_start_matches('\u{feff}'))
-    else {
+    let Ok((yaml, _)) = crate::skills::split_skill_markdown(text) else {
         return Ok(None);
     };
     let Ok(yaml) = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(yaml) else {
