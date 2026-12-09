@@ -57,6 +57,8 @@ pub fn handle(
     }
     Some(match channel {
         "app:get-info" => Ok(app_info()),
+        "voice:get-settings" => crate::voice_preferences::dictation(&b.store),
+        "voice:get-speech-settings" => crate::voice_preferences::speech(),
         // coverage-partial: update:get-status — estado da consulta de versões, sem fluxo de instalação.
         // coverage-partial: update:check — consulta a versão estável publicada no GitHub, sem instalador integrado.
         // coverage-partial: update:event — emite mudanças da consulta, sem eventos de instalação.

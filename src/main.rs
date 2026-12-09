@@ -114,6 +114,7 @@ mod turn_state;
 mod updates;
 mod usage;
 mod usage_limits;
+mod voice_preferences;
 #[cfg(windows)]
 mod windows_notifications;
 mod workflow_answers;
