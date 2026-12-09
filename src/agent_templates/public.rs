@@ -17,7 +17,17 @@ const INVALID: &str = "The catalog returned an invalid agent template.";
 const UNAVAILABLE: &str = "The public agent template catalog is unavailable.";
 const NOT_FOUND: &str = "This public agent template is unavailable.";
 
-fn client() -> ureq::Agent {
+pub(super) struct Catalog<'a> {
+    pub(super) http: &'a ureq::Agent,
+    pub(super) origin: &'a str,
+}
+
+pub(super) struct Avatar {
+    pub(super) mime: &'static str,
+    pub(super) bytes: Vec<u8>,
+}
+
+pub(super) fn client() -> ureq::Agent {
     ureq::Agent::config_builder()
         .tls_config(
             ureq::tls::TlsConfig::builder()
@@ -32,8 +42,15 @@ fn client() -> ureq::Agent {
 }
 
 pub(super) fn get(id: &str) -> Result<Value, String> {
+    catalog().detail(id)
+}
+
+pub(super) fn catalog() -> Catalog<'static> {
     static HTTP: OnceLock<ureq::Agent> = OnceLock::new();
-    fetch(HTTP.get_or_init(client), ORIGIN, id)
+    Catalog {
+        http: HTTP.get_or_init(client),
+        origin: ORIGIN,
+    }
 }
 
 fn fetch(client: &ureq::Agent, origin: &str, id: &str) -> Result<Value, String> {
@@ -41,9 +58,25 @@ fn fetch(client: &ureq::Agent, origin: &str, id: &str) -> Result<Value, String> 
         return Err("The agent template link is invalid.".into());
     }
     let endpoint = Url::parse(&format!("{origin}/v1/agent-templates/{id}")).map_err(|_| INVALID)?;
+    let bytes = download(
+        client,
+        &endpoint,
+        "application/json",
+        SNAPSHOT_LIMIT + 65_536,
+    )?;
+    let detail = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
+    decode(&detail, &endpoint, id).ok_or_else(|| INVALID.into())
+}
+
+fn download(
+    client: &ureq::Agent,
+    endpoint: &Url,
+    mime: &str,
+    limit: usize,
+) -> Result<Vec<u8>, String> {
     let mut response = client
         .get(endpoint.as_str())
-        .header("Accept", "application/json")
+        .header("Accept", mime)
         .call()
         .map_err(|_| UNAVAILABLE)?;
     match response.status().as_u16() {
@@ -51,14 +84,101 @@ fn fetch(client: &ureq::Agent, origin: &str, id: &str) -> Result<Value, String> 
         404 => return Err(NOT_FOUND.into()),
         _ => return Err(UNAVAILABLE.into()),
     }
-    let bytes = response
+    response
         .body_mut()
         .with_config()
-        .limit((SNAPSHOT_LIMIT + 65_536) as u64)
+        .limit(limit as u64)
         .read_to_vec()
+        .map_err(|_| INVALID.into())
+}
+
+impl Catalog<'_> {
+    pub(super) fn detail(&self, id: &str) -> Result<Value, String> {
+        fetch(self.http, self.origin, id)
+    }
+
+    pub(super) fn avatar(&self, detail: &Value) -> Result<Option<Avatar>, String> {
+        if detail["avatarUrl"].is_null() {
+            return Ok(None);
+        }
+        let id = detail["id"]
+            .as_str()
+            .filter(|id| valid_id(id))
+            .ok_or(INVALID)?;
+        let endpoint =
+            Url::parse(&format!("{}/v1/agent-templates/{id}", self.origin)).map_err(|_| INVALID)?;
+        let url = avatar_url(&detail["avatarUrl"], &endpoint)
+            .flatten()
+            .and_then(|url| Url::parse(&url).ok())
+            .ok_or(INVALID)?;
+        let bytes = download(
+            self.http,
+            &url,
+            "image/*",
+            crate::agent_duplicate::AVATAR_BYTES,
+        )?;
+        let mime = ["image/png", "image/jpeg", "image/webp"]
+            .into_iter()
+            .find(|mime| crate::agent_duplicate::valid_image(mime, &bytes))
+            .ok_or("The template avatar is invalid.")?;
+        Ok(Some(Avatar { mime, bytes }))
+    }
+
+    pub(super) fn skill_version(&self, reference: &Value) -> Result<(Value, Vec<u8>), String> {
+        let id = catalog_key(&reference["skillId"]).ok_or(INVALID)?;
+        let version_id = catalog_key(&reference["versionId"]).ok_or(INVALID)?;
+        let endpoint = Url::parse(&format!(
+            "{}/v1/skills/{id}/versions/{version_id}",
+            self.origin
+        ))
         .map_err(|_| INVALID)?;
-    let detail = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
-    decode(&detail, &endpoint, id).ok_or_else(|| INVALID.into())
+        let metadata = download(self.http, &endpoint, "application/json", 1_200_000)?;
+        let detail: Value = serde_json::from_slice(&metadata).map_err(|_| INVALID)?;
+        if detail["id"] != id
+            || detail["versionId"] != version_id
+            || detail["version"] != reference["version"]
+            || !detail["version"]
+                .as_u64()
+                .is_some_and(|version| version > 0)
+            || detail["slug"] != reference["slug"]
+            || !valid_slug(&detail["slug"])
+            || required(&detail["name"], 80).is_none()
+            || required(&detail["description"], 1024).is_none()
+            || !detail["bundleSha256"].as_str().is_some_and(|hash| {
+                hash.len() == 64
+                    && hash
+                        .bytes()
+                        .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+            })
+        {
+            return Err("The skill catalog returned a different or invalid version.".into());
+        }
+        let url = Url::parse(&format!("{endpoint}/content")).map_err(|_| INVALID)?;
+        let bytes = download(self.http, &url, "application/zip", 10 * 1024 * 1024)?;
+        Ok((detail, bytes))
+    }
+}
+
+fn catalog_key(value: &Value) -> Option<&str> {
+    required(value, 128).filter(|id| {
+        !id.starts_with("local-skill-")
+            && id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    })
+}
+
+fn valid_slug(value: &Value) -> bool {
+    value.as_str().is_some_and(|slug| {
+        slug.len() <= 64
+            && slug
+                .as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_alphanumeric)
+            && slug
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+    })
 }
 
 fn decode(detail: &Value, endpoint: &Url, id: &str) -> Option<Value> {
@@ -138,21 +258,10 @@ fn skill(value: &Value) -> Option<Value> {
             "skillId": value["skillId"].as_str()?, "versionId": value["versionId"].as_str()?,
             "version": value["version"].as_number()?,
         })),
-        "embedded"
-            if slug
-                .as_bytes()
-                .first()
-                .is_some_and(u8::is_ascii_alphanumeric)
-                && slug.len() <= 64
-                && slug.bytes().all(|byte| {
-                    byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'
-                }) =>
-        {
-            Some(json!({
-                "kind": kind, "slug": slug, "name": required(&value["name"], 80)?,
-                "markdown": required(&value["markdown"], 65_536)?,
-            }))
-        }
+        "embedded" if valid_slug(&value["slug"]) => Some(json!({
+            "kind": kind, "slug": slug, "name": required(&value["name"], 80)?,
+            "markdown": required(&value["markdown"], 65_536)?,
+        })),
         _ => None,
     }
 }

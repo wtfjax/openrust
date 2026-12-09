@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, Metadata};
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 
 use serde_json::Value;
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
@@ -415,6 +415,17 @@ fn publish(
     bytes: &[u8],
     receipt: Option<&str>,
 ) -> Result<Value, String> {
+    write_revision(root, id, revision, bytes, receipt)?;
+    library::get_at(root, id, Some(revision))
+}
+
+fn write_revision(
+    root: &Path,
+    id: &str,
+    revision: u64,
+    bytes: &[u8],
+    receipt: Option<&str>,
+) -> Result<(), String> {
     let folder = root.join(id);
     check_paths(root, &folder)?;
     fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
@@ -440,7 +451,97 @@ fn publish(
         let _ = fs::remove_dir_all(&staging);
         return Err(error.to_string());
     }
-    library::get_at(root, id, Some(revision))
+    Ok(())
+}
+
+/// Tracks revisions created by one template install while library writers are serialized.
+pub(crate) struct TemplateRevisions<'a> {
+    root: &'a Path,
+    existing: Vec<Value>,
+    added: Vec<(String, u64, bool)>,
+    slugs: BTreeSet<String>,
+    _write: MutexGuard<'static, ()>,
+}
+
+impl<'a> TemplateRevisions<'a> {
+    pub(crate) fn new(root: &'a Path) -> Self {
+        let write = LIBRARY_WRITES.lock().unwrap_or_else(|e| e.into_inner());
+        Self {
+            root,
+            existing: library::list_at(root),
+            added: Vec::new(),
+            slugs: BTreeSet::new(),
+            _write: write,
+        }
+    }
+
+    pub(crate) fn install(&mut self, agent: &Agent, markdown: &str) -> Result<(), String> {
+        let files = Files::from([(
+            "SKILL.md".into(),
+            BundleFile {
+                bytes: markdown.as_bytes().to_vec(),
+                executable: false,
+            },
+        )]);
+        let slug = library::slugify(&document(&files)?.name);
+        if reserved(&slug) || !self.slugs.insert(slug.clone()) {
+            return Err("The template contains a duplicate or reserved skill name.".into());
+        }
+        let existing = self.existing.iter().find(|skill| skill["slug"] == slug);
+        let (id, revision, created) = if let Some(existing) = existing {
+            let id = existing["id"].as_str().ok_or(INVALID)?;
+            let version = existing["version"].as_u64().ok_or(INVALID)?;
+            let (_, current_files) = library::load(self.root, id, Some(version))?;
+            if current_files["SKILL.md"].bytes == markdown.as_bytes() {
+                return super::install_local_at(self.root, agent, id, version).map(|_| ());
+            }
+            (id.to_owned(), next_revision(existing, version)?, false)
+        } else {
+            (format!("local-skill-{}", uuid::Uuid::new_v4()), 1, true)
+        };
+        let bytes = pack_files(&files)?;
+        if let Err(error) = write_revision(self.root, &id, revision, &bytes, None) {
+            if created {
+                let _ = fs::remove_dir(self.root.join(&id));
+            }
+            return Err(error);
+        }
+        self.added.push((id.clone(), revision, created));
+        super::install_local_at(self.root, agent, &id, revision).map(|_| ())
+    }
+
+    pub(crate) fn commit(mut self) {
+        self.added.clear();
+    }
+
+    pub(crate) fn rollback(&mut self) -> Result<(), String> {
+        let mut failure = None;
+        for (id, revision, created) in self.added.drain(..).rev() {
+            let parent = self.root.join(id);
+            let folder = parent.join(revision.to_string());
+            let result = check_paths(self.root, &folder).and_then(|()| {
+                let withdrawn =
+                    folder.with_file_name(format!(".withdrawn-{}", uuid::Uuid::new_v4()));
+                fs::rename(&folder, &withdrawn).map_err(|e| e.to_string())?;
+                fs::remove_file(withdrawn.join("bundle.zip")).map_err(|e| e.to_string())?;
+                fs::remove_dir(withdrawn).map_err(|e| e.to_string())?;
+                if created {
+                    fs::remove_dir(parent).map_err(|e| e.to_string())?;
+                }
+                Ok(())
+            });
+            if let Err(error) = result {
+                failure = Some(error);
+            }
+        }
+        failure.map_or(Ok(()), Err)
+    }
+}
+
+impl Drop for TemplateRevisions<'_> {
+    fn drop(&mut self) {
+        let _ = self.rollback();
+    }
 }
 
 fn create(root: &Path, agent: &Agent, source_path: &str) -> Result<Value, String> {

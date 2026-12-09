@@ -8,7 +8,7 @@ mod local;
 pub(crate) mod submission;
 pub(crate) mod suggestion;
 pub(crate) use local::{
-    check_paths as check_package_paths, reserved as managed_skill_slug,
+    TemplateRevisions, check_paths as check_package_paths, reserved as managed_skill_slug,
     safe_file as safe_package_path, split_markdown as split_skill_markdown,
     symlink as is_package_symlink,
 };
@@ -709,6 +709,21 @@ pub fn install(agent: &Agent, skill_id: &str, replace_modified: bool) -> Result<
         );
     }
     install_resolved(agent, detail, &files, replace_modified, None)
+}
+
+pub(crate) fn install_catalog_archive(
+    agent: &Agent,
+    detail: &Value,
+    bytes: &[u8],
+) -> Result<(), String> {
+    if detail["bundleSha256"] != sha256_hex(bytes) {
+        return Err("The skill ZIP does not match the reviewed version.".into());
+    }
+    let files = local::unpack(bytes)?;
+    if detail["slug"] != library::slugify(&local::document(&files)?.name) {
+        return Err("The skill ZIP metadata does not match the catalog.".into());
+    }
+    install_resolved(agent, detail, &files, false, None).map(|_| ())
 }
 
 fn install_local_at(

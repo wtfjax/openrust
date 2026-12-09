@@ -67,7 +67,7 @@ pub fn require_room(store: &Store) -> Result<(), String> {
 
 // ---- pictures ------------------------------------------------------------------------
 
-fn avatars_root() -> PathBuf {
+pub(crate) fn avatars_root() -> PathBuf {
     crate::paths::root().join("avatars")
 }
 
@@ -110,6 +110,41 @@ fn avatar_path(agent: &str, version: &str, mime: &str) -> PathBuf {
     avatars_root()
         .join(agent)
         .join(format!("{version}.{}", extension(mime).unwrap_or("png")))
+}
+
+/// Stages an avatar for an agent that has not been inserted in the database yet.
+pub(crate) fn stage_avatar(
+    root: &Path,
+    agent: &mut Agent,
+    mime: &str,
+    bytes: &[u8],
+) -> Result<PathBuf, String> {
+    use std::io::Write;
+
+    let ext = extension(mime)
+        .filter(|_| valid_image(mime, bytes))
+        .ok_or(IMAGE_INVALID)?;
+    let version = uuid::Uuid::new_v4().to_string();
+    let folder = root.join(&agent.id);
+    crate::skills::check_package_paths(root, &folder)?;
+    std::fs::create_dir_all(root).map_err(|e| e.to_string())?;
+    std::fs::create_dir(&folder).map_err(|e| e.to_string())?;
+    let target = folder.join(format!("{version}.{ext}"));
+    let mut file = std::fs::File::create_new(&target).map_err(|error| {
+        let _ = std::fs::remove_dir(&folder);
+        error.to_string()
+    })?;
+    let result = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(error) = result {
+        let _ = std::fs::remove_file(&target);
+        let _ = std::fs::remove_dir(&folder);
+        return Err(error.to_string());
+    }
+    let mut meta = crate::ob::meta(agent);
+    meta.insert("avatar".into(), json!({"version":version, "type":mime}));
+    agent.meta = Value::Object(meta).to_string();
+    Ok(target)
 }
 
 /// resolveAvatar.

@@ -1,4 +1,4 @@
-//! Agent template previews, public details and bundled Store installs.
+//! Agent template previews, public details and local installs.
 
 pub(crate) mod links;
 mod public;
@@ -15,7 +15,8 @@ use sha2::{Digest, Sha256};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-const CATALOG_INVALID: &str = "This bundled agent template is invalid.";
+const CATALOG_INVALID: &str = "This agent template is invalid.";
+#[cfg(test)]
 const NOT_FOUND: &str = "This agent template is unavailable in the local catalog.";
 const CHANGED: &str = "This agent template changed since you opened it.";
 const LOCAL_ONLY: &str = "Agent templates are only available for the local server.";
@@ -144,6 +145,7 @@ fn bundled(id: &str) -> Option<Result<Value, String>> {
         .map(|listing| catalog_snapshot(listing, id))
 }
 
+#[cfg(test)]
 fn get(id: &str) -> Result<Value, String> {
     if !valid_id(id) {
         return Err("The agent template link is invalid.".into());
@@ -178,14 +180,25 @@ fn install(
     store: &Store,
     input: &Value,
     workspace: impl FnOnce(&str) -> PathBuf,
+    targets: InstallTargets<'_>,
+    catalog: &public::Catalog<'_>,
 ) -> Result<Agent, String> {
     let input = parse_install(input)?;
-    let detail = get(input.id)?;
+    if !valid_id(input.id) {
+        return Err("The agent template link is invalid.".into());
+    }
+    let detail = bundled(input.id).unwrap_or_else(|| catalog.detail(input.id))?;
     if detail["updatedAt"] != input.expected_updated_at {
         return Err(CHANGED.into());
     }
     crate::agent_duplicate::require_room(store)?;
-    stage_agent(store, &detail, input.timezone, workspace)
+    stage_agent(store, &detail, input.timezone, workspace, targets, catalog)
+}
+
+#[derive(Clone, Copy)]
+struct InstallTargets<'a> {
+    library: &'a Path,
+    avatars: &'a Path,
 }
 
 fn stage_agent(
@@ -193,19 +206,38 @@ fn stage_agent(
     detail: &Value,
     timezone: &str,
     workspace: impl FnOnce(&str) -> PathBuf,
+    targets: InstallTargets<'_>,
+    catalog: &public::Catalog<'_>,
 ) -> Result<Agent, String> {
+    let avatar = catalog.avatar(detail)?;
+    let skills = detail["skills"].as_array().ok_or(CATALOG_INVALID)?;
+    let routines = detail["routines"].as_array().ok_or(CATALOG_INVALID)?;
     let setup = crate::prefs::setup_state(store);
     let mut profile = detail.clone();
     profile["provider"] = setup["preferredProvider"].clone();
     profile["model"] = setup["preferredModel"].clone();
-    let agent = Ob::new_agent(&profile, workspace)?;
-    let path = Path::new(&agent.workspace);
+    let mut agent = Ob::new_agent(&profile, workspace)?;
+    let path = PathBuf::from(&agent.workspace);
     // An existing directory is never used or cleaned up by this install.
-    std::fs::create_dir(path).map_err(|error| error.to_string())?;
+    std::fs::create_dir(&path).map_err(|error| error.to_string())?;
+    let mut avatar_file = None;
+    let mut revisions = None;
     let result = (|| {
-        for skill in detail["skills"].as_array().ok_or(CATALOG_INVALID)? {
-            let id = skill["skillId"].as_str().ok_or(CATALOG_INVALID)?;
-            crate::skills::install(&agent, id, false)?;
+        for skill in skills.iter().filter(|skill| skill["kind"] == "marketplace") {
+            install_skill(&agent, skill, catalog)?;
+        }
+        for skill in skills.iter().filter(|skill| skill["kind"] == "embedded") {
+            revisions
+                .get_or_insert_with(|| crate::skills::TemplateRevisions::new(targets.library))
+                .install(&agent, skill["markdown"].as_str().ok_or(CATALOG_INVALID)?)?;
+        }
+        if let Some(avatar) = avatar {
+            avatar_file = Some(crate::agent_duplicate::stage_avatar(
+                targets.avatars,
+                &mut agent,
+                avatar.mime,
+                &avatar.bytes,
+            )?);
         }
         crate::providers::write_instruction_files(&agent);
 
@@ -222,7 +254,7 @@ fn stage_agent(
         }
         Store::insert_agent_in(&tx, &agent).map_err(|error| error.to_string())?;
         let now = now_ms();
-        for routine in detail["routines"].as_array().ok_or(CATALOG_INVALID)? {
+        for routine in routines {
             let mut schedule = routine["schedule"].clone();
             if schedule["kind"] == "interval" {
                 schedule["anchorAt"] = json!(crate::schedule::iso(now));
@@ -238,15 +270,47 @@ fn stage_agent(
         }
         tx.commit().map_err(|error| error.to_string())
     })();
-    if let Err(error) = result {
-        if let Err(cleanup) = std::fs::remove_dir_all(path) {
-            return Err(format!(
-                "{error} The incomplete workspace could not be removed: {cleanup}"
+    if let Err(mut error) = result {
+        if let Some(mut revisions) = revisions
+            && let Err(cleanup) = revisions.rollback()
+        {
+            error.push_str(&format!(
+                " Could not remove a new skill revision: {cleanup}."
             ));
+        }
+        if let Some(file) = avatar_file
+            && let Err(cleanup) = std::fs::remove_file(&file)
+                .and_then(|()| std::fs::remove_dir(targets.avatars.join(&agent.id)))
+        {
+            error.push_str(&format!(" Could not remove the new avatar: {cleanup}."));
+        }
+        if let Err(cleanup) = std::fs::remove_dir_all(&path) {
+            error.push_str(&format!(" Could not remove the new workspace: {cleanup}."));
         }
         return Err(error);
     }
+    if let Some(revisions) = revisions {
+        revisions.commit();
+    }
     Ok(agent)
+}
+
+fn install_skill(
+    agent: &Agent,
+    reference: &Value,
+    catalog: &public::Catalog<'_>,
+) -> Result<(), String> {
+    let id = reference["skillId"].as_str().ok_or(CATALOG_INVALID)?;
+    // Keep supporting the exact bundled revision, including its historic ID.
+    if crate::marketplace::skill(id).is_some_and(|bundled| {
+        ["versionId", "version", "slug"]
+            .into_iter()
+            .all(|key| bundled[key] == reference[key])
+    }) {
+        return crate::skills::install(agent, id, false).map(|_| ());
+    }
+    let (detail, bytes) = catalog.skill_version(reference)?;
+    crate::skills::install_catalog_archive(agent, &detail, &bytes)
 }
 
 fn avatar_image(agent: &Agent) -> Option<Value> {
@@ -312,7 +376,16 @@ fn local_payload(arg: &Value) -> Result<&Value, String> {
 }
 
 fn install_and_notify(ob: &Ob, payload: &Value, scoped: bool) -> Result<Value, String> {
-    let agent = install(&ob.store, payload, crate::paths::agent_workspace)?;
+    let agent = install(
+        &ob.store,
+        payload,
+        crate::paths::agent_workspace,
+        InstallTargets {
+            library: &crate::skills::library::root(),
+            avatars: &crate::agent_duplicate::avatars_root(),
+        },
+        &public::catalog(),
+    )?;
     crate::routines::arm();
     ob.event(json!({ "type": "agents-changed", "agents": ob.agents() }));
     ob.event(json!({ "type": "routines-changed", "agentId": agent.id }));
@@ -329,7 +402,7 @@ pub(crate) fn handle(ob: &Ob, channel: &str, arg: &Value) -> Option<Result<Value
         "agent:admin:preview-template" => {
             local_payload(arg).and_then(|payload| preview(ob, payload))
         }
-        // coverage-partial: agent:admin:add-template-agent — instalação no servidor local pelo catálogo empacotado.
+        // coverage-partial: agent:admin:add-template-agent — instalação de modelos empacotados e públicos no servidor local.
         "agent:admin:add-template-agent" => {
             local_payload(arg).and_then(|payload| install_and_notify(ob, payload, true))
         }
@@ -337,7 +410,6 @@ pub(crate) fn handle(ob: &Ob, channel: &str, arg: &Value) -> Option<Result<Value
         "agent-templates:get" => required(arg, 128)
             .ok_or_else(|| "templateId is required.".to_owned())
             .and_then(read),
-        // coverage-partial: agent-templates:install — instalação pelo catálogo empacotado, sem modelos públicos externos.
         "agent-templates:install" => install_and_notify(ob, arg, false),
         _ => return None,
     })
@@ -368,6 +440,15 @@ mod tests {
     fn first_template() -> Value {
         let listing = &crate::marketplace::catalog().agents[0];
         get(&template_id(listing["id"].as_str().unwrap())).unwrap()
+    }
+
+    const TEST_ORIGIN: &str = "http://127.0.0.1:1";
+
+    fn test_catalog(http: &ureq::Agent) -> public::Catalog<'_> {
+        public::Catalog {
+            http,
+            origin: TEST_ORIGIN,
+        }
     }
 
     #[test]
@@ -411,7 +492,17 @@ mod tests {
             "templateId": detail["id"], "timezone": "UTC",
             "expectedUpdatedAt": "2020-01-01T00:00:00.000Z",
         });
-        let actual = install(&store, &request, |_| panic!("allocated a workspace"));
+        let root = Workspace::new();
+        let actual = install(
+            &store,
+            &request,
+            |_| panic!("allocated a workspace"),
+            InstallTargets {
+                library: &root.0.join("library"),
+                avatars: &root.0.join("avatars"),
+            },
+            &test_catalog(&ureq::Agent::new_with_defaults()),
+        );
         assert!(matches!(actual, Err(error) if error == CHANGED));
         assert!(store.agents().is_empty());
     }
@@ -432,7 +523,15 @@ mod tests {
         let input = json!({
             "templateId": detail["id"], "timezone": "UTC", "expectedUpdatedAt": detail["updatedAt"],
         });
-        let installed = install(&store, &input, |id| root.0.join(id)).unwrap();
+        let library = root.0.join("library");
+        let avatars = root.0.join("avatars");
+        let targets = InstallTargets {
+            library: &library,
+            avatars: &avatars,
+        };
+        let http = ureq::Agent::new_with_defaults();
+        let catalog = test_catalog(&http);
+        let installed = install(&store, &input, |id| root.0.join(id), targets, &catalog).unwrap();
         assert_ne!(installed.id, existing.id);
         assert_eq!(installed.name, detail["name"].as_str().unwrap());
         assert_eq!(
@@ -452,9 +551,13 @@ mod tests {
             "keep these notes"
         );
         assert!(
-            install(&store, &input, |_| panic!(
-                "allocated a workspace at the limit"
-            ))
+            install(
+                &store,
+                &input,
+                |_| panic!("allocated a workspace at the limit"),
+                targets,
+                &catalog
+            )
             .is_err()
         );
         assert_eq!(store.agents().len(), 2);
@@ -478,7 +581,362 @@ mod tests {
                 "schedule": { "kind": "daily", "time": "10:00" },
             }],
         });
-        assert!(stage_agent(&store, &detail, "UTC", |id| root.0.join(id)).is_err());
+        assert!(
+            stage_agent(
+                &store,
+                &detail,
+                "UTC",
+                |id| root.0.join(id),
+                InstallTargets {
+                    library: &root.0.join("library"),
+                    avatars: &root.0.join("avatars")
+                },
+                &test_catalog(&ureq::Agent::new_with_defaults()),
+            )
+            .is_err()
+        );
+        assert!(store.agents().is_empty());
+        assert_eq!(std::fs::read_dir(&root.0).unwrap().count(), 0);
+    }
+
+    const PUBLIC_ID: &str = "Abcdefghijklmnopq-1234";
+    const TEMPLATE_PATH: &str = "/v1/agent-templates/Abcdefghijklmnopq-1234";
+    const SKILL_PATH: &str = "/v1/skills/fixture-notes/versions/previous-revision";
+    const REVIEWED: &str = "2025-06-01T13:00:00.000Z";
+    const AVATAR: &[u8] = b"\x89PNG\r\n\x1a\n";
+
+    struct PublicFixture {
+        origin: String,
+        http: ureq::Agent,
+        server: std::thread::JoinHandle<()>,
+    }
+
+    impl PublicFixture {
+        fn new(replies: Vec<(String, Vec<u8>)>) -> Self {
+            use std::io::{BufRead, BufReader, Write};
+            use std::net::TcpListener;
+            use std::time::{Duration, Instant};
+            let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let origin = format!("http://{}", listener.local_addr().unwrap());
+            let server = std::thread::spawn(move || {
+                for (path, body) in replies {
+                    let deadline = Instant::now() + Duration::from_secs(6);
+                    let mut socket = loop {
+                        match listener.accept() {
+                            Ok((socket, _)) => break socket,
+                            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                                assert!(
+                                    Instant::now() < deadline,
+                                    "Missing fixture request {path}"
+                                );
+                                std::thread::sleep(Duration::from_millis(5));
+                            }
+                            Err(error) => panic!("{error}"),
+                        }
+                    };
+                    socket
+                        .set_read_timeout(Some(Duration::from_secs(3)))
+                        .unwrap();
+                    let mut line = String::new();
+                    let mut reader = BufReader::new(&socket);
+                    assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                    assert_eq!(line.trim_end(), format!("GET {path} HTTP/1.1"));
+                    loop {
+                        line.clear();
+                        assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                        if line == "\r\n" {
+                            break;
+                        }
+                        assert!(!line.to_ascii_lowercase().starts_with("authorization:"));
+                    }
+                    write!(
+                        socket,
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    )
+                    .unwrap();
+                    socket.write_all(&body).unwrap();
+                }
+            });
+            Self {
+                origin,
+                http: public::client(),
+                server,
+            }
+        }
+
+        fn catalog(&self) -> public::Catalog<'_> {
+            public::Catalog {
+                http: &self.http,
+                origin: &self.origin,
+            }
+        }
+
+        fn finish(self) {
+            self.server.join().unwrap();
+        }
+    }
+
+    fn public_listing(body: &str) -> Value {
+        json!({
+            "id": PUBLIC_ID, "name": "Public fixture", "title": "Test agent",
+            "description": "Synthetic fixture instructions", "avatarSeed": "example:public", "avatarHue": 215,
+            "avatarUrl": format!("{TEMPLATE_PATH}/avatar?v=2"), "creatorName": "Fixture",
+            "updatedAt": REVIEWED,
+            "skills": [
+                {"kind":"marketplace","skillId":"fixture-notes","versionId":"previous-revision",
+                 "version":2,"name":"Remote Notes","slug":"remote-notes"},
+                {"kind":"embedded","slug":"embedded-notes","name":"Embedded Notes",
+                 "markdown": format!("---\nname: Embedded Notes\ndescription: Synthetic fixture\n---\n{body}\n")},
+            ],
+            "routines": [{"name":"Example agenda","instruction":"Read a fixture","active":false,
+                "schedule":{"kind":"interval","amount":12,"unit":"hours","anchorAt":"2021-01-01T00:00:00Z"}}],
+        })
+    }
+
+    fn public_responses(detail: &Value, corrupt: bool) -> Vec<(String, Vec<u8>)> {
+        use std::io::{Cursor, Write};
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        zip.start_file(
+            "previous/SKILL.md",
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+        zip.write_all(b"---\nname: Remote Notes\ndescription: Remote synthetic fixture\n---\nPrior revision.\n").unwrap();
+        let mut bytes = zip.finish().unwrap().into_inner();
+        let metadata = json!({
+            "id":"fixture-notes","versionId":"previous-revision","slug":"remote-notes",
+            "name":"Remote Notes","description":"Remote synthetic fixture","version":2,
+            "bundleSha256":format!("{:x}", Sha256::digest(&bytes)),
+        });
+        if corrupt {
+            bytes[0] ^= 1;
+        }
+        vec![
+            (TEMPLATE_PATH.into(), detail.to_string().into_bytes()),
+            (format!("{TEMPLATE_PATH}/avatar?v=2"), AVATAR.to_vec()),
+            (SKILL_PATH.into(), metadata.to_string().into_bytes()),
+            (format!("{SKILL_PATH}/content"), bytes),
+        ]
+    }
+
+    #[test]
+    fn public_install_pins_the_old_catalog_revision_and_reuses_embedded_skills_on_repeat() {
+        let root = Workspace::new();
+        let library = root.0.join("library");
+        let avatars = root.0.join("avatars");
+        let targets = InstallTargets {
+            library: &library,
+            avatars: &avatars,
+        };
+        let store = Store::memory();
+        let listing = public_listing("Synthetic local version one.");
+        let input = json!({"templateId":PUBLIC_ID,"timezone":"America/Sao_Paulo","expectedUpdatedAt":REVIEWED});
+        let service = PublicFixture::new(
+            [
+                public_responses(&listing, false),
+                public_responses(&listing, false),
+            ]
+            .concat(),
+        );
+        let first = install(
+            &store,
+            &input,
+            |id| root.0.join(id),
+            targets,
+            &service.catalog(),
+        )
+        .unwrap();
+        let second = install(
+            &store,
+            &input,
+            |id| root.0.join(id),
+            targets,
+            &service.catalog(),
+        )
+        .unwrap();
+        service.finish();
+
+        assert_ne!(first.id, second.id);
+        assert_eq!(store.agents().len(), 2);
+        assert_eq!(std::fs::read_dir(&library).unwrap().count(), 1);
+        let library_id = std::fs::read_dir(&library)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        assert!(library_id.join("1/bundle.zip").is_file());
+        assert!(!library_id.join("2").exists());
+        for agent in [first, second] {
+            let lock: Value = serde_json::from_slice(
+                &std::fs::read(Path::new(&agent.workspace).join(".openbot/skills-lock.json"))
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                lock["skills"]["fixture-notes"]["versionId"],
+                "previous-revision"
+            );
+            assert!(
+                Path::new(&agent.workspace)
+                    .join(".agents/skills/embedded-notes/SKILL.md")
+                    .is_file()
+            );
+            assert_eq!(crate::routines::list(&store, &agent.id).len(), 1);
+            let routine = crate::routines::list(&store, &agent.id).pop().unwrap();
+            assert_eq!(routine.timezone, "America/Sao_Paulo");
+            assert_ne!(routine.schedule["anchorAt"], "2021-01-01T00:00:00Z");
+            let (version, mime) =
+                crate::agent_duplicate::avatar_of(&crate::ob::meta(&agent)).unwrap();
+            assert_eq!(mime, "image/png");
+            assert_eq!(
+                std::fs::read(avatars.join(&agent.id).join(format!("{version}.png"))).unwrap(),
+                AVATAR
+            );
+        }
+    }
+
+    #[test]
+    fn public_install_cleans_up_a_failed_revision_without_touching_the_previous_agent() {
+        let root = Workspace::new();
+        let library = root.0.join("library");
+        let avatars = root.0.join("avatars");
+        let targets = InstallTargets {
+            library: &library,
+            avatars: &avatars,
+        };
+        let store = Store::memory();
+        let listing = public_listing("Original embedded skill.");
+        let input = json!({"templateId":PUBLIC_ID,"timezone":"UTC","expectedUpdatedAt":REVIEWED});
+        let service = PublicFixture::new(public_responses(&listing, false));
+        let first = install(
+            &store,
+            &input,
+            |id| root.0.join(id),
+            targets,
+            &service.catalog(),
+        )
+        .unwrap();
+        service.finish();
+        store.db().execute_batch(
+            "CREATE TEMP TRIGGER reject_install BEFORE INSERT ON routines BEGIN SELECT RAISE(ABORT,'fixture failure'); END;"
+        ).unwrap();
+        let failure = PublicFixture::new(public_responses(
+            &public_listing("A different revision."),
+            false,
+        ));
+        let failed_workspace = root.0.join("failed");
+        let result = install(
+            &store,
+            &input,
+            |_| failed_workspace.clone(),
+            targets,
+            &failure.catalog(),
+        );
+        failure.finish();
+        assert!(matches!(result, Err(error) if error.contains("fixture failure")));
+        assert!(!failed_workspace.exists());
+        assert_eq!(store.agents().len(), 1);
+        assert_eq!(std::fs::read_dir(&avatars).unwrap().count(), 1);
+        assert!(avatars.join(&first.id).exists());
+        let library_id = std::fs::read_dir(&library)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        assert!(library_id.join("1/bundle.zip").is_file());
+        assert!(!library_id.join("2").exists());
+        assert_eq!(std::fs::read_dir(&library_id).unwrap().count(), 1);
+
+        store
+            .db()
+            .execute_batch("DROP TRIGGER reject_install")
+            .unwrap();
+        let retry = PublicFixture::new(public_responses(
+            &public_listing("A different revision."),
+            false,
+        ));
+        let second = install(
+            &store,
+            &input,
+            |id| root.0.join(id),
+            targets,
+            &retry.catalog(),
+        )
+        .unwrap();
+        retry.finish();
+        assert!(library_id.join("2/bundle.zip").is_file());
+        let embedded = ".agents/skills/embedded-notes/SKILL.md";
+        assert!(
+            std::fs::read_to_string(Path::new(&first.workspace).join(embedded))
+                .unwrap()
+                .contains("Original embedded skill.")
+        );
+        assert!(
+            std::fs::read_to_string(Path::new(&second.workspace).join(embedded))
+                .unwrap()
+                .contains("A different revision.")
+        );
+    }
+
+    #[test]
+    fn public_install_rejects_a_stale_review_and_a_bad_bundle() {
+        let root = Workspace::new();
+        let library = root.0.join("library");
+        let avatars = root.0.join("avatars");
+        let targets = InstallTargets {
+            library: &library,
+            avatars: &avatars,
+        };
+        let store = Store::memory();
+        let listing = public_listing("Synthetic fixture.");
+        let stale = PublicFixture::new(vec![(
+            TEMPLATE_PATH.into(),
+            listing.to_string().into_bytes(),
+        )]);
+        let mut input =
+            json!({"templateId":PUBLIC_ID,"timezone":"UTC","expectedUpdatedAt":"older"});
+        let result = install(
+            &store,
+            &input,
+            |_| panic!("stale review"),
+            targets,
+            &stale.catalog(),
+        );
+        stale.finish();
+        assert!(matches!(result, Err(error) if error == CHANGED));
+        input["expectedUpdatedAt"] = json!(REVIEWED);
+        let failure = PublicFixture::new(public_responses(&listing, true));
+        let result = install(
+            &store,
+            &input,
+            |id| root.0.join(id),
+            targets,
+            &failure.catalog(),
+        );
+        failure.finish();
+        assert!(matches!(result, Err(error) if error.contains("does not match")));
+        assert!(store.agents().is_empty());
+        assert_eq!(std::fs::read_dir(&root.0).unwrap().count(), 0);
+
+        let mut wrong_version = public_responses(&listing, false);
+        let mut metadata: Value = serde_json::from_slice(&wrong_version[2].1).unwrap();
+        metadata["versionId"] = json!("different-revision");
+        wrong_version[2].1 = metadata.to_string().into_bytes();
+        wrong_version.truncate(3);
+        let service = PublicFixture::new(wrong_version);
+        let result = install(
+            &store,
+            &input,
+            |id| root.0.join(id),
+            targets,
+            &service.catalog(),
+        );
+        service.finish();
+        assert!(matches!(result, Err(error) if error.contains("different or invalid version")));
         assert!(store.agents().is_empty());
         assert_eq!(std::fs::read_dir(&root.0).unwrap().count(), 0);
     }
