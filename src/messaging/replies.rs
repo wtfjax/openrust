@@ -461,6 +461,7 @@ mod tests {
                         Err(error) => panic!("{error}"),
                     }
                 };
+                tcp.set_nonblocking(false).unwrap();
                 tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
                 let mut reader = BufReader::new(&tcp);
                 let mut line = String::new();
