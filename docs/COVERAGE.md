@@ -244,8 +244,8 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `agent:channel-folders:choose` · parcial: salva a seleção, sem conceder acesso aos membros
 - `agent:channel-folders:add` · parcial: salva a pasta, sem conceder acesso aos membros
 - `agent:channel-folders:remove` · parcial: remove a pasta das configurações; a concessão aos membros ainda falta
-- `agent:channel-routines:create` · parcial: salva o agendamento, sem disparo automático no canal.
-- `agent:channel-routines:update` · parcial: altera o agendamento, sem disparo automático no canal.
+- `agent:channel-routines:create` · parcial: agenda rotinas locais; faltam roteamento por tarefas, canais isolados e remoto.
+- `agent:channel-routines:update` · parcial: reagenda rotinas locais; faltam roteamento por tarefas, canais isolados e remoto.
 - `agent:channel-routines:test` · parcial: executa testes locais pelo responsável ou único membro; faltam roteamento por tarefas e remoto.
 - `agent:attachment-download` · parcial: progresso no salvamento individual local; a interface original acompanha apenas transferências remotas
 - `agent:attachment-import-progress` · parcial: progresso da gravação local na janela que iniciou a importação; transferência remota pendente
