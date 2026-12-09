@@ -697,8 +697,8 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 
 ### agent-dock
 
-- `agent-dock:perform-action` · parcial: navegação local; faltam edição de assentos, mensagens e ações críticas.
-- `agent-dock:action` · parcial: emite navegação local para a janela principal.
+- `agent-dock:perform-action` · parcial: navegação e edição de assentos locais; faltam mensagens e ações críticas.
+- `agent-dock:action` · parcial: emite navegação e edição de assentos locais para a janela principal.
 
 ### background-processes
 
