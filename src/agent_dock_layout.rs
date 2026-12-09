@@ -16,6 +16,32 @@ pub(crate) struct Bounds {
     pub height: u32,
 }
 
+impl Bounds {
+    pub(crate) fn wire(self) -> Option<Value> {
+        let within_origin = |point| (-100_000..=100_000).contains(&point);
+        let within_extent = |size| (1..=100_000).contains(&size);
+        (within_origin(self.x)
+            && within_origin(self.y)
+            && within_extent(self.width)
+            && within_extent(self.height))
+        .then(|| json!({"x":self.x,"y":self.y,"width":self.width,"height":self.height}))
+    }
+
+    pub(crate) fn dock_y(self, height: u32, offset: f64) -> i32 {
+        let room = f64::from(self.height.saturating_sub(height));
+        self.y.saturating_add((room * offset).round() as i32)
+    }
+
+    pub(crate) fn dock_offset(self, height: u32, y: f64) -> f64 {
+        let room = self.height.saturating_sub(height);
+        if room == 0 {
+            0.5
+        } else {
+            ((y - f64::from(self.y)) / f64::from(room)).clamp(0.0, 1.0)
+        }
+    }
+}
+
 pub(crate) struct Layout {
     pub display: DisplayChoice,
     pub zoom: f64,
@@ -103,6 +129,40 @@ fn id(value: &Value) -> Option<u64> {
         .then_some(value as u64)
 }
 
+pub(crate) fn saved_offset(value: &Value, display: u64) -> Option<f64> {
+    offsets(value)
+        .rfind(|row| id(&row["displayId"]) == Some(display))
+        .and_then(|row| row["offset"].as_f64())
+}
+
+pub(crate) fn display_offset(
+    value: &Value,
+    display: u64,
+    bounds: Bounds,
+    connected: &[u64],
+) -> f64 {
+    saved_offset(value, display)
+        .or_else(|| {
+            let matches_bounds = |row: &Value| {
+                row["x"].as_f64() == Some(f64::from(bounds.x))
+                    && row["y"].as_f64() == Some(f64::from(bounds.y))
+                    && row["width"].as_f64() == Some(f64::from(bounds.width))
+                    && row["height"].as_f64() == Some(f64::from(bounds.height))
+            };
+            offsets(value)
+                .rfind(|row| {
+                    id(&row["displayId"]).is_some_and(|id| !connected.contains(&id))
+                        && matches_bounds(&row["bounds"])
+                })
+                .and_then(|row| row["offset"].as_f64())
+        })
+        .unwrap_or(0.5)
+}
+
+fn offsets(value: &Value) -> impl DoubleEndedIterator<Item = &Value> {
+    value["offsets"].as_array().into_iter().flatten()
+}
+
 pub(crate) fn extent_valid(value: &Value) -> bool {
     value.is_null()
         || ["inward", "above", "below"]
@@ -170,34 +230,17 @@ impl Layout {
         }))
     }
 
-    pub(crate) fn placement(
-        &self,
-        area: Bounds,
-        scale: f64,
-        display: u64,
-        value: &Value,
-    ) -> Bounds {
+    pub(crate) fn placement(&self, area: Bounds, scale: f64, offset: f64) -> Bounds {
         // Reserve the original 502 logical pixels at the largest supported zoom.
         let width = ((703.0 * scale).round() as u32).min(area.width);
         let height = ((640.0 * self.zoom * scale).round() as u32).min(area.height);
-        let offset = value["offsets"]
-            .as_array()
-            .and_then(|offsets| {
-                offsets
-                    .iter()
-                    .rfind(|row| id(&row["displayId"]) == Some(display))
-                    .and_then(|row| row["offset"].as_f64())
-            })
-            .unwrap_or(0.5);
         Bounds {
             x: if self.left {
                 area.x
             } else {
                 area.x.saturating_add((area.width - width) as i32)
             },
-            y: area
-                .y
-                .saturating_add((f64::from(area.height - height) * offset).round() as i32),
+            y: area.dock_y(height, offset),
             width,
             height,
         }
@@ -251,8 +294,7 @@ mod tests {
                     height: 1440
                 },
                 1.5,
-                123,
-                &value
+                saved_offset(&value, 123).unwrap()
             ),
             Bounds {
                 x: -1055,

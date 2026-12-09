@@ -1,6 +1,7 @@
 use crate::{
     agent_dock_displays::{self, DesktopDisplay},
-    agent_dock_layout::{Bounds, DisplayChoice, Layout, extent_valid, navigation},
+    agent_dock_drag::{DragState, Phase, moved_event},
+    agent_dock_layout::{Bounds, DisplayChoice, Layout, display_offset, extent_valid, navigation},
     dynamic_island_input::{Change, INPUT_REGION, InputState},
     dynamic_island_windows_input::WindowsInput,
     ipc::Backend,
@@ -31,6 +32,8 @@ const CLOSE_CHAT: &str = "agent-dock:close-chat";
 const INTERACTIVE: &str = "agent-dock:set-interactive";
 const REGION: &str = "agent-dock:set-input-region";
 const EXTENT: &str = "agent-dock:set-extent";
+const DRAG: &str = "agent-dock:drag";
+const MOVED: &str = "agent-dock:moved";
 const REJECTED: &str = "Rejected Agent Dock IPC request from this window.";
 
 #[derive(Default)]
@@ -46,6 +49,7 @@ struct State {
     windows: HashMap<u64, Overlay>,
     main: Option<Url>,
     chat_owner: Option<String>,
+    drag: DragState,
     closed: bool,
 }
 
@@ -55,14 +59,32 @@ struct Overlay {
     url: Url,
     input: InputState,
     zoom: f64,
+    placement: Option<Placement>,
+}
+
+#[derive(Clone, Copy)]
+struct Placement {
+    monitor: Bounds,
+    work_area: Bounds,
+    window: Bounds,
+}
+
+impl Placement {
+    fn position(self, offset: f64) -> PhysicalPosition<i32> {
+        PhysicalPosition::new(
+            self.window.x,
+            self.work_area.dock_y(self.window.height, offset),
+        )
+    }
 }
 
 impl State {
-    fn helper(&self, label: &str, window: &str, url: &Url) -> Option<&Overlay> {
+    fn helper(&self, label: &str, window: &str, url: &Url) -> Option<(u64, &Overlay)> {
         (!self.closed && label == window).then_some(())?;
         self.windows
-            .values()
-            .find(|entry| entry.label == label && &entry.url == url)
+            .iter()
+            .find(|(_, entry)| entry.label == label && &entry.url == url)
+            .map(|(display, entry)| (*display, entry))
     }
 }
 
@@ -97,6 +119,7 @@ pub(crate) async fn invoke(
                     return Err(REJECTED.into());
                 }
                 let changed = state.presentation != value;
+                state.drag.acknowledge(&value);
                 state.presentation = value.clone();
                 state.main = Some(url.clone());
                 changed
@@ -110,7 +133,7 @@ pub(crate) async fn invoke(
 
     let generation = {
         let state = dock.state.lock().unwrap();
-        let entry = state
+        let (_, entry) = state
             .helper(view.label(), view.window().label(), &url)
             .ok_or(REJECTED)?;
         if channel == GET {
@@ -118,6 +141,21 @@ pub(crate) async fn invoke(
         }
         entry.input.generation()
     };
+    if channel == DRAG {
+        let phase = Phase::parse(&value)?;
+        let label = view.label().to_owned();
+        return tauri::async_runtime::spawn_blocking(move || {
+            let _update = backend.agent_dock.updates.lock().unwrap();
+            on_ui(&app, move |app| {
+                app.state::<Arc<Backend>>()
+                    .agent_dock
+                    .drag(&app, &label, &url, generation, phase)?;
+                Ok(Value::Null)
+            })
+        })
+        .await
+        .map_err(|error| error.to_string())?;
+    }
     if channel == PERFORM {
         let label = view.label().to_owned();
         return tauri::async_runtime::spawn_blocking(move || {
@@ -168,6 +206,92 @@ pub(crate) async fn invoke(
 }
 
 impl AgentDock {
+    fn drag(
+        &self,
+        app: &AppHandle,
+        label: &str,
+        url: &Url,
+        generation: u64,
+        phase: Phase,
+    ) -> Result<(), String> {
+        let window = app.get_webview_window(label).ok_or(REJECTED)?;
+        if !window.url().is_ok_and(|current| &current == url) {
+            return Err(REJECTED.into());
+        }
+        let (display, placement) = {
+            let state = self.state.lock().unwrap();
+            let (display, entry) = state
+                .helper(label, label, url)
+                .filter(|(_, entry)| entry.input.generation() == generation)
+                .ok_or(REJECTED)?;
+            if phase != Phase::Start && !state.drag.owns(display) {
+                return Ok(());
+            }
+            (display, entry.placement.ok_or(REJECTED)?)
+        };
+        if !window
+            .current_monitor()
+            .ok()
+            .flatten()
+            .is_some_and(|monitor| monitor_bounds(&monitor) == placement.monitor)
+        {
+            self.state.lock().unwrap().drag.cancel(display);
+            return Err("The Agent Dock display changed during the drag.".into());
+        }
+
+        let pointer = app.cursor_position();
+        if phase == Phase::Start {
+            let pointer = pointer.map_err(|error| error.to_string())?;
+            let y = window
+                .outer_position()
+                .map_err(|error| error.to_string())?
+                .y;
+            let mut state = self.state.lock().unwrap();
+            let offset = state.drag.offset(display).unwrap_or_else(|| {
+                placement
+                    .work_area
+                    .dock_offset(placement.window.height, f64::from(y))
+            });
+            state.drag.start(display, pointer.y, y, offset);
+            return Ok(());
+        }
+        let pointer_y = match pointer {
+            Ok(position) => Some(position.y),
+            Err(_) if phase == Phase::End => None,
+            Err(error) => return Err(error.to_string()),
+        };
+        let offset = self.state.lock().unwrap().drag.calculate(
+            display,
+            pointer_y,
+            placement.work_area,
+            placement.window.height,
+        );
+        if let Some(offset) = offset {
+            let position = placement.position(offset);
+            if window.outer_position().ok() != Some(position)
+                && let Err(error) = window.set_position(position)
+            {
+                self.state.lock().unwrap().drag.cancel(display);
+                return Err(error.to_string());
+            }
+            let finished = self
+                .state
+                .lock()
+                .unwrap()
+                .drag
+                .applied(display, phase, offset);
+            if finished {
+                let main = main_window(app)?;
+                emit(
+                    &main,
+                    MOVED,
+                    &moved_event(display, offset, placement.monitor),
+                )?;
+            }
+        }
+        Ok(())
+    }
+
     fn perform(
         &self,
         app: &AppHandle,
@@ -185,7 +309,7 @@ impl AgentDock {
             let mut state = self.state.lock().unwrap();
             if !state
                 .helper(label, label, url)
-                .is_some_and(|entry| entry.input.generation() == generation)
+                .is_some_and(|(_, entry)| entry.input.generation() == generation)
             {
                 return Err(REJECTED.into());
             }
@@ -234,24 +358,39 @@ impl AgentDock {
         if let Some(layout) = layout {
             let window = main.as_ref().window();
             let displays = agent_dock_displays::snapshot(&window)?;
+            let connected: Vec<_> = displays.iter().map(DesktopDisplay::id).collect();
+            self.state.lock().unwrap().drag.retain_connected(&connected);
             let current = window
                 .current_monitor()
                 .map_err(|error| error.to_string())?;
             for display in selected(&displays, layout.display, current.as_ref()) {
                 let area = display.monitor.work_area();
-                let bounds = layout.placement(
-                    Bounds {
-                        x: area.position.x,
-                        y: area.position.y,
-                        width: area.size.width,
-                        height: area.size.height,
-                    },
-                    display.monitor.scale_factor(),
-                    display.id(),
-                    value,
-                );
+                let work_area = Bounds {
+                    x: area.position.x,
+                    y: area.position.y,
+                    width: area.size.width,
+                    height: area.size.height,
+                };
+                let monitor = monitor_bounds(&display.monitor);
+                let id = display.id();
+                let offset = self
+                    .state
+                    .lock()
+                    .unwrap()
+                    .drag
+                    .offset(id)
+                    .unwrap_or_else(|| display_offset(value, id, monitor, &connected));
+                let bounds = layout.placement(work_area, display.monitor.scale_factor(), offset);
                 if bounds.width > 0 && bounds.height > 0 {
-                    desired.push((display.id(), bounds, layout.zoom));
+                    desired.push((
+                        id,
+                        Placement {
+                            monitor,
+                            work_area,
+                            window: bounds,
+                        },
+                        layout.zoom,
+                    ));
                 }
             }
         }
@@ -265,7 +404,10 @@ impl AgentDock {
                 .collect();
             let obsolete = remove
                 .into_iter()
-                .filter_map(|id| state.windows.remove(&id))
+                .filter_map(|id| {
+                    state.drag.cancel(id);
+                    state.windows.remove(&id)
+                })
                 .collect::<Vec<_>>();
             let close_owned_chat = state
                 .chat_owner
@@ -287,7 +429,7 @@ impl AgentDock {
                 Ok(())
             })?;
         }
-        for (id, bounds, zoom) in desired {
+        for (id, placement, zoom) in desired {
             let existing = self.state.lock().unwrap().windows.get(&id).cloned();
             if let Some(entry) = existing
                 && let Some(window) = app.get_webview_window(&entry.label)
@@ -295,14 +437,14 @@ impl AgentDock {
                 let presentation = changed.then(|| value.clone());
                 on_ui(app, move |app| {
                     let backend = app.state::<Arc<Backend>>();
-                    backend.agent_dock.configure(&window, bounds, zoom)?;
+                    backend.agent_dock.configure(&window, placement, zoom)?;
                     if let Some(presentation) = presentation {
                         emit(&window, PRESENTATION, &presentation)?;
                     }
                     Ok(())
                 })?;
             } else {
-                self.open(app, id, root, bounds, zoom)?;
+                self.open(app, id, root, placement, zoom)?;
             }
         }
         Ok(())
@@ -313,7 +455,7 @@ impl AgentDock {
         app: &AppHandle,
         id: u64,
         root: &Url,
-        bounds: Bounds,
+        placement: Placement,
         zoom: f64,
     ) -> Result<(), String> {
         let label = format!("{PREFIX}{}", uuid::Uuid::new_v4());
@@ -325,6 +467,7 @@ impl AgentDock {
             if state.closed {
                 return Err(REJECTED.into());
             }
+            state.drag.cancel(id);
             state.windows.insert(
                 id,
                 Overlay {
@@ -332,6 +475,7 @@ impl AgentDock {
                     url: url.clone(),
                     input,
                     zoom: 1.0,
+                    placement: None,
                 },
             );
         }
@@ -360,7 +504,7 @@ impl AgentDock {
                     let backend = app.state::<Arc<Backend>>();
                     let result = backend
                         .agent_dock
-                        .configure(&window, bounds, zoom)
+                        .configure(&window, placement, zoom)
                         .and_then(|()| window.show().map_err(|error| error.to_string()));
                     if result.is_err() {
                         let _ = window.destroy();
@@ -374,7 +518,13 @@ impl AgentDock {
         result
     }
 
-    fn configure(&self, window: &WebviewWindow, bounds: Bounds, zoom: f64) -> Result<(), String> {
+    fn configure(
+        &self,
+        window: &WebviewWindow,
+        placement: Placement,
+        zoom: f64,
+    ) -> Result<(), String> {
+        let bounds = placement.window;
         let old_zoom = {
             let mut state = self.state.lock().unwrap();
             let entry = state
@@ -394,16 +544,17 @@ impl AgentDock {
         }
         if old_zoom != zoom {
             window.set_zoom(zoom).map_err(|e| e.to_string())?;
-            if let Some(entry) = self
-                .state
-                .lock()
-                .unwrap()
-                .windows
-                .values_mut()
-                .find(|entry| entry.label == window.label())
-            {
-                entry.zoom = zoom;
-            }
+        }
+        if let Some(entry) = self
+            .state
+            .lock()
+            .unwrap()
+            .windows
+            .values_mut()
+            .find(|entry| entry.label == window.label())
+        {
+            entry.zoom = zoom;
+            entry.placement = Some(placement);
         }
         self.update_input(window, None, Change::Refresh)
     }
@@ -452,7 +603,15 @@ impl AgentDock {
 
     fn forget(&self, label: &str) -> bool {
         let mut state = self.state.lock().unwrap();
-        state.windows.retain(|_, entry| entry.label != label);
+        if let Some(id) = state
+            .windows
+            .iter()
+            .find(|(_, entry)| entry.label == label)
+            .map(|(id, _)| *id)
+        {
+            state.windows.remove(&id);
+            state.drag.cancel(id);
+        }
         if state.chat_owner.as_deref() == Some(label) {
             state.chat_owner = None;
             return true;
@@ -470,6 +629,7 @@ impl AgentDock {
         let windows = {
             let mut state = self.state.lock().unwrap();
             state.closed = true;
+            state.drag = DragState::default();
             std::mem::take(&mut state.windows)
         };
         let handle = app.clone();
@@ -521,7 +681,24 @@ fn notify_chat_closed(app: &AppHandle) {
 
 pub(crate) fn main_loading(app: &AppHandle) {
     if let Some(backend) = app.try_state::<Arc<Backend>>() {
-        let owner = backend.agent_dock.state.lock().unwrap().chat_owner.take();
+        let (owner, restore) = {
+            let mut state = backend.agent_dock.state.lock().unwrap();
+            let dragging = state
+                .windows
+                .iter()
+                .find(|(id, _)| state.drag.owns(**id))
+                .map(|(id, entry)| (*id, entry.label.clone(), entry.placement));
+            let restore = dragging.and_then(|(id, label, placement)| {
+                let offset = state.drag.cancel(id)?;
+                Some((label, placement?.position(offset)))
+            });
+            (state.chat_owner.take(), restore)
+        };
+        if let Some((label, position)) = restore
+            && let Some(window) = app.get_webview_window(&label)
+        {
+            let _ = window.set_position(position);
+        }
         if let Some(owner) = owner
             && let Some(window) = app.get_webview_window(&owner)
         {
@@ -567,20 +744,31 @@ fn selected<'a>(
     }
 }
 
-pub(crate) fn refresh_input(app: &AppHandle, label: &str, reload: bool) {
-    if reload
-        && let Some(backend) = app.try_state::<Arc<Backend>>()
-        && let Some(entry) = backend
-            .agent_dock
-            .state
-            .lock()
-            .unwrap()
-            .windows
-            .values_mut()
-            .find(|entry| entry.label == label)
-    {
-        entry.input.begin_document();
+fn monitor_bounds(monitor: &tauri::window::Monitor) -> Bounds {
+    Bounds {
+        x: monitor.position().x,
+        y: monitor.position().y,
+        width: monitor.size().width,
+        height: monitor.size().height,
     }
+}
+
+pub(crate) fn refresh_input(app: &AppHandle, label: &str, reload: bool) {
+    let restore = if reload {
+        app.try_state::<Arc<Backend>>().and_then(|backend| {
+            let mut state = backend.agent_dock.state.lock().unwrap();
+            let (id, entry) = state
+                .windows
+                .iter_mut()
+                .find(|(_, entry)| entry.label == label)?;
+            entry.input.begin_document();
+            let (id, placement) = (*id, entry.placement);
+            let offset = state.drag.cancel(id)?;
+            Some((id, placement?.position(offset)))
+        })
+    } else {
+        None
+    };
     let handle = app.clone();
     let label = label.to_owned();
     let _ = app.run_on_main_thread(move || {
@@ -588,6 +776,11 @@ pub(crate) fn refresh_input(app: &AppHandle, label: &str, reload: bool) {
             handle.try_state::<Arc<Backend>>(),
             handle.get_webview_window(&label),
         ) {
+            let restore =
+                restore.filter(|(id, _)| !backend.agent_dock.state.lock().unwrap().drag.owns(*id));
+            if let Some((_, position)) = restore {
+                let _ = window.set_position(position);
+            }
             let _ = backend
                 .agent_dock
                 .update_input(&window, None, Change::Refresh);

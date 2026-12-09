@@ -63,6 +63,10 @@ test("the private overlay receives its event and keeps it over an older initial 
     expect(agentDockEventAllowed("agent-dock-fixture", "agent-dock:action", "private")).toBe(false);
     expect(agentDockEventAllowed("main", "agent-dock:action", "private")).toBe(true);
     expect(agentDockEventAllowed("main", "agent-dock:action", "public")).toBe(false);
+    expect(agentDockEventAllowed("main", "agent-dock:moved", "private")).toBe(true);
+    expect(agentDockEventAllowed("main", "agent-dock:moved", "public")).toBe(false);
+    expect(agentDockEventAllowed("agent-dock-fixture", "agent-dock:moved", "private")).toBe(false);
+    expect(agentDockEventAllowed("chat-fixture", "agent-dock:moved", "private")).toBe(false);
 
     const started = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
@@ -86,6 +90,24 @@ test("the private overlay receives its event and keeps it over an older initial 
       "dynamic-island:get-presentation", "dynamic-island:set-input-region",
       "dynamic-island:set-interactive", "dynamic-island:perform-action",
     ]);
+
+    const beganDrag = Promise.withResolvers<void>();
+    const finishStart = Promise.withResolvers<void>();
+    const phases: unknown[] = [];
+    invoke.mockImplementation((_command, { args }) => {
+      phases.push(args[0]);
+      if (args[0] === "start") {
+        beganDrag.resolve();
+        return finishStart.promise;
+      }
+      return Promise.resolve(null);
+    });
+    const drag = ["start", "move", "end"].map((phase) => ipcRenderer.invoke("agent-dock:drag", phase));
+    await beganDrag.promise;
+    expect(phases).toEqual(["start"]);
+    finishStart.resolve();
+    await Promise.all(drag);
+    expect(phases).toEqual(["start", "move", "end"]);
   } finally {
     if (previousWindow) Object.defineProperty(globalThis, "window", previousWindow);
     else Reflect.deleteProperty(globalThis, "window");

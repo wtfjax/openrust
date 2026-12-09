@@ -26,6 +26,7 @@ const ordered = new Map([
   "dynamic-island:set-input-region",
   "agent-dock:publish-presentation",
   "agent-dock:set-input-region",
+  "agent-dock:drag",
 ].map((channel) => [channel, Promise.resolve()] as const));
 
 export function orderedIpcQueue(channel: string, islandHelper: boolean, agentDockHelper = false): string {
@@ -95,7 +96,7 @@ if (islandHelper || webview.label === "main") {
 let dockSnapshot: BackendEvent | undefined;
 export function agentDockEventAllowed(renderer: string, channel: string, source: "private" | "public"): boolean {
   if (source === "public") return !channel.startsWith("agent-dock:");
-  if (channel === "agent-dock:action") return renderer === "main";
+  if (channel === "agent-dock:action" || channel === "agent-dock:moved") return renderer === "main";
   return renderer.startsWith("agent-dock-") && (channel === "agent-dock:presentation" || channel === "agent-dock:close-chat");
 }
 if (agentDockHelper || webview.label === "main") {

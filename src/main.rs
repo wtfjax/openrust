@@ -13,6 +13,8 @@ mod agent_dock;
 #[cfg(windows)]
 mod agent_dock_displays;
 #[cfg(windows)]
+mod agent_dock_drag;
+#[cfg(windows)]
 mod agent_dock_layout;
 mod agent_duplicate;
 mod agent_folders;
