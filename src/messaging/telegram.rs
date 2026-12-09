@@ -1,4 +1,6 @@
-//! Local settings for Telegram chat records.
+//! Local link and settings for Telegram chat records.
+
+mod link;
 
 use super::{CONNECTORS_UNSUPPORTED, INVALID, identifier};
 use crate::store::Store;
@@ -9,12 +11,24 @@ const CHAT_LIMIT: usize = 64;
 const NOT_CONNECTED: &str = "This Telegram chat is not connected.";
 
 // coverage-partial: messaging:get-telegram-overview — consulta apenas os chats registrados no banco local, sem estado do transporte.
+// coverage-partial: messaging:connect-telegram-chat — cadastra por um conector de loopback, sem abrir o Telegram ou vincular pelo relay.
+// coverage-partial: messaging:host-connect — aceita apenas Telegram no servidor local, por um conector de loopback.
 // coverage-partial: messaging:disconnect-telegram-chat — desativa e oculta o chat local, sem desvincular pelo relay.
 // coverage-partial: messaging:reconnect-telegram-chat — reativa a configuração local, sem abrir o transporte ou renovar o vínculo.
 // coverage-partial: messaging:set-telegram-enabled — persiste a pausa ou a reativação local, sem controlar um transporte.
 pub(super) fn handle(store: &Store, channel: &str, arg: &Value) -> Option<Result<Value, String>> {
+    handle_with_link(store, channel, arg, link::request)
+}
+
+fn handle_with_link(
+    store: &Store,
+    channel: &str,
+    arg: &Value,
+    request: impl FnOnce(link::Place) -> Result<link::Chat, &'static str>,
+) -> Option<Result<Value, String>> {
     enum Action {
         Overview,
+        Connect,
         Disconnect,
         SetEnabled,
         Reconnect,
@@ -27,6 +41,7 @@ pub(super) fn handle(store: &Store, channel: &str, arg: &Value) -> Option<Result
     }
     let action = match channel {
         "messaging:get-telegram-overview" | "messaging:host-overview" => Action::Overview,
+        "messaging:connect-telegram-chat" | "messaging:host-connect" => Action::Connect,
         "messaging:disconnect-telegram-chat" | "messaging:host-disconnect" => Action::Disconnect,
         "messaging:set-telegram-enabled" | "messaging:host-set-enabled" => Action::SetEnabled,
         "messaging:reconnect-telegram-chat" | "messaging:host-reconnect" => Action::Reconnect,
@@ -43,6 +58,11 @@ pub(super) fn handle(store: &Store, channel: &str, arg: &Value) -> Option<Result
         if !payload.is_object() {
             return Err(INVALID.into());
         }
+        if matches!(action, Action::Connect) {
+            let place = link::Place::parse(payload.get("place"), scoped)?;
+            link::connect(store, place, request)?;
+            return Ok(Value::Null);
+        }
         let workspace = identifier(&payload["workspaceId"], "Workspace id")?;
         let changed = match action {
             Action::Disconnect => store.db().execute(
@@ -55,7 +75,7 @@ pub(super) fn handle(store: &Store, channel: &str, arg: &Value) -> Option<Result
                 let enabled = payload["enabled"].as_bool().ok_or(INVALID)?;
                 set_enabled(store, workspace, enabled)
             }
-            Action::Overview => unreachable!(),
+            Action::Overview | Action::Connect => unreachable!(),
         }
         .map_err(database_error)?;
         if changed == 0 {
