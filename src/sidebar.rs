@@ -339,7 +339,7 @@ pub(crate) fn mute_state(ob: &Ob) -> (bool, Value) {
     }
 }
 
-pub(crate) fn local_summary(ob: &Ob, identity: &crate::host_identity::Identity) -> Value {
+pub(crate) fn servers_with_status(ob: &Ob, status: &Value) -> Value {
     let (muted, until) = mute_state(ob);
     let (level, _) = stored_levels(ob);
     let level = if level.is_null() {
@@ -351,19 +351,57 @@ pub(crate) fn local_summary(ob: &Ob, identity: &crate::host_identity::Identity) 
     } else {
         level.as_str().unwrap_or("all").to_string()
     };
-    json!({
+    json!([{
         "id": crate::ob::LOCAL_SERVER, "notificationsMuted": muted, "notificationsMutedUntil": until,
-        "notificationLevel": level, "name": identity.name.as_deref().unwrap_or("Local"),
-        "kind": "local", "state": "online", "appearance": identity.appearance,
-        "apiUrl": null, "remoteDesktopAvailable": false, "logoUrl": identity.logo_url(),
-        "role": null, "active": true, "compatibility": null, "issue": null,
-    })
+        "notificationLevel": level, "name": status["serverName"].as_str().unwrap_or("Local"),
+        "kind": "local", "state": if status["phase"] == "error" { "error" } else { "online" },
+        "appearance": status["appearance"], "apiUrl": status["apiUrl"],
+        "remoteDesktopAvailable": status["remoteDesktopReady"], "logoUrl": status["logoUrl"],
+        "role": if status["configured"] == true { Some("owner") } else { None },
+        "active": true, "compatibility": null, "issue": null,
+    }])
 }
 
 /// `servers:list`: OpenBot always lists this computer as the "local" server
 /// (remote-server-summaries.ts).
 pub fn servers(ob: &Ob) -> Value {
-    json!([local_summary(ob, &crate::host_identity::local(&ob.store))])
+    servers_with_status(ob, &crate::host_identity::status(&ob.store))
+}
+
+fn server_id(value: &Value) -> Result<&str, String> {
+    let id = value.as_str().ok_or("serverId is required.")?;
+    let trimmed = crate::js::trim(id);
+    if trimmed.is_empty() {
+        return Err("serverId is required.".into());
+    }
+    if crate::js::len(id) > 128 {
+        return Err("serverId is too long.".into());
+    }
+    Ok(id)
+}
+
+fn require_local(value: &Value) -> Result<(), String> {
+    if server_id(value)? != crate::ob::LOCAL_SERVER {
+        return Err("Server not found.".into());
+    }
+    Ok(())
+}
+
+fn reorder_servers(value: &Value) -> Result<(), String> {
+    let ids = value["serverIds"]
+        .as_array()
+        .ok_or("Invalid server order.")?;
+    let mut seen = std::collections::HashSet::new();
+    for id in ids {
+        if !seen.insert(server_id(id)?) {
+            return Err("Duplicate server ids.".into());
+        }
+    }
+    // The upstream order contains only remote servers, not the fixed local row.
+    if !ids.is_empty() {
+        return Err("The server order is incomplete.".into());
+    }
+    Ok(())
 }
 
 fn local_server(p: &Value) -> Result<(), String> {
@@ -433,6 +471,20 @@ pub fn handle(ob: &Ob, channel: &str, p: &Value) -> Option<Result<Value, String>
         "agent:notification-levels:list" => Ok(levels_snapshot(ob)),
         "agent:notification-levels:set" => set_agent_level(ob, p),
         "servers:list" => Ok(servers(ob)),
+        // coverage-partial: servers:select — apenas o servidor local, sem troca de conexão remota.
+        "servers:select" => require_local(p).map(|()| {
+            let list = servers(ob);
+            ob.emit_channel("servers:event", list.clone());
+            list
+        }),
+        // coverage-partial: servers:reorder — valida a ordem vazia de servidores remotos no modo local.
+        "servers:reorder" => reorder_servers(p).map(|()| servers(ob)),
+        // coverage-partial: servers:get-presence — presença disponível apenas para o host local.
+        "servers:get-presence" => Ok(crate::host_identity::presence(&ob.store)),
+        // coverage-partial: servers:get-presence-for — leitura do host local, sem consulta de sessões remotas.
+        "servers:get-presence-for" => {
+            require_local(p).map(|()| crate::host_identity::presence(&ob.store))
+        }
         "servers:set-muted" => set_muted(ob, p),
         "servers:set-notification-level" => set_server_level(ob, p),
         _ => return None,
@@ -442,6 +494,20 @@ pub fn handle(ob: &Ob, channel: &str, p: &Value) -> Option<Result<Value, String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_fixed_local_server_is_selectable() {
+        assert!(require_local(&json!("local")).is_ok());
+        assert!(require_local(&json!(" local ")).is_err());
+        assert!(require_local(&json!("remote-server")).is_err());
+        assert!(require_local(&json!({"serverId": "local"})).is_err());
+        assert!(reorder_servers(&json!({"serverIds": []})).is_ok());
+        assert!(reorder_servers(&json!({"serverIds": ["local"]})).is_err());
+        assert_eq!(
+            reorder_servers(&json!({"serverIds": ["a", "a"]})).unwrap_err(),
+            "Duplicate server ids."
+        );
+    }
 
     #[test]
     fn merged_keeps_order_and_hidden_pins() {

@@ -3,19 +3,19 @@
 Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 (`packages/contracts/src/ipc-endpoints.ts`) que o backend em Rust responde. A contagem é estática e exclui os canais marcados como parciais no código.
 
-**454 de 1004 canais (45%).**
+**453 de 1004 canais (45%).**
 
 | Área | Em Rust | Faltam |
 |---|---:|---:|
 | `messaging` | 4 | 60 |
-| `servers` | 13 | 42 |
+| `servers` | 12 | 43 |
 | `provider-admin` | 3 | 41 |
 | `agent` | 168 | 36 |
 | `voice` | 0 | 34 |
 | `app` | 49 | 25 |
 | `email` | 2 | 25 |
-| `auth` | 15 | 20 |
-| `host` | 3 | 18 |
+| `auth` | 16 | 19 |
+| `host` | 2 | 19 |
 | `vault` | 0 | 17 |
 | `host-admin` | 38 | 16 |
 | `near-wallet` | 1 | 15 |
@@ -130,15 +130,16 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 
 ### servers
 
-- `servers:select`
-- `servers:reorder`
+- `servers:select` · parcial: apenas o servidor local, sem troca de conexão remota.
+- `servers:reorder` · parcial: valida a ordem vazia de servidores remotos no modo local.
 - `servers:set-hidden`
 - `servers:join`
 - `servers:preview-invite`
 - `servers:login`
 - `servers:retry-connection`
 - `servers:remove`
-- `servers:get-presence`
+- `servers:get-presence` · parcial: presença disponível apenas para o host local.
+- `servers:get-presence-for` · parcial: leitura do host local, sem consulta de sessões remotas.
 - `servers:refresh-identity`
 - `servers:list-members`
 - `servers:update-member`
@@ -358,7 +359,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `auth:get-mobile-connect-link`
 - `auth:create-mobile-connect-link`
 - `auth:revoke-mobile-connect-link`
-- `auth:list-mobile-connected-devices` · parcial: consulta dispositivos de servidores registrados; falta o vínculo móvel do servidor local.
 - `auth:open-company-sign-in`
 - `auth:company-sign-in:get`
 - `auth:company-sign-in:test`
@@ -375,9 +375,10 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 ### host
 
 - `host:get-analytics` · parcial: atividade dos chats principais locais; faltam tokens, custos, modelos, fluxos, habilidades e servidores remotos.
-- `host:configure`
+- `host:configure` · parcial: registra a identidade e a credencial com login opcional no Windows; transporte e publicação da imagem pendentes.
+- `host:update-identity` · parcial: atualiza nome e identidade locais; publicação de logotipo e aparência na conta pendentes.
 - `host:rotate-identity-key`
-- `host:get-presence` · parcial: estado local sem hospedagem de equipe; membros, conexões e digitação dependem do host de equipe.
+- `host:get-presence` · parcial: proprietário registrado e desconectado; sessões e digitação dependem do transporte de equipe.
 - `host:start`
 - `host:stop`
 - `host:recheck-screen-recording`

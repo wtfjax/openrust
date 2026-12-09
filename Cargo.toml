@@ -17,6 +17,7 @@ iana-time-zone = "0.1"
 icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
 rfd = { version = "0.15", default-features = false }
 regex = { version = "1.13.2", default-features = false, features = ["std", "unicode"] }
+ring = "0.17.14"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 semver = "1"
 serde = { version = "1", features = ["derive"] }
@@ -31,7 +32,7 @@ url = "2.5.9"
 emojis = "0.9"
 ureq = { version = "3.6.0", default-features = false, features = ["native-tls"] }
 tungstenite = { version = "0.30", features = ["native-tls"] }
-uuid = { version = "1.29.3", features = ["v4"] }
+uuid = { version = "1.29.3", features = ["v4", "serde"] }
 which = "8.0.7"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 fs4 = "0.13"

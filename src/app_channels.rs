@@ -16,7 +16,15 @@ pub fn handle(
                 return Some(Err("Account sign-in is only available locally.".into()));
             }
             let result = account.handle(&b.store, channel, p, |state| {
-                b.ob.emit_channel("auth:event", state)
+                if matches!(state["status"].as_str(), Some("signed_in" | "signed_out")) {
+                    let status = crate::host_identity::status(&b.store);
+                    b.ob.emit_channel(
+                        "servers:event",
+                        crate::sidebar::servers_with_status(&b.ob, &status),
+                    );
+                    b.ob.emit_channel("host:event", status);
+                }
+                b.ob.emit_channel("auth:event", state);
             });
             if channel == crate::central_account::UNSNOOZE && result.is_ok() {
                 b.ob.emit_channel(crate::central_account::SNOOZE_CLEARED, Value::Null);

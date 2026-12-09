@@ -43,7 +43,7 @@ impl Identity {
         self.logo.as_ref().map(|logo| logo.url(LOGO_PATH))
     }
 
-    fn status(&self) -> Value {
+    pub(crate) fn status(&self) -> Value {
         json!({
             "phase": "unconfigured", "configured": false, "enabledOnLaunch": false,
             "serverId": TEAM_SERVER_ID, "serverName": self.name, "logoUrl": self.logo_url(),
@@ -53,6 +53,25 @@ impl Identity {
             "remoteDesktopActiveSessions": 0, "remoteDesktopMaxSessions": 0,
             "message": Value::Null,
         })
+    }
+
+    pub(crate) fn from_config(input: &Value) -> Result<Self, String> {
+        let input = input.as_object().ok_or("Host configuration is required.")?;
+        let name = parse_name(input.get("serverName").unwrap_or(&Value::Null))?;
+        let logo = input
+            .get("logo")
+            .filter(|logo| !logo.is_null())
+            .map(LocalAvatar::from_ipc)
+            .transpose()?;
+        Ok(Self {
+            name: Some(name),
+            logo,
+            appearance: None,
+        })
+    }
+
+    pub(crate) fn updated(&self, input: &Value) -> Result<Self, String> {
+        Ok(Change::parse(input)?.apply(self))
     }
 }
 
@@ -185,7 +204,26 @@ fn persist(store: &Store, change: Change) -> Result<(Identity, bool), String> {
 }
 
 pub(crate) fn serve_logo(store: &Store, uri: &str) -> Option<AvatarResponse> {
-    LocalAvatar::serve(uri, LOGO_PATH, || local(store).logo)
+    LocalAvatar::serve(uri, LOGO_PATH, || {
+        crate::team_host::active(store)
+            .map(crate::team_host::Host::identity)
+            .unwrap_or_else(|| local(store))
+            .logo
+    })
+}
+
+pub(crate) fn status(store: &Store) -> Value {
+    crate::team_host::active(store)
+        .map(|host| host.status(None))
+        .unwrap_or_else(|| local(store).status())
+}
+
+pub(crate) fn presence(store: &Store) -> Value {
+    crate::team_host::active(store)
+        .map(|host| host.presence())
+        .unwrap_or_else(
+            || json!({ "serverId": TEAM_SERVER_ID, "members": [], "updatedAt": iso(now_ms()) }),
+        )
 }
 
 fn update(ob: &Ob, input: &Value, admin: bool) -> Result<Value, String> {
@@ -193,21 +231,19 @@ fn update(ob: &Ob, input: &Value, admin: bool) -> Result<Value, String> {
     let _write = WRITES.lock().unwrap_or_else(|error| error.into_inner());
     let (identity, changed) = persist(&ob.store, change)?;
     let status = identity.status();
-    let summary = crate::sidebar::local_summary(ob, &identity);
+    let servers = crate::sidebar::servers_with_status(ob, &status);
     if changed {
         ob.emit_channel("host:event", status.clone());
-        ob.emit_channel("servers:event", json!([summary]));
+        ob.emit_channel("servers:event", servers.clone());
     }
-    Ok(if admin { summary } else { status })
+    Ok(if admin { servers[0].clone() } else { status })
 }
 
 pub(crate) fn handle(ob: &Ob, channel: &str, arg: &Value) -> Option<Result<Value, String>> {
     Some(match channel {
-        "host:get-status" => Ok(local(&ob.store).status()),
-        // coverage-partial: host:get-presence — estado local sem hospedagem de equipe; membros, conexões e digitação dependem do host de equipe.
-        "host:get-presence" => Ok(json!({
-            "serverId": TEAM_SERVER_ID, "members": [], "updatedAt": iso(now_ms()),
-        })),
+        "host:get-status" => Ok(status(&ob.store)),
+        // coverage-partial: host:get-presence — proprietário registrado e desconectado; sessões e digitação dependem do transporte de equipe.
+        "host:get-presence" => Ok(presence(&ob.store)),
         "host:update-identity" => update(ob, arg, false),
         // coverage-partial: host-admin:update-identity — servidor local; atualização de servidores remotos depende da hospedagem.
         "host-admin:update-identity" => match arg.get("serverId").and_then(Value::as_str) {

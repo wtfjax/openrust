@@ -186,7 +186,8 @@ impl Backend {
                 || channel.starts_with("servers:mcp:")
                 || matches!(
                     channel,
-                    "host:update-identity"
+                    "host:configure"
+                        | "host:update-identity"
                         | "host-admin:update-identity"
                         | "auth:update-avatar"
                         | "provider-detection:set-settings"
@@ -364,6 +365,11 @@ impl Backend {
         if let Some(result) = crate::attention::handle(&self.ob, channel, &payload) {
             return result;
         }
+        if let Some(result) =
+            crate::team_host::handle(&self.ob, self.central_account.as_ref(), channel, &arg)
+        {
+            return result;
+        }
         if let Some(result) = crate::sidebar::handle(&self.ob, channel, &payload) {
             return result;
         }
@@ -462,7 +468,8 @@ pub async fn openbot_ipc(
     let backend = state.inner().clone();
     if (crate::central_account::requires_online_account(&channel)
         || (backend.central_account.is_some()
-            && crate::central_account::Account::handles(&channel)))
+            && (crate::central_account::Account::handles(&channel)
+                || crate::team_host::needs_main_window(&channel))))
         && !main_webview_allowed(&webview)
     {
         return Err("Account sign-in is only available in the main window.".into());

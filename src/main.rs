@@ -106,6 +106,7 @@ mod status;
 mod storage;
 mod store;
 mod tasks;
+mod team_host;
 mod terminal;
 mod timezone;
 mod tray;

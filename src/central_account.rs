@@ -2,6 +2,7 @@
 
 use crate::store::{Store, now_ms};
 pub(crate) use extension::{SNOOZE_CLEARED, UNSNOOZE};
+use rusqlite::OptionalExtension;
 
 mod extension;
 use serde_json::{Value, json};
@@ -10,6 +11,7 @@ use url::Url;
 
 const ORIGIN: &str = "https://api.openbot.run";
 const SESSION: &str = "central-account-session";
+const ACCOUNT_ID: &str = "central-account-id";
 const REQUEST_CODE: &str = "auth:request-email-code";
 const VERIFY_CODE: &str = "auth:verify-email-code";
 const LIST_SESSIONS: &str = "auth:list-account-sessions";
@@ -118,9 +120,12 @@ pub(crate) fn requires_online_account(channel: &str) -> bool {
 }
 
 impl Account {
+    pub(crate) fn enabled() -> bool {
+        cfg!(windows) && std::env::var("OPENRUST_ACCOUNT_SIGN_IN").as_deref() == Ok("1")
+    }
+
     pub(crate) fn configured() -> Option<Self> {
-        (cfg!(windows) && std::env::var("OPENRUST_ACCOUNT_SIGN_IN").as_deref() == Ok("1"))
-            .then(|| Self::new(Url::parse(ORIGIN).expect("valid account origin")))
+        Self::enabled().then(|| Self::new(Url::parse(ORIGIN).expect("valid account origin")))
     }
 
     fn new(base: Url) -> Self {
@@ -156,9 +161,29 @@ impl Account {
             )
     }
 
+    pub(crate) fn with_session<T>(
+        &self,
+        store: &Store,
+        run: impl FnOnce(&str, &Value) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut flow = self.flow.lock().unwrap_or_else(|error| error.into_inner());
+        if flow.state.is_null() {
+            flow.state = self.restore(store)?;
+        }
+        if flow.state["status"] != "signed_in" {
+            return Err("Sign in to your OpenBot account first.".into());
+        }
+        let token = stored_session(store)?.ok_or("Sign in to your OpenBot account first.")?;
+        run(&token, &flow.state["user"])
+    }
+
+    pub(crate) fn register_team_host(&self, token: &str, input: &Value) -> Result<Value, String> {
+        self.send("/v2/remote/hosts/register", Some(input), Some(token), None)
+            .map_err(|_| "The account service could not register the team server.".into())
+    }
+
     // coverage-partial: auth:request-email-code — login por e-mail no Windows com opção explícita, sem SSO de empresa.
     // coverage-partial: auth:verify-email-code — valida o desafio por e-mail no Windows com opção explícita.
-    // coverage-partial: auth:list-mobile-connected-devices — consulta dispositivos de servidores registrados; falta o vínculo móvel do servidor local.
     pub(crate) fn handle(
         &self,
         store: &Store,
@@ -204,10 +229,18 @@ impl Account {
             VERIFY_CODE => self.verify(store, &mut flow, input)?,
             "auth:logout" => {
                 let token = stored_session(store);
-                clear_session(store)?;
+                let host_credential = clear_session(store)?;
                 flow.challenge = None;
                 flow.request = None;
                 if let Ok(Some(token)) = token {
+                    if let Some((host_id, machine_token)) = host_credential {
+                        let _ = self.send(
+                            &format!("/v2/remote/hosts/{host_id}/revoke-credential"),
+                            Some(&json!({ "machineToken": machine_token })),
+                            Some(&token),
+                            None,
+                        );
+                    }
                     let _ = self.send("/v1/auth/logout", Some(&Value::Null), Some(&token), None);
                 }
                 signed_out()
@@ -247,9 +280,18 @@ impl Account {
         }
         if channel == LIST_DEVICES {
             let host = session_argument(input, "serverId")?;
-            if host == crate::ob::LOCAL_SERVER {
-                return Ok(json!([]));
-            }
+            let local_id;
+            let host = if host == crate::ob::LOCAL_SERVER {
+                let Some(id) = crate::team_host::account_host_id(&store.db())
+                    .map_err(OperationFailure::Input)?
+                else {
+                    return Ok(json!([]));
+                };
+                local_id = id.to_string();
+                &local_id
+            } else {
+                host
+            };
             url.query_pairs_mut().append_pair("host", host);
         }
         let bearer = stored_session(store)
@@ -292,7 +334,11 @@ impl Account {
             .send("/v1/me", None, Some(&token), None)
             .and_then(|value| self.decode_user(&value))
         {
-            Ok(user) => Ok(json!({ "status": "signed_in", "user": user })),
+            Ok(user) => {
+                Store::set_setting_in(&store.db(), ACCOUNT_ID, user_id(&user)?)
+                    .map_err(|_| SECURE_STORAGE)?;
+                Ok(json!({ "status": "signed_in", "user": user }))
+            }
             Err(Failure::Service { status: 401, .. }) => {
                 clear_session(store)?;
                 Ok(signed_out())
@@ -413,11 +459,7 @@ impl Account {
                 challenge.state(Some(Failure::InvalidResponse.issue("email_sign_in_failed")))
             );
         }
-        let saved = crate::secret::protect(&token)
-            .ok_or(SECURE_STORAGE)
-            .and_then(|sealed| {
-                Store::set_setting_in(&store.db(), SESSION, &sealed).map_err(|_| SECURE_STORAGE)
-            });
+        let saved = save_session(store, &token, user_id(&user)?);
         if let Err(error) = saved {
             let _ = self.send("/v1/auth/logout", Some(&Value::Null), Some(&token), None);
             flow.challenge = None;
@@ -591,7 +633,7 @@ fn text(value: &Value, limit: usize) -> Option<&str> {
     })
 }
 
-fn valid_token(token: &str) -> bool {
+pub(crate) fn valid_token(token: &str) -> bool {
     !token.is_empty() && token.len() <= 4_096 && token.bytes().all(|b| b.is_ascii_graphic())
 }
 
@@ -610,12 +652,45 @@ fn stored_session(store: &Store) -> Result<Option<String>, String> {
         .transpose()
 }
 
-fn clear_session(store: &Store) -> Result<(), String> {
-    store
-        .db()
-        .execute("DELETE FROM settings WHERE key = ?1", [SESSION])
-        .map(|_| ())
-        .map_err(|_| SECURE_STORAGE.into())
+pub(crate) fn active_id(db: &rusqlite::Connection) -> rusqlite::Result<Option<String>> {
+    db.query_row(
+        "SELECT value FROM settings WHERE key = ?1 AND EXISTS (SELECT 1 FROM settings WHERE key = ?2)",
+        [ACCOUNT_ID, SESSION],
+        |row| row.get(0),
+    )
+    .optional()
+}
+
+fn user_id(user: &Value) -> Result<&str, &'static str> {
+    user["id"].as_str().ok_or(SECURE_STORAGE)
+}
+
+fn save_session(store: &Store, token: &str, account_id: &str) -> Result<(), &'static str> {
+    let sealed = crate::secret::protect(token).ok_or(SECURE_STORAGE)?;
+    let save = || -> rusqlite::Result<()> {
+        let mut db = store.db();
+        let tx = db.transaction()?;
+        Store::set_setting_in(&tx, SESSION, &sealed)?;
+        Store::set_setting_in(&tx, ACCOUNT_ID, account_id)?;
+        tx.commit()
+    };
+    save().map_err(|_| SECURE_STORAGE)
+}
+
+fn clear_session(store: &Store) -> Result<Option<(uuid::Uuid, String)>, String> {
+    let mut db = store.db();
+    let tx = db.transaction().map_err(|_| SECURE_STORAGE)?;
+    let credential = match active_id(&tx).map_err(|_| SECURE_STORAGE)? {
+        Some(account) => crate::team_host::take_credential(&tx, &account)?,
+        None => None,
+    };
+    tx.execute(
+        "DELETE FROM settings WHERE key IN (?1, ?2)",
+        [SESSION, ACCOUNT_ID],
+    )
+    .map_err(|_| SECURE_STORAGE)?;
+    tx.commit().map_err(|_| SECURE_STORAGE)?;
+    Ok(credential)
 }
 
 #[cfg(all(test, windows))]
@@ -641,6 +716,15 @@ mod tests {
     }
 
     fn answer(listener: &TcpListener, status: &str, body: Value, headers: &str) -> Request {
+        answer_with(listener, status, |_| body, headers)
+    }
+
+    fn answer_with(
+        listener: &TcpListener,
+        status: &str,
+        body: impl FnOnce(&Request) -> Value,
+        headers: &str,
+    ) -> Request {
         listener.set_nonblocking(true).unwrap();
         let deadline = std::time::Instant::now() + Duration::from_secs(12);
         let mut stream = loop {
@@ -692,7 +776,7 @@ mod tests {
         let body = if status.starts_with("204") {
             String::new()
         } else {
-            body.to_string()
+            body(&request).to_string()
         };
         write!(
             stream,
@@ -1052,6 +1136,104 @@ mod tests {
             json!({"snoozedUntil":99})
         );
         assert_eq!(call(UNSNOOZE, Value::Null).unwrap(), Value::Null);
+        task.join().unwrap();
+    }
+
+    #[test]
+    fn registered_host_credential_is_reused_and_revoked_before_logout() {
+        let (account, task) = server(|listener| {
+            let profile = answer(
+                &listener,
+                "200 OK",
+                json!({"id":"fixture-owner","email":"owner@example.test","name":null,"avatarUrl":null}),
+                "",
+            );
+            assert_eq!(profile.line.trim_end(), "GET /v1/me HTTP/1.1");
+            assert_eq!(
+                profile.headers["authorization"],
+                "Bearer fixture-account-token"
+            );
+
+            let registered = answer_with(
+                &listener,
+                "200 OK",
+                |request| {
+                    json!({
+                        "hostId":request.body["hostId"], "membershipId":request.body["ownerMembershipId"],
+                        "name":request.body["name"], "authEpoch":1, "machineToken":"fixture-machine-token",
+                    })
+                },
+                "",
+            );
+            assert_eq!(
+                registered.line.trim_end(),
+                "POST /v2/remote/hosts/register HTTP/1.1"
+            );
+            assert_eq!(
+                registered.headers["authorization"],
+                "Bearer fixture-account-token"
+            );
+            assert_eq!(registered.body["rotateCredential"], true);
+            let host_id = registered.body["hostId"].as_str().unwrap();
+            let devices = answer(
+                &listener,
+                "200 OK",
+                json!({
+                    "devices":[{"sessionId":"test-mobile", "name":"Fixture Phone", "platform":"ios",
+                        "connectedAt":20, "lastActiveAt":25, "via":"link"}]
+                }),
+                "",
+            );
+            assert_eq!(
+                devices.line.trim_end(),
+                format!("GET /v1/mobile-auth/devices?host={host_id} HTTP/1.1")
+            );
+            assert_eq!(
+                devices.headers["authorization"],
+                "Bearer fixture-account-token"
+            );
+            let revoked = answer(&listener, "204 No Content", Value::Null, "");
+            assert_eq!(
+                revoked.line.trim_end(),
+                format!("POST /v2/remote/hosts/{host_id}/revoke-credential HTTP/1.1")
+            );
+            assert_eq!(
+                revoked.headers["authorization"],
+                "Bearer fixture-account-token"
+            );
+            assert_eq!(revoked.body["machineToken"], "fixture-machine-token");
+            let logged_out = answer(&listener, "204 No Content", Value::Null, "");
+            assert_eq!(logged_out.line.trim_end(), "POST /v1/auth/logout HTTP/1.1");
+        });
+        let store = Store::memory();
+        save_session(&store, "fixture-account-token", "fixture-owner").unwrap();
+        let status = account
+            .with_session(&store, |token, user| {
+                crate::team_host::apply(
+                    &store,
+                    user,
+                    &json!({"serverName":"Test host"}),
+                    true,
+                    |input| account.register_team_host(token, input),
+                )
+            })
+            .unwrap();
+        assert_eq!(status["phase"], "idle");
+        assert_eq!(
+            handle(&account, &store, LIST_DEVICES, json!("local")),
+            json!([{"sessionId":"test-mobile", "name":"Fixture Phone", "platform":"ios",
+                "connectedAt":20, "lastActiveAt":25, "via":"link"}])
+        );
+        assert_eq!(
+            handle(&account, &store, "auth:logout", Value::Null),
+            signed_out()
+        );
+        assert!(active_id(&store.db()).unwrap().is_none());
+        assert!(
+            crate::team_host::take_credential(&store.db(), "fixture-owner")
+                .unwrap()
+                .is_none()
+        );
         task.join().unwrap();
     }
 
