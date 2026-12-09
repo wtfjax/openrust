@@ -591,7 +591,12 @@ impl Runtime {
             return;
         }
         let result = if telegram {
-            providers::run_text_only(&input, &mut sink, &cancel)
+            providers::run_text_only(
+                &input,
+                &mut sink,
+                &cancel,
+                agent.session_id.as_deref().as_slice(),
+            )
         } else if item.kind == crate::messaging::DISCORD_KIND && cancel.is_cancelled() {
             Ok(String::new())
         } else {

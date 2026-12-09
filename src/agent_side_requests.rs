@@ -140,7 +140,7 @@ pub(crate) fn generate_isolated_text(
         .side_runs
         .acquire("Text generation is busy. Try again shortly.")?;
     require_text_provider(&b.store, agent)?;
-    run_text(&slot, agent, &b.store, prompt)
+    run_text(&slot, agent, &b.store, prompt, None)
         .map_err(|_| "The agent could not generate the text.".into())
 }
 
