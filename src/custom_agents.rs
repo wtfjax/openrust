@@ -147,7 +147,14 @@ fn load(db: &Connection) -> Result<Vec<Profile>, String> {
     Ok(profiles.agents)
 }
 
-fn valid_id(id: &str) -> bool {
+pub(crate) fn profile_commands(store: &Store) -> Result<BTreeMap<String, String>, String> {
+    Ok(load(&store.db())?
+        .into_iter()
+        .map(|profile| (profile.id, profile.command))
+        .collect())
+}
+
+pub(crate) fn valid_id(id: &str) -> bool {
     let mut bytes = id.bytes();
     id.len() <= 40
         && ![

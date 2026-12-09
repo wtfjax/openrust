@@ -5,6 +5,7 @@
 
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod acp_registry;
 mod agent_admin;
 mod agent_duplicate;
 mod agent_folders;

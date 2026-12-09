@@ -29,6 +29,13 @@ serde_json, ureq, dirs and which. Run `cargo tree` for the full list. The
 interface uses the npm packages listed by OpenBot's package.json and
 @tauri-apps/api, each under its own license.
 
+The bundled ACP registry catalog (ui/acp-registry-catalog.json) uses public
+metadata from the Agent Client Protocol registry
+(https://github.com/agentclientprotocol/registry). It keeps display fields and
+distribution availability. The source URL and SHA-256 of the downloaded index
+are recorded in the catalog. The Apache License 2.0 is included in
+ui/acp-registry-LICENSE.
+
 Claude Code, Codex, Gemini, OpenCode, Cursor, Cline, Kimi, Devin, GitHub Copilot,
 Mistral Vibe, Hermes, Ollama and LM Studio are trademarks of their owners and are
 named only to describe compatibility.

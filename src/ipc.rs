@@ -212,6 +212,9 @@ impl Backend {
             return crate::browser_runtime::handle(self, channel, &payload, server, renderer)
                 .unwrap_or_else(|| Err("IPC is unavailable in this window.".into()));
         }
+        if let Some(result) = crate::acp_registry::handle(&self.store, channel, &payload, server) {
+            return result;
+        }
         if let Some(result) = crate::custom_agents::handle(self, channel, &payload, server) {
             return result;
         }

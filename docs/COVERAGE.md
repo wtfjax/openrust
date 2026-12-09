@@ -646,9 +646,9 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 
 ### acp-registry
 
-- `acp-registry:search`
-- `acp-registry:installed`
-- `acp-registry:status`
+- `acp-registry:search` · parcial: catálogo fixado local, sem atualização de rede ou servidores remotos.
+- `acp-registry:installed` · parcial: registros de instalações locais que ainda correspondem aos perfis.
+- `acp-registry:status` · parcial: host somente leitura, sem operações de instalação ativas.
 - `acp-registry:install`
 - `acp-registry:cancel`
 - `acp-registry:remove`
