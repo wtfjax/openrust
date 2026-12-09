@@ -12,6 +12,10 @@ use tauri::{
 };
 
 const LABEL_PREFIX: &str = "browser-window-";
+
+pub(super) fn is_renderer_label(label: &str) -> bool {
+    label.starts_with(LABEL_PREFIX)
+}
 const PAGE: &str = "browser-window.html";
 const MODEL_EVENT: &str = "browser:window-model-event";
 const WINDOW_EVENT: &str = "browser:window-event";

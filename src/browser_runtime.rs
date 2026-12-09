@@ -257,6 +257,12 @@ impl Bounds {
     }
 }
 
+pub(crate) fn is_auxiliary_renderer(renderer: &str) -> bool {
+    window::is_renderer_label(renderer)
+        || dock::is_renderer_label(renderer)
+        || pip::is_renderer_label(renderer)
+}
+
 pub fn handle(
     backend: &Backend,
     channel: &str,

@@ -208,7 +208,7 @@ impl Backend {
         };
         let server = arg.get("serverId");
         #[cfg(windows)]
-        if renderer.starts_with("browser-window-") || renderer.starts_with("browser-dock-") {
+        if crate::browser_runtime::is_auxiliary_renderer(renderer) {
             return crate::browser_runtime::handle(self, channel, &payload, server, renderer)
                 .unwrap_or_else(|| Err("IPC is unavailable in this window.".into()));
         }
