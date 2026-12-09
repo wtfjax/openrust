@@ -1,7 +1,7 @@
 //! Local Desktop IPC, notification sources and navigation from a transport click.
 
 use crate::ipc::Backend;
-use crate::notification_delivery::{Click, Notice, Target, Transport};
+use crate::notification_delivery::{Notice, Target, Transport};
 use crate::ob::{LOCAL_SERVER, Ob};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -27,7 +27,12 @@ impl Transport for Disconnected {
         false
     }
 
-    fn show(&self, _: &str, _: &str, _: Option<Click>) -> Result<(), String> {
+    fn show(
+        &self,
+        _: &str,
+        _: &str,
+        _: Option<crate::notification_delivery::Click>,
+    ) -> Result<(), String> {
         Err(UNSUPPORTED.into())
     }
 }
