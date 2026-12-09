@@ -79,7 +79,7 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `messaging:reconnect-discord-guild` · parcial: reinicia a sessão local sem renovar o vínculo pelo relay.
 - `messaging:list-discord-roles` · parcial: consulta direta com bot configurado localmente, sem relay.
 - `messaging:get-telegram-overview` · parcial: consulta apenas os chats registrados no banco local, sem estado do transporte.
-- `messaging:connect-telegram-chat` · parcial: cadastra por um conector de loopback, sem abrir o Telegram ou vincular pelo relay.
+- `messaging:connect-telegram-chat` · parcial: abre o Telegram e aguarda confirmação pelo conector local, sem sessão autenticada no relay oficial.
 - `messaging:disconnect-telegram-chat` · parcial: desativa e oculta o chat local, sem desvincular pelo relay.
 - `messaging:reconnect-telegram-chat` · parcial: reativa a configuração local, sem abrir o transporte ou renovar o vínculo.
 - `messaging:set-telegram-enabled` · parcial: persiste a pausa ou a reativação local, sem controlar um transporte.
@@ -102,7 +102,7 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `messaging:set-whatsapp-sender-read-only`
 - `messaging:set-whatsapp-group-every-message`
 - `messaging:host-overview` · parcial: Discord direto e configurações do Telegram local.
-- `messaging:host-connect` · parcial: aceita apenas Telegram no servidor local, por um conector de loopback.
+- `messaging:host-connect` · parcial: aceita apenas Telegram no servidor local, com abertura e confirmação pelo conector local.
 - `messaging:host-disconnect` · parcial: Discord e Telegram locais, sem desvincular pelo relay.
 - `messaging:host-reconnect` · parcial: reinicia a sessão do Discord local e reativa a configuração do Telegram local.
 - `messaging:host-set-enabled` · parcial: Discord local e configuração do Telegram local.

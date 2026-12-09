@@ -98,7 +98,9 @@ fn poll(
     {
         return Err(INVALID_UPDATE.into());
     }
-    if let Some(lane) = inbound::enqueue(store, &delivery)? {
+    if delivery.linked {
+        link::confirm(store, &delivery)?;
+    } else if let Some(lane) = inbound::enqueue(store, &delivery)? {
         queued(&lane);
     }
     transport.acknowledge(&delivery.delivery_id)?;
@@ -153,6 +155,7 @@ mod tests {
                     chat_id: chat.into(),
                     bot_id: "42".into(),
                     bot_username: Some("TestBot".into()),
+                    linked: false,
                     update,
                 })),
                 ack_error,
@@ -360,6 +363,130 @@ mod tests {
             .execute_batch("DROP TRIGGER reject_fixture_queue")
             .unwrap();
         assert!(dispatch(&store, "123", message(123, 1, "retry")).is_some());
+    }
+
+    #[test]
+    fn confirmed_start_needs_the_current_unexpired_code_and_is_consumed_once() {
+        const FIRST: &str = "abcdefghijklmnopqrstuvwxyz-12345";
+        const SECOND: &str = "abcdefghijklmnopqrstuvwxyz_67890";
+        let store = Store::memory();
+        let start = |code| {
+            link::connect(
+                &store,
+                link::Place::Group,
+                |_| {
+                    Ok(
+                        serde_json::from_value(json!({"botUsername":"TestBot", "code": code}))
+                            .unwrap(),
+                    )
+                },
+                |_| Ok(()),
+            )
+            .unwrap();
+        };
+        let delivery = |chat: i64, command, code, linked, ack_error| {
+            let mut update = message(chat, 1, &format!("{command} {code}"));
+            update["message"]["chat"]["title"] = json!("  Group title  ");
+            let transport = Fake::new(&chat.to_string(), update, ack_error);
+            transport.delivery.borrow_mut().as_mut().unwrap().linked = linked;
+            transport
+        };
+        let chats = || {
+            super::super::overview(&store).unwrap()["connections"]
+                .as_array()
+                .unwrap()
+                .clone()
+        };
+        let handle = |transport: &Fake| poll(&store, transport, |_| panic!("link command queued"));
+
+        start(FIRST);
+        start(SECOND);
+        for transport in [
+            delivery(-101, "/start", FIRST, true, false),
+            delivery(-101, "/start", SECOND, false, false),
+            delivery(-101, "/start@WrongBot", SECOND, true, false),
+            delivery(123, "/start", SECOND, true, false),
+        ] {
+            assert_eq!(handle(&transport), Ok(true));
+            assert!(transport.acknowledged.get());
+            assert!(chats().is_empty());
+        }
+
+        store
+            .db()
+            .execute(
+                "UPDATE messaging_telegram_pending_link SET expires_at = 0",
+                [],
+            )
+            .unwrap();
+        assert_eq!(
+            handle(&delivery(-101, "/start", SECOND, true, false)),
+            Ok(true)
+        );
+        assert!(chats().is_empty());
+        start(SECOND);
+        store
+            .db()
+            .execute_batch(
+                "CREATE TRIGGER reject_fixture_chat BEFORE INSERT ON messaging_telegram_chats
+            BEGIN SELECT RAISE(ABORT, 'fixture failure'); END;",
+            )
+            .unwrap();
+        let failed = delivery(-101, "/start@TESTBOT", SECOND, true, false);
+        assert!(handle(&failed).is_err());
+        assert!(!failed.acknowledged.get());
+        store
+            .db()
+            .execute_batch("DROP TRIGGER reject_fixture_chat")
+            .unwrap();
+
+        assert!(handle(&delivery(-101, "/start@TESTBOT", SECOND, true, true)).is_err());
+        assert_eq!(chats()[0]["workspaceId"], "-101");
+        assert_eq!(chats()[0]["workspaceName"], "Group title");
+        assert_eq!(chats()[0]["botUserId"], "42");
+        super::super::disconnect(&store, "-101").unwrap();
+        assert_eq!(
+            handle(&delivery(-101, "/start", SECOND, true, false)),
+            Ok(true)
+        );
+        assert_eq!(
+            handle(&delivery(-102, "/start", SECOND, true, false)),
+            Ok(true)
+        );
+        assert!(chats().is_empty());
+    }
+
+    #[test]
+    fn direct_confirmation_requires_the_chat_owner_and_preserves_their_display_name() {
+        const CODE: &str = "abcdefghijklmnopqrstuvwxyz_12345";
+        let store = Store::memory();
+        link::connect(
+            &store,
+            link::Place::Direct,
+            |_| Ok(serde_json::from_value(json!({"botUsername":"TestBot", "code": CODE})).unwrap()),
+            |_| Ok(()),
+        )
+        .unwrap();
+
+        let mut update = message(123, 1, &format!("/start {CODE}"));
+        update["message"]["chat"]["first_name"] = json!("  Ana  ");
+        update["message"]["chat"]["last_name"] = json!("Costa");
+        for sender in [456, 123] {
+            update["message"]["from"]["id"] = json!(sender);
+            let transport = Fake::new("123", update.clone(), false);
+            transport.delivery.borrow_mut().as_mut().unwrap().linked = true;
+            assert_eq!(
+                poll(&store, &transport, |_| panic!("link command queued")),
+                Ok(true)
+            );
+            assert!(transport.acknowledged.get());
+            let overview = super::super::overview(&store).unwrap();
+            if sender == 123 {
+                assert_eq!(overview["connections"][0]["workspaceName"], "Ana Costa");
+            } else {
+                assert_eq!(overview["connections"], json!([]));
+            }
+        }
     }
 
     #[test]

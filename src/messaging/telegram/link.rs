@@ -1,17 +1,21 @@
-use super::{CHAT_LIMIT, INVALID, database_error};
+use super::{CHAT_LIMIT, INVALID, database_error, inbound};
 use crate::store::{Store, now_ms};
-use rusqlite::params;
+use rusqlite::{Connection, TransactionBehavior, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{io::Read, num::NonZeroU16, time::Duration};
+use sha2::{Digest, Sha256};
+use std::{io::Read, num::NonZeroU16, sync::Mutex, time::Duration};
+use url::Url;
 
 const PORT_ENV: &str = "OPENRUST_TELEGRAM_LINK_PORT";
-const UNSUPPORTED: &str = "This computer cannot connect to Telegram.";
+const UNSUPPORTED: &str = "Telegram needs a local connector. OpenRust does not have an authenticated Telegram relay connection.";
 const UNAVAILABLE: &str = "The local Telegram connector is unavailable.";
 const REFUSED: &str = "The local Telegram connector did not approve the chat.";
 const INVALID_CHAT: &str = "The local Telegram connector returned an invalid chat.";
 const LIMIT_REACHED: &str = "The limit of linked Telegram chats has been reached.";
 const BODY_LIMIT: u64 = 4096;
+const LINK_LIFETIME_MS: i64 = 15 * 60 * 1_000;
+static CONNECTING: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Copy)]
 pub(super) enum Place {
@@ -47,7 +51,22 @@ pub(super) struct Chat {
     bot_id: String,
 }
 
-pub(super) fn request(place: Place) -> Result<Chat, &'static str> {
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Page {
+    bot_username: String,
+    code: String,
+    expires_at: Option<i64>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub(super) enum Response {
+    Chat(Chat),
+    Page(Page),
+}
+
+pub(super) fn request(place: Place) -> Result<Response, &'static str> {
     request_at(configured_port().ok_or(UNSUPPORTED)?, place)
 }
 
@@ -65,7 +84,7 @@ pub(super) fn local_client() -> ureq::Agent {
         .into()
 }
 
-fn request_at(port: NonZeroU16, place: Place) -> Result<Chat, &'static str> {
+fn request_at(port: NonZeroU16, place: Place) -> Result<Response, &'static str> {
     let mut response = local_client()
         .post(format!("http://127.0.0.1:{port}/telegram/link"))
         .header("content-type", "application/json")
@@ -90,9 +109,161 @@ fn request_at(port: NonZeroU16, place: Place) -> Result<Chat, &'static str> {
 pub(super) fn connect(
     store: &Store,
     place: Place,
-    request: impl FnOnce(Place) -> Result<Chat, &'static str>,
+    request: impl FnOnce(Place) -> Result<Response, &'static str>,
+    open: impl FnOnce(&Url) -> Result<(), String>,
 ) -> Result<(), String> {
-    let chat = request(place)?;
+    let _guard = CONNECTING.lock().unwrap_or_else(|error| error.into_inner());
+    match request(place)? {
+        Response::Chat(chat) => {
+            validate_chat(&chat, place)?;
+            if !save_chat(&store.db(), &chat).map_err(database_error)? {
+                return Err(LIMIT_REACHED.into());
+            }
+            Ok(())
+        }
+        Response::Page(page) => open_page(store, place, page, open),
+    }
+}
+
+fn open_page(
+    store: &Store,
+    place: Place,
+    page: Page,
+    open: impl FnOnce(&Url) -> Result<(), String>,
+) -> Result<(), String> {
+    let valid_username = (5..=32).contains(&page.bot_username.len())
+        && page
+            .bot_username
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    if !valid_username || !valid_code(&page.code) {
+        return Err(INVALID_CHAT.into());
+    }
+    let now = now_ms();
+    let deadline = now + LINK_LIFETIME_MS;
+    let expires_at = page.expires_at.unwrap_or(deadline).min(deadline);
+    if expires_at <= now {
+        return Err("The Telegram link has expired.".into());
+    }
+    let mut url =
+        Url::parse(&format!("https://t.me/{}", page.bot_username)).map_err(|_| INVALID_CHAT)?;
+    let query = match place {
+        Place::Group => "startgroup",
+        Place::Direct => "start",
+    };
+    url.query_pairs_mut().append_pair(query, &page.code);
+    let hash = Sha256::digest(page.code.as_bytes());
+    let rows = store.db().execute(
+        "INSERT INTO messaging_telegram_pending_link (singleton, code_hash, bot_username, place, expires_at)
+         SELECT 1, ?1, ?2, ?3, ?4 WHERE
+             (SELECT COUNT(*) FROM messaging_telegram_chats WHERE disconnected = 0) < ?5
+         ON CONFLICT(singleton) DO UPDATE SET code_hash = excluded.code_hash,
+             bot_username = excluded.bot_username, place = excluded.place, expires_at = excluded.expires_at",
+        params![&hash[..], page.bot_username, place.as_str(), expires_at, CHAT_LIMIT as i64],
+    ).map_err(database_error)?;
+    if rows == 0 {
+        return Err(LIMIT_REACHED.into());
+    }
+    if open(&url).is_err() {
+        store.db().execute(
+            "DELETE FROM messaging_telegram_pending_link WHERE singleton = 1 AND code_hash = ?1",
+            [&hash[..]],
+        ).map_err(database_error)?;
+        return Err("The Telegram link could not be opened.".into());
+    }
+    Ok(())
+}
+
+fn valid_code(code: &str) -> bool {
+    (32..=64).contains(&code.len())
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+}
+
+pub(super) fn confirm(store: &Store, delivery: &inbound::Delivery) -> Result<(), String> {
+    let message = &delivery.update["message"];
+    let chat = &message["chat"];
+    let id = delivery.chat_id.as_str();
+    let place = match (chat["type"].as_str(), id.starts_with('-')) {
+        (Some("group" | "supergroup"), true) => Place::Group,
+        (Some("private"), false) => Place::Direct,
+        _ => return Ok(()),
+    };
+    let from = &message["from"];
+    if inbound::telegram_id(&chat["id"]).as_deref() != Some(id)
+        || from["is_bot"].as_bool() != Some(false)
+        || !inbound::telegram_id(&from["id"]).is_some_and(|author| {
+            valid_id(&author)
+                && author != delivery.bot_id
+                && (!matches!(place, Place::Direct) || author == id)
+        })
+        || message.get("sender_chat").is_some()
+    {
+        return Ok(());
+    }
+    let text = message["text"].as_str().unwrap_or_default();
+    let mut words = text.split_whitespace();
+    let (Some(command), Some(code), None) = (words.next(), words.next(), words.next()) else {
+        return Ok(());
+    };
+    if !valid_code(code) {
+        return Ok(());
+    }
+    let username = match command {
+        "/start" => None,
+        _ => match command.strip_prefix("/start@") {
+            Some(username) if !username.is_empty() => Some(username),
+            _ => return Ok(()),
+        },
+    };
+    let title = chat["title"]
+        .as_str()
+        .map(crate::js::trim)
+        .filter(|title| !title.is_empty());
+    let name = ["first_name", "last_name"]
+        .into_iter()
+        .filter_map(|key| chat[key].as_str().map(crate::js::trim))
+        .filter(|name| !name.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let title = title
+        .or_else(|| (matches!(place, Place::Direct) && !name.is_empty()).then_some(name.as_str()));
+    let chat = Chat {
+        chat_id: id.to_owned(),
+        chat_title: title.unwrap_or(id).to_owned(),
+        bot_id: delivery.bot_id.clone(),
+    };
+    if validate_chat(&chat, place).is_err() {
+        return Ok(());
+    }
+
+    let hash = Sha256::digest(code.as_bytes());
+    let mut db = store.db();
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(database_error)?;
+    let consumed = tx
+        .execute(
+            "DELETE FROM messaging_telegram_pending_link WHERE singleton = 1 AND code_hash = ?1
+            AND place = ?2 AND expires_at > ?3 AND (?4 IS NULL OR bot_username = ?4 COLLATE NOCASE)
+            AND (?5 IS NULL OR bot_username = ?5 COLLATE NOCASE)",
+            params![
+                &hash[..],
+                place.as_str(),
+                now_ms(),
+                username,
+                delivery.bot_username
+            ],
+        )
+        .map_err(database_error)?;
+    if consumed != 0 {
+        save_chat(&tx, &chat).map_err(database_error)?;
+    }
+    tx.commit().map_err(database_error)
+}
+
+fn validate_chat(chat: &Chat, place: Place) -> Result<(), &'static str> {
     let mut id_digits = chat.chat_id.as_str();
     if matches!(place, Place::Group) {
         id_digits = id_digits.strip_prefix('-').ok_or(INVALID_CHAT)?;
@@ -102,11 +273,13 @@ pub(super) fn connect(
         || crate::js::trim(&chat.chat_title).is_empty()
         || crate::js::len(&chat.chat_title) > 256
     {
-        return Err(INVALID_CHAT.into());
+        return Err(INVALID_CHAT);
     }
-    let rows = store
-        .db()
-        .execute(
+    Ok(())
+}
+
+fn save_chat(db: &Connection, chat: &Chat) -> rusqlite::Result<bool> {
+    db.execute(
             "INSERT INTO messaging_telegram_chats (workspace_id, name, bot_user_id, created_at)
              SELECT ?1, ?2, ?3, ?4 WHERE
                 EXISTS (SELECT 1 FROM messaging_telegram_chats WHERE workspace_id = ?1 AND disconnected = 0)
@@ -115,11 +288,7 @@ pub(super) fn connect(
                 enabled = 1, disconnected = 0",
             params![chat.chat_id, chat.chat_title, chat.bot_id, now_ms(), CHAT_LIMIT as i64],
         )
-        .map_err(database_error)?;
-    if rows == 0 {
-        return Err(LIMIT_REACHED.into());
-    }
-    Ok(())
+        .map(|rows| rows != 0)
 }
 
 pub(super) fn valid_id(digits: &str) -> bool {
@@ -145,6 +314,7 @@ mod tests {
         expected_place: &'static str,
         status: &'static str,
         body: &'static str,
+        open: impl FnOnce(&Url) -> Result<(), String>,
     ) -> Result<Value, String> {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = NonZeroU16::new(listener.local_addr().unwrap().port()).unwrap();
@@ -185,9 +355,14 @@ mod tests {
             )
             .unwrap();
         });
-        let result =
-            super::super::handle_with_link(store, channel, &input, |place| request_at(port, place))
-                .unwrap();
+        let result = super::super::handle_with_link(
+            store,
+            channel,
+            &input,
+            |place| request_at(port, place),
+            open,
+        )
+        .unwrap();
         fixture.join().unwrap();
         observer.set_nonblocking(true).unwrap();
         assert_eq!(
@@ -216,7 +391,8 @@ mod tests {
                 json!({ "place": "direct" }),
                 "direct",
                 "200 OK",
-                DIRECT
+                DIRECT,
+                unexpected_page,
             ),
             Ok(Value::Null)
         );
@@ -227,7 +403,8 @@ mod tests {
                 local.clone(),
                 "group",
                 "201 Created",
-                GROUP
+                GROUP,
+                unexpected_page,
             ),
             Ok(Value::Null)
         );
@@ -245,7 +422,8 @@ mod tests {
             super::super::handle(
                 &store,
                 "messaging:disconnect-telegram-chat",
-                &json!({ "workspaceId": "-100456" })
+                &json!({ "workspaceId": "-100456" }),
+                unexpected_page,
             ),
             Some(Ok(Value::Null))
         );
@@ -258,7 +436,8 @@ mod tests {
                     local.clone(),
                     "group",
                     "200 OK",
-                    GROUP
+                    GROUP,
+                    unexpected_page,
                 ),
                 Ok(Value::Null)
             );
@@ -297,9 +476,13 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                super::super::handle_with_link(&store, channel, &input, |_| panic!(
-                    "connector called for an invalid request"
-                )),
+                super::super::handle_with_link(
+                    &store,
+                    channel,
+                    &input,
+                    |_| panic!("connector called for an invalid request"),
+                    unexpected_page
+                ),
                 Some(Err(expected.into()))
             );
         }
@@ -317,7 +500,8 @@ mod tests {
                     json!({ "place": "direct" }),
                     "direct",
                     status,
-                    body
+                    body,
+                    unexpected_page,
                 ),
                 Err(expected.into())
             );
@@ -329,13 +513,18 @@ mod tests {
     fn active_chat_limit_allows_refresh_but_rejects_new_links() {
         let store = Store::memory();
         let link_chat = |id| {
-            connect(&store, Place::Direct, |_| {
-                Ok(Chat {
-                    chat_id: format!("{id}"),
-                    chat_title: "Test chat".into(),
-                    bot_id: "42".into(),
-                })
-            })
+            connect(
+                &store,
+                Place::Direct,
+                |_| {
+                    Ok(Response::Chat(Chat {
+                        chat_id: format!("{id}"),
+                        chat_title: "Test chat".into(),
+                        bot_id: "42".into(),
+                    }))
+                },
+                unexpected_page,
+            )
         };
         for chat_id in 1..=CHAT_LIMIT {
             link_chat(chat_id).unwrap();
@@ -347,11 +536,98 @@ mod tests {
             super::super::handle(
                 &store,
                 "messaging:disconnect-telegram-chat",
-                &json!({ "workspaceId": "1" })
+                &json!({ "workspaceId": "1" }),
+                unexpected_page,
             ),
             Some(Ok(Value::Null))
         );
         link_chat(CHAT_LIMIT + 1).unwrap();
         assert_eq!(link_chat(1), Err(LIMIT_REACHED.into()));
+    }
+
+    fn unexpected_page(_: &Url) -> Result<(), String> {
+        panic!("unexpected link page");
+    }
+
+    #[test]
+    fn local_ipc_opens_only_a_validated_telegram_page_without_creating_a_chat() {
+        const CODE: &str = "A_2345678901234567890123456789-Z01";
+        const PAGE: &str =
+            r#"{"botUsername":"FixtureBot","code":"A_2345678901234567890123456789-Z01"}"#;
+        let store = Store::memory();
+        for (channel, input, place, query) in [
+            (
+                "messaging:connect-telegram-chat",
+                json!({"place":"direct"}),
+                "direct",
+                "start",
+            ),
+            (
+                "messaging:host-connect",
+                json!({"serverId":LOCAL_SERVER,"payload":{"platform":"telegram","place":null}}),
+                "group",
+                "startgroup",
+            ),
+        ] {
+            let result = through_connector(&store, channel, input, place, "200 OK", PAGE, |url| {
+                assert_eq!(
+                    url.as_str(),
+                    format!("https://t.me/FixtureBot?{query}={CODE}")
+                );
+                Ok(())
+            });
+            assert_eq!(result, Ok(Value::Null));
+        }
+        assert!(overview(&store).is_empty());
+        for invalid in [
+            r#"{"botUsername":"FixtureBot@bad.test","code":"A_2345678901234567890123456789-Z01"}"#,
+            r#"{"botUsername":"FixtureBot","code":"x&start=bad"}"#,
+        ] {
+            assert_eq!(
+                through_connector(
+                    &store,
+                    "messaging:connect-telegram-chat",
+                    json!({"place":"direct"}),
+                    "direct",
+                    "200 OK",
+                    invalid,
+                    unexpected_page
+                ),
+                Err(INVALID_CHAT.into())
+            );
+        }
+        assert_eq!(
+            through_connector(
+                &store,
+                "messaging:connect-telegram-chat",
+                json!({"place":"direct"}),
+                "direct",
+                "200 OK",
+                r#"{"botUsername":"FixtureBot","code":"A_2345678901234567890123456789-Z01","expiresAt":0}"#,
+                unexpected_page,
+            ),
+            Err("The Telegram link has expired.".into())
+        );
+        assert!(
+            through_connector(
+                &store,
+                "messaging:connect-telegram-chat",
+                json!({"place":"direct"}),
+                "direct",
+                "200 OK",
+                PAGE,
+                |_| Err("fixture launcher failure".into())
+            )
+            .is_err()
+        );
+        let pending: i64 = store
+            .db()
+            .query_row(
+                "SELECT COUNT(*) FROM messaging_telegram_pending_link",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(pending, 0);
     }
 }

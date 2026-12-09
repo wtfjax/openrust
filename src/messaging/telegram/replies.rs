@@ -287,6 +287,7 @@ mod tests {
             chat_id: chat.to_string(),
             bot_id: "42".into(),
             bot_username: None,
+            linked: false,
             update: json!({
                 "message": {
                     "message_id": message,
@@ -377,7 +378,8 @@ mod tests {
             super::super::handle(
                 &store,
                 "messaging:disconnect-telegram-chat",
-                &json!({ "workspaceId": "-102" })
+                &json!({ "workspaceId": "-102" }),
+                |_| panic!("unexpected link page"),
             ),
             Some(Ok(Value::Null))
         );

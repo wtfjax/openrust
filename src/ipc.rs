@@ -398,7 +398,9 @@ impl Backend {
         if let Some(result) = crate::mcp_servers::handle(&self.store, channel, &arg, &payload) {
             return result;
         }
-        if let Some(result) = crate::messaging::handle(&self.store, channel, &arg) {
+        if let Some(result) = crate::messaging::handle(&self.store, channel, &arg, |url| {
+            crate::external_links::open(self, url.as_str()).map(|_| ())
+        }) {
             return result;
         }
         if let Some(result) = crate::messaging::add_orchestrator(&self.ob, channel, &arg) {

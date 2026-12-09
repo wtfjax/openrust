@@ -13,6 +13,8 @@ pub(super) struct Delivery {
     pub(super) chat_id: String,
     pub(super) bot_id: String,
     pub(super) bot_username: Option<String>,
+    #[serde(default)]
+    pub(super) linked: bool,
     pub(super) update: Value,
 }
 
@@ -25,7 +27,7 @@ struct Message {
     reply: Option<i64>,
 }
 
-fn telegram_id(value: &Value) -> Option<String> {
+pub(super) fn telegram_id(value: &Value) -> Option<String> {
     value
         .as_str()
         .map(str::to_owned)

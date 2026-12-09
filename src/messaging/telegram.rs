@@ -97,20 +97,26 @@ fn orchestrator(db: &Connection) -> rusqlite::Result<Option<String>> {
 }
 
 // coverage-partial: messaging:get-telegram-overview — consulta apenas os chats registrados no banco local, sem estado do transporte.
-// coverage-partial: messaging:connect-telegram-chat — cadastra por um conector de loopback, sem abrir o Telegram ou vincular pelo relay.
-// coverage-partial: messaging:host-connect — aceita apenas Telegram no servidor local, por um conector de loopback.
+// coverage-partial: messaging:connect-telegram-chat — abre o Telegram e aguarda confirmação pelo conector local, sem sessão autenticada no relay oficial.
+// coverage-partial: messaging:host-connect — aceita apenas Telegram no servidor local, com abertura e confirmação pelo conector local.
 // coverage-partial: messaging:disconnect-telegram-chat — desativa e oculta o chat local, sem desvincular pelo relay.
 // coverage-partial: messaging:reconnect-telegram-chat — reativa a configuração local, sem abrir o transporte ou renovar o vínculo.
 // coverage-partial: messaging:set-telegram-enabled — persiste a pausa ou a reativação local, sem controlar um transporte.
-pub(super) fn handle(store: &Store, channel: &str, arg: &Value) -> Option<Result<Value, String>> {
-    handle_with_link(store, channel, arg, link::request)
+pub(super) fn handle(
+    store: &Store,
+    channel: &str,
+    arg: &Value,
+    open: impl FnOnce(&url::Url) -> Result<(), String>,
+) -> Option<Result<Value, String>> {
+    handle_with_link(store, channel, arg, link::request, open)
 }
 
 fn handle_with_link(
     store: &Store,
     channel: &str,
     arg: &Value,
-    request: impl FnOnce(link::Place) -> Result<link::Chat, &'static str>,
+    request: impl FnOnce(link::Place) -> Result<link::Response, &'static str>,
+    open: impl FnOnce(&url::Url) -> Result<(), String>,
 ) -> Option<Result<Value, String>> {
     enum Action {
         Overview,
@@ -146,7 +152,7 @@ fn handle_with_link(
         }
         if matches!(action, Action::Connect) {
             let place = link::Place::parse(payload.get("place"), scoped)?;
-            link::connect(store, place, request)?;
+            link::connect(store, place, request, open)?;
             return Ok(Value::Null);
         }
         let workspace = identifier(&payload["workspaceId"], "Workspace id")?;
@@ -225,7 +231,7 @@ mod tests {
     const GROUP: &str = "-100123";
 
     fn dispatch(store: &Store, channel: &str, arg: Value) -> Result<Value, String> {
-        super::super::handle(store, channel, &arg).unwrap()
+        super::super::handle(store, channel, &arg, |_| panic!("unexpected link")).unwrap()
     }
 
     fn host(server: &str, payload: Value) -> Value {

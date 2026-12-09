@@ -104,6 +104,13 @@ CREATE TABLE IF NOT EXISTS messaging_telegram_chats (
     disconnected INTEGER NOT NULL DEFAULT 0 CHECK (disconnected IN (0, 1)),
     created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS messaging_telegram_pending_link (
+    singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+    code_hash BLOB NOT NULL,
+    bot_username TEXT NOT NULL,
+    place TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS messaging_telegram_routine_destinations (
     routine_id TEXT PRIMARY KEY REFERENCES routines(id) ON DELETE CASCADE,
     chat_id TEXT NOT NULL REFERENCES messaging_telegram_chats(workspace_id),
@@ -158,8 +165,13 @@ const CONNECTORS_UNSUPPORTED: &str =
     "This server cannot manage its connections from here. Update OpenRust on the host.";
 const MAX_ROLE_NAME: usize = 100;
 
-pub fn handle(store: &Store, channel: &str, arg: &Value) -> Option<Result<Value, String>> {
-    telegram::handle(store, channel, arg)
+pub fn handle(
+    store: &Store,
+    channel: &str,
+    arg: &Value,
+    open: impl FnOnce(&url::Url) -> Result<(), String>,
+) -> Option<Result<Value, String>> {
+    telegram::handle(store, channel, arg, open)
         .or_else(|| handle_with_api(store, channel, arg, DISCORD_API, gateway::status))
 }
 
@@ -832,7 +844,10 @@ mod tests {
     }
 
     fn call(store: &Store, channel: &str, arg: Value) -> Result<Value, String> {
-        handle(store, &format!("messaging:{channel}"), &arg).unwrap()
+        handle(store, &format!("messaging:{channel}"), &arg, |_| {
+            panic!("unexpected link page")
+        })
+        .unwrap()
     }
 
     #[test]
