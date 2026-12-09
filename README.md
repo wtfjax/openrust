@@ -38,11 +38,10 @@ Os canais que ainda não foram portados para Rust usam o backend de pré-visuali
 (`src/renderer/src/preview/mock-openbot.ts`), iniciado **vazio**, para que todas as telas abram. O OpenRust
 não mostra dados de exemplo:
 
-- Os recursos de nuvem do OpenBot ficam desligados: conta, créditos, servidores de equipe, servidores
-  hospedados, acesso remoto e análise de uso.
+- Por padrão, o OpenRust usa o perfil local do computador. O login por e-mail no Windows pode ser
+  habilitado com `OPENRUST_ACCOUNT_SIGN_IN=1` ao iniciar o aplicativo.
 - Avisos que levam aos serviços do OpenBot ficam fechados: app mobile, extensão do Chrome, comunidade,
   "dê uma estrela" e "compartilhe".
-- A "conta" é o usuário local do computador.
 - As preferências da interface são salvas no SQLite. Os valores padrão são os do próprio OpenBot,
   extraídos do código dele na hora do build (`ui/gen-defaults.ts`).
 
@@ -195,7 +194,7 @@ openrust agents
 | `voice` | 0 | 34 | não começado (Fase 3) |
 | `email` | 2 | 25 | não começado (Fase 3) |
 | `vault`, `password-managers`, conectores | 4 | 58 | não começado (Fase 3) |
-| demais áreas (`auth`, `host`, `update`, `agent-import`, `terminal`, `computer-use`…) | 37 | 223 | parte é nuvem do OpenBot, que não será portada |
+| demais áreas (`auth`, `host`, `update`, `agent-import`, `terminal`, `computer-use`…) | 37 | 223 | inclui login opcional por e-mail no Windows e áreas locais com cobertura parcial |
 
 A lista canal por canal, com cada canal que falta, está em [docs/COVERAGE.md](docs/COVERAGE.md) (gerada por
 `bun ui/coverage.ts`). O que cada área já em Rust faz, com as lacunas de cada uma, está em
@@ -254,9 +253,10 @@ Lacunas conhecidas nas partes já portadas:
 - Fluxos: faltam notificações do sistema, etapas de imagem e saídas por mensageiros.
 - Perguntas: faltam perguntas de MCP (elicitations), cofre e assumir o navegador.
 
-Não serão portados, por decisão do projeto: **os serviços de nuvem do OpenBot**. O OpenRust não envia nada para
-os servidores do OpenBot: nada de análise de uso, conta, créditos, recibos da loja, relay de webhooks, relay NEAR
-ou créditos de mídia.
+O modo local é o padrão. O login opcional por e-mail usa `api.openbot.run` para pedir o código,
+confirmar a sessão e sair da conta. O Windows cifra a credencial no armazenamento local. O cadastro
+do servidor de equipe e a conexão com o serviço do Telegram ainda estão pendentes. Análise de uso,
+créditos, recibos da loja, relay de webhooks, relay NEAR e créditos de mídia ficam desligados.
 
 ### Como o port é feito
 

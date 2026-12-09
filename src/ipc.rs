@@ -15,6 +15,7 @@ pub type Emit = Arc<dyn Fn(&str, Value) + Send + Sync>;
 
 pub struct Backend {
     pub store: Arc<Store>,
+    pub(crate) central_account: Option<crate::central_account::Account>,
     pub ob: Arc<Ob>,
     pub(crate) webhooks: crate::workflow_webhooks::LocalWebhooks,
     pub detected: crate::detect::Shared,
@@ -88,6 +89,7 @@ impl Backend {
             .ok();
         Arc::new(Backend {
             store,
+            central_account: crate::central_account::Account::configured(),
             ob,
             webhooks,
             detected,
@@ -173,6 +175,7 @@ impl Backend {
         .unwrap_or_else(|_| Err(format!("OpenRust could not finish {channel}.")));
         if first || result.is_err() {
             if crate::provider_admin::contains_secret(channel)
+                || crate::central_account::handles_credentials(channel)
                 || crate::custom_providers::contains_secret(channel)
                 || crate::custom_agents::handles(channel)
                 || crate::message_links::contains_secret(channel)
@@ -452,6 +455,13 @@ pub async fn openbot_ipc(
     args: Vec<Value>,
 ) -> Result<Value, String> {
     let backend = state.inner().clone();
+    if (crate::central_account::handles_credentials(&channel)
+        || (backend.central_account.is_some()
+            && crate::central_account::Account::handles(&channel)))
+        && !main_webview_allowed(&webview)
+    {
+        return Err("Account sign-in is only available in the main window.".into());
+    }
     #[cfg(windows)]
     if crate::dynamic_island::owns_ipc(&channel, webview.label()) {
         return crate::dynamic_island::invoke(backend, webview, channel, args).await;

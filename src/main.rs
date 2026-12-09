@@ -27,6 +27,7 @@ mod attention;
 mod browser_profiles;
 #[cfg(windows)]
 mod browser_runtime;
+mod central_account;
 mod channel_memories;
 mod channels;
 mod cli;
@@ -304,6 +305,12 @@ fn main() {
                         let _ = emitter.emit_to(
                             tauri::EventTarget::webview("main"),
                             "openrust-terminal",
+                            payload,
+                        );
+                    } else if channel == "auth:event" {
+                        let _ = emitter.emit_to(
+                            tauri::EventTarget::webview("main"),
+                            "openbot-ipc",
                             payload,
                         );
                     } else {

@@ -295,8 +295,8 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 
 ### auth
 
-- `auth:request-email-code`
-- `auth:verify-email-code`
+- `auth:request-email-code` · parcial: login por e-mail no Windows com opção explícita, sem SSO de empresa.
+- `auth:verify-email-code` · parcial: valida o desafio por e-mail no Windows com opção explícita.
 - `auth:create-mobile-connect`
 - `auth:cancel-mobile-connect`
 - `auth:get-mobile-connect-link`

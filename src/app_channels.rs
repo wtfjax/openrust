@@ -10,6 +10,19 @@ pub fn handle(
     p: &Value,
     server: Option<&Value>,
 ) -> Option<Result<Value, String>> {
+    if crate::central_account::Account::handles(channel) {
+        if let Some(account) = &b.central_account {
+            if server.is_some() {
+                return Some(Err("Account sign-in is only available locally.".into()));
+            }
+            return Some(account.handle(&b.store, channel, p, |state| {
+                b.ob.emit_channel("auth:event", state)
+            }));
+        }
+        if crate::central_account::handles_credentials(channel) {
+            return Some(Err("Online account sign-in is disabled in OpenRust.".into()));
+        }
+    }
     if let Some(result) = crate::local_profile::handle(&b.store, channel, p, |channel, state| {
         b.ob.emit_channel(channel, state)
     }) {
@@ -111,7 +124,7 @@ pub fn handle(
             result
         }
 
-        // OpenBot's cloud services (accounts, credits, hosted and team servers,
+        // OpenBot's other cloud services (credits, hosted and team servers,
         // remote desktop) are not part of OpenRust: answer with the real
         // "off" state instead of sample data.
         "auth:list-owner-transfers" => Ok(json!([])),
