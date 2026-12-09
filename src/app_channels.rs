@@ -19,7 +19,7 @@ pub fn handle(
                 b.ob.emit_channel("auth:event", state)
             }));
         }
-        if crate::central_account::handles_credentials(channel) {
+        if crate::central_account::requires_online_account(channel) {
             return Some(Err("Online account sign-in is disabled in OpenRust.".into()));
         }
     }

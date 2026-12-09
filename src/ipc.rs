@@ -175,7 +175,7 @@ impl Backend {
         .unwrap_or_else(|_| Err(format!("OpenRust could not finish {channel}.")));
         if first || result.is_err() {
             if crate::provider_admin::contains_secret(channel)
-                || crate::central_account::handles_credentials(channel)
+                || crate::central_account::requires_online_account(channel)
                 || crate::custom_providers::contains_secret(channel)
                 || crate::custom_agents::handles(channel)
                 || crate::message_links::contains_secret(channel)
@@ -455,7 +455,7 @@ pub async fn openbot_ipc(
     args: Vec<Value>,
 ) -> Result<Value, String> {
     let backend = state.inner().clone();
-    if (crate::central_account::handles_credentials(&channel)
+    if (crate::central_account::requires_online_account(&channel)
         || (backend.central_account.is_some()
             && crate::central_account::Account::handles(&channel)))
         && !main_webview_allowed(&webview)

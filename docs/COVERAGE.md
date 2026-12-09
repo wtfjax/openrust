@@ -3,7 +3,7 @@
 Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 (`packages/contracts/src/ipc-endpoints.ts`) que o backend em Rust responde. A contagem é estática e exclui os canais marcados como parciais no código.
 
-**447 de 1004 canais (45%).**
+**450 de 1004 canais (45%).**
 
 | Área | Em Rust | Faltam |
 |---|---:|---:|
@@ -12,9 +12,9 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 | `provider-admin` | 3 | 41 |
 | `agent` | 168 | 36 |
 | `voice` | 0 | 34 |
-| `auth` | 9 | 26 |
 | `app` | 49 | 25 |
 | `email` | 2 | 25 |
+| `auth` | 12 | 23 |
 | `host` | 3 | 18 |
 | `vault` | 0 | 17 |
 | `host-admin` | 38 | 16 |
@@ -293,35 +293,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `voice:stop-live`
 - `voice:live-event`
 
-### auth
-
-- `auth:request-email-code` · parcial: login por e-mail no Windows com opção explícita, sem SSO de empresa.
-- `auth:verify-email-code` · parcial: valida o desafio por e-mail no Windows com opção explícita.
-- `auth:create-mobile-connect`
-- `auth:cancel-mobile-connect`
-- `auth:get-mobile-connect-link`
-- `auth:create-mobile-connect-link`
-- `auth:revoke-mobile-connect-link`
-- `auth:list-mobile-connected-devices`
-- `auth:list-account-sessions`
-- `auth:revoke-account-session`
-- `auth:revoke-mobile-connected-device`
-- `auth:open-company-sign-in`
-- `auth:company-sign-in:get`
-- `auth:company-sign-in:test`
-- `auth:company-sign-in:cancel-test`
-- `auth:company-sign-in:set-enabled`
-- `auth:company-sign-in:remove`
-- `auth:company-sign-in:create-scim-token`
-- `auth:company-sign-in:revoke-scim-token`
-- `auth:accept-owner-transfer`
-- `auth:decline-owner-transfer`
-- `auth:answer-extension-sign-in-request`
-- `auth:deny-extension-sign-in-request`
-- `auth:unsnooze-extension-sign-in`
-- `auth:owner-transfers-changed`
-- `auth:extension-sign-in-requests-changed`
-
 ### app
 
 - `app:get-remote-network-route`
@@ -377,6 +348,32 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `email:add-picture`
 - `email:picture`
 - `email:suggest`
+
+### auth
+
+- `auth:request-email-code` · parcial: login por e-mail no Windows com opção explícita, sem SSO de empresa.
+- `auth:verify-email-code` · parcial: valida o desafio por e-mail no Windows com opção explícita.
+- `auth:create-mobile-connect`
+- `auth:cancel-mobile-connect`
+- `auth:get-mobile-connect-link`
+- `auth:create-mobile-connect-link`
+- `auth:revoke-mobile-connect-link`
+- `auth:list-mobile-connected-devices` · parcial: consulta dispositivos de servidores registrados; falta o vínculo móvel do servidor local.
+- `auth:open-company-sign-in`
+- `auth:company-sign-in:get`
+- `auth:company-sign-in:test`
+- `auth:company-sign-in:cancel-test`
+- `auth:company-sign-in:set-enabled`
+- `auth:company-sign-in:remove`
+- `auth:company-sign-in:create-scim-token`
+- `auth:company-sign-in:revoke-scim-token`
+- `auth:accept-owner-transfer`
+- `auth:decline-owner-transfer`
+- `auth:answer-extension-sign-in-request`
+- `auth:deny-extension-sign-in-request`
+- `auth:unsnooze-extension-sign-in`
+- `auth:owner-transfers-changed`
+- `auth:extension-sign-in-requests-changed`
 
 ### host
 

@@ -9,6 +9,12 @@ const ORIGIN: &str = "https://api.openbot.run";
 const SESSION: &str = "central-account-session";
 const REQUEST_CODE: &str = "auth:request-email-code";
 const VERIFY_CODE: &str = "auth:verify-email-code";
+const LIST_SESSIONS: &str = "auth:list-account-sessions";
+const REVOKE_SESSION: &str = "auth:revoke-account-session";
+const LIST_DEVICES: &str = "auth:list-mobile-connected-devices";
+const REVOKE_DEVICE: &str = "auth:revoke-mobile-connected-device";
+const DEVICES_PATH: &str = "/v1/mobile-auth/devices";
+const ACCOUNT_REQUIRED: &str = "Sign in to your online account first.";
 const SECURE_STORAGE: &str = "OpenRust could not access secure account storage.";
 const RESEND_DELAY_MS: i64 = 60_000;
 
@@ -95,8 +101,11 @@ impl Challenge {
     }
 }
 
-pub(crate) fn handles_credentials(channel: &str) -> bool {
-    matches!(channel, REQUEST_CODE | VERIFY_CODE)
+pub(crate) fn requires_online_account(channel: &str) -> bool {
+    matches!(
+        channel,
+        REQUEST_CODE | VERIFY_CODE | LIST_SESSIONS | REVOKE_SESSION | LIST_DEVICES | REVOKE_DEVICE
+    )
 }
 
 impl Account {
@@ -125,7 +134,7 @@ impl Account {
     }
 
     pub(crate) fn handles(channel: &str) -> bool {
-        handles_credentials(channel)
+        requires_online_account(channel)
             || matches!(
                 channel,
                 "auth:get-state"
@@ -139,6 +148,7 @@ impl Account {
 
     // coverage-partial: auth:request-email-code — login por e-mail no Windows com opção explícita, sem SSO de empresa.
     // coverage-partial: auth:verify-email-code — valida o desafio por e-mail no Windows com opção explícita.
+    // coverage-partial: auth:list-mobile-connected-devices — consulta dispositivos de servidores registrados; falta o vínculo móvel do servidor local.
     pub(crate) fn handle(
         &self,
         store: &Store,
@@ -147,6 +157,30 @@ impl Account {
         emit: impl FnOnce(Value),
     ) -> Result<Value, String> {
         let mut flow = self.flow.lock().unwrap_or_else(|error| error.into_inner());
+        if matches!(
+            channel,
+            LIST_SESSIONS | REVOKE_SESSION | LIST_DEVICES | REVOKE_DEVICE
+        ) {
+            let result = self.manage_sessions(store, channel, input);
+            if matches!(
+                &result,
+                Err(SessionFailure::Request(Failure::Service {
+                    status: 401,
+                    ..
+                }))
+            ) {
+                clear_session(store)?;
+                let state = signed_out();
+                if flow.state != state {
+                    *flow = Flow {
+                        state: state.clone(),
+                        ..Default::default()
+                    };
+                    emit(state);
+                }
+            }
+            return result.map_err(SessionFailure::message);
+        }
         let state = match channel {
             "auth:get-state" if !flow.state.is_null() => return Ok(flow.state.clone()),
             "auth:retry" if flow.challenge.is_some() => return Ok(flow.state.clone()),
@@ -174,6 +208,64 @@ impl Account {
             emit(state.clone());
         }
         Ok(state)
+    }
+
+    fn manage_sessions(
+        &self,
+        store: &Store,
+        channel: &str,
+        input: &Value,
+    ) -> Result<Value, SessionFailure> {
+        let mut url = self.base.join(DEVICES_PATH).expect("valid devices path");
+        let revoke = matches!(channel, REVOKE_SESSION | REVOKE_DEVICE);
+        if revoke {
+            let session = session_argument(input, "sessionId")?;
+            if matches!(session, "." | "..") {
+                return Err(SessionFailure::Input("sessionId is invalid.".into()));
+            }
+            url.path_segments_mut()
+                .expect("account origin supports path segments")
+                .push(session);
+        }
+        if matches!(channel, LIST_SESSIONS | REVOKE_SESSION) {
+            url.query_pairs_mut().append_pair("includeDesktop", "true");
+        }
+        if channel == LIST_DEVICES {
+            let host = session_argument(input, "serverId")?;
+            if host == crate::ob::LOCAL_SERVER {
+                return Ok(json!([]));
+            }
+            url.query_pairs_mut().append_pair("host", host);
+        }
+        let bearer = stored_session(store)
+            .map_err(SessionFailure::Input)?
+            .ok_or_else(|| SessionFailure::Input(ACCOUNT_REQUIRED.into()))?;
+        let request = if revoke {
+            self.http
+                .delete(url.as_str())
+                .header("authorization", format!("Bearer {bearer}"))
+                .call()
+        } else {
+            self.http
+                .get(url.as_str())
+                .header("authorization", format!("Bearer {bearer}"))
+                .call()
+        };
+        let response = request.map_err(|_| SessionFailure::Request(Failure::Unavailable))?;
+        let data = read_response(response, 1024 * 1024, revoke).map_err(SessionFailure::Request)?;
+        if revoke {
+            return Ok(Value::Null);
+        }
+        let (field, decode): (&str, fn(&Value) -> Option<Value>) = if channel == LIST_SESSIONS {
+            ("sessions", decode_account_session)
+        } else {
+            ("devices", decode_mobile_device)
+        };
+        data[field]
+            .as_array()
+            .and_then(|rows| rows.iter().map(decode).collect::<Option<Vec<_>>>())
+            .map(Value::Array)
+            .ok_or(SessionFailure::Request(Failure::InvalidResponse))
     }
 
     fn restore(&self, store: &Store) -> Result<Value, String> {
@@ -358,7 +450,7 @@ impl Account {
         idempotency_key: Option<&str>,
     ) -> Result<Value, Failure> {
         let url = self.base.join(path).map_err(|_| Failure::InvalidResponse)?;
-        let mut response = if let Some(body) = body {
+        let response = if let Some(body) = body {
             let mut request = self
                 .http
                 .post(url.as_str())
@@ -378,22 +470,95 @@ impl Account {
             request.call()
         }
         .map_err(|_| Failure::Unavailable)?;
-        let status = response.status().as_u16();
-        if status == 204 {
-            return Ok(Value::Null);
-        }
-        let data = serde_json::from_reader::<_, Value>(
-            response.body_mut().with_config().limit(32 * 1024).reader(),
-        );
-        if !(200..=299).contains(&status) {
-            let code = data
-                .ok()
-                .and_then(|data| text(&data["error"]["code"], 80).map(str::to_owned))
-                .unwrap_or_default();
-            return Err(Failure::Service { status, code });
-        }
-        data.map_err(|_| Failure::InvalidResponse)
+        read_response(response, 32 * 1024, false)
     }
+}
+
+fn read_response(
+    mut response: ureq::http::Response<ureq::Body>,
+    limit: u64,
+    ignore_success_body: bool,
+) -> Result<Value, Failure> {
+    let status = response.status().as_u16();
+    let success = (200..=299).contains(&status);
+    if status == 204 || (success && ignore_success_body) {
+        return Ok(Value::Null);
+    }
+    let data = serde_json::from_reader::<_, Value>(
+        response.body_mut().with_config().limit(limit).reader(),
+    );
+    if !success {
+        let code = data
+            .ok()
+            .and_then(|data| text(&data["error"]["code"], 80).map(str::to_owned))
+            .unwrap_or_default();
+        return Err(Failure::Service { status, code });
+    }
+    data.map_err(|_| Failure::InvalidResponse)
+}
+
+enum SessionFailure {
+    Input(String),
+    Request(Failure),
+}
+
+impl SessionFailure {
+    fn message(self) -> String {
+        match self {
+            Self::Input(message) => message,
+            Self::Request(Failure::Service { status: 401, .. }) => ACCOUNT_REQUIRED.into(),
+            Self::Request(failure) => failure.issue("session_management_failed")["message"]
+                .as_str()
+                .unwrap_or("The account service could not complete this request.")
+                .into(),
+        }
+    }
+}
+
+fn session_argument<'a>(input: &'a Value, field: &str) -> Result<&'a str, SessionFailure> {
+    input
+        .as_str()
+        .filter(|value| !crate::js::trim(value).is_empty())
+        .filter(|value| crate::js::len(value) <= 128)
+        .ok_or_else(|| SessionFailure::Input(format!("{field} must be a nonempty identifier.")))
+}
+
+fn decode_account_session(row: &Value) -> Option<Value> {
+    let id = row["sessionId"].as_str()?;
+    let uuid = uuid::Uuid::try_parse(id).ok()?;
+    if !uuid.hyphenated().to_string().eq_ignore_ascii_case(id) {
+        return None;
+    }
+    let kind = row["kind"]
+        .as_str()
+        .filter(|kind| matches!(*kind, "desktop" | "mobile"))?;
+    let mut session = json!({
+        "sessionId": id,
+        "name": row["name"].as_str()?,
+        "kind": kind,
+        "current": row["current"].as_bool()?,
+        "connectedAt": row["connectedAt"].as_number()?,
+        "lastActiveAt": row["lastActiveAt"].as_number()?,
+    });
+    if let Some(hosted) = row.get("hostedServer") {
+        session["hostedServer"] = json!(hosted.as_bool()?);
+    }
+    Some(session)
+}
+
+fn decode_mobile_device(row: &Value) -> Option<Value> {
+    let platform = row["platform"]
+        .as_str()
+        .filter(|platform| matches!(*platform, "ios" | "android" | "unknown"))?;
+    let via = if row["via"] == "link" { "link" } else { "code" };
+    Some(json!({
+        "sessionId": row["sessionId"].as_str()?,
+        "name": row["name"].as_str()?,
+        "platform": platform,
+        "connectedAt": row["connectedAt"].as_number()?,
+        "lastActiveAt": row["lastActiveAt"].as_number()?,
+        "via": via,
+    }))
 }
 
 fn signed_out() -> Value {
@@ -639,6 +804,147 @@ mod tests {
             signed_out()
         );
         assert!(reopened.setting(SESSION).is_none());
+        task.join().unwrap();
+    }
+
+    #[test]
+    fn manages_account_sessions_and_host_devices_on_the_authenticated_routes() {
+        const SESSION_ID: &str = "c662ce21-eefb-4998-8a1c-0bdfe120dcda";
+        let expected_session = json!({
+            "sessionId":SESSION_ID, "name":"Desktop", "kind":"desktop", "current":false,
+            "connectedAt":8, "lastActiveAt":10, "hostedServer":true
+        });
+        let expected_device = json!({
+            "sessionId":"phone-key", "name":"Phone", "platform":"android",
+            "connectedAt":12, "lastActiveAt":13, "via":"code"
+        });
+        let session = expected_session.clone();
+        let device = expected_device.clone();
+        let (account, task) = server(move |listener| {
+            let mut session = session;
+            session["secretField"] = json!("unused");
+            let mut device = device;
+            device.as_object_mut().unwrap().remove("via");
+            let list = answer(&listener, "200 OK", json!({"sessions":[session]}), "");
+            let devices = answer(&listener, "200 OK", json!({"devices":[device]}), "");
+            let revoke = answer(&listener, "204 No Content", Value::Null, "");
+            let revoke_mobile = answer(&listener, "200 OK", Value::Null, "");
+            for (request, line) in [
+                (
+                    list,
+                    "GET /v1/mobile-auth/devices?includeDesktop=true HTTP/1.1",
+                ),
+                (
+                    devices,
+                    "GET /v1/mobile-auth/devices?host=team%2B%26+host HTTP/1.1",
+                ),
+                (
+                    revoke,
+                    "DELETE /v1/mobile-auth/devices/c662ce21-eefb-4998-8a1c-0bdfe120dcda?includeDesktop=true HTTP/1.1",
+                ),
+                (
+                    revoke_mobile,
+                    "DELETE /v1/mobile-auth/devices/phone%2Fsecondary%3F HTTP/1.1",
+                ),
+            ] {
+                assert_eq!(request.line.trim_end(), line);
+                assert_eq!(
+                    request.headers["authorization"],
+                    "Bearer fixture-manage-sessions"
+                );
+                assert!(request.body.is_null());
+            }
+        });
+        let store = Store::memory();
+        assert_eq!(
+            account
+                .handle(&store, LIST_SESSIONS, &Value::Null, |_| {})
+                .unwrap_err(),
+            ACCOUNT_REQUIRED
+        );
+        assert_eq!(
+            handle(&account, &store, LIST_DEVICES, json!("local")),
+            json!([])
+        );
+        store.set_setting(
+            SESSION,
+            &crate::secret::protect("fixture-manage-sessions").unwrap(),
+        );
+        let call = |channel, input| {
+            account.handle(&store, channel, &input, |_| {
+                panic!("session management did not change sign-in state")
+            })
+        };
+        assert_eq!(
+            call(LIST_SESSIONS, Value::Null).unwrap(),
+            json!([expected_session])
+        );
+        assert_eq!(
+            call(LIST_DEVICES, json!("team+& host")).unwrap(),
+            json!([expected_device])
+        );
+        assert!(call(REVOKE_SESSION, json!("..")).is_err());
+        assert_eq!(
+            call(REVOKE_SESSION, json!(SESSION_ID)).unwrap(),
+            Value::Null
+        );
+        assert_eq!(
+            call(REVOKE_DEVICE, json!("phone/secondary?")).unwrap(),
+            Value::Null
+        );
+        task.join().unwrap();
+    }
+
+    #[test]
+    fn rejects_malformed_session_rows_and_clears_a_rejected_account_credential() {
+        let (account, task) = server(|listener| {
+            let restore = answer(&listener, "200 OK", user(), "");
+            let invalid = answer(
+                &listener,
+                "200 OK",
+                json!({"sessions":[{"sessionId":"invalid"}]}),
+                "",
+            );
+            let revoked = answer(&listener, "401 Unauthorized", json!({}), "");
+            assert_eq!(restore.line.trim_end(), "GET /v1/me HTTP/1.1");
+            for request in [invalid, revoked] {
+                assert_eq!(
+                    request.line.trim_end(),
+                    "GET /v1/mobile-auth/devices?includeDesktop=true HTTP/1.1"
+                );
+            }
+        });
+        let store = Store::memory();
+        store.set_setting(
+            SESSION,
+            &crate::secret::protect("fixture-revoked-session").unwrap(),
+        );
+        assert_eq!(
+            handle(&account, &store, "auth:get-state", Value::Null)["status"],
+            "signed_in"
+        );
+        assert_eq!(
+            account
+                .handle(&store, LIST_SESSIONS, &Value::Null, |_| panic!(
+                    "should remain signed in"
+                ))
+                .unwrap_err(),
+            "The account service returned an invalid response."
+        );
+        let mut updates = Vec::new();
+        assert_eq!(
+            account
+                .handle(&store, LIST_SESSIONS, &Value::Null, |state| updates
+                    .push(state))
+                .unwrap_err(),
+            ACCOUNT_REQUIRED
+        );
+        assert_eq!(updates, vec![signed_out()]);
+        assert!(store.setting(SESSION).is_none());
+        assert_eq!(
+            handle(&account, &store, "auth:get-state", Value::Null),
+            signed_out()
+        );
         task.join().unwrap();
     }
 
