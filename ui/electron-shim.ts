@@ -21,6 +21,7 @@ const ordered = new Map([
   "browser-dock:publish-presentation",
   "browser-dock:perform-action",
   "browser:picture-in-picture",
+  "dynamic-island:publish-presentation",
 ].map((channel) => [channel, Promise.resolve()] as const));
 
 function deliver({ payload }: { payload: BackendEvent }) {
@@ -39,6 +40,7 @@ function deliver({ payload }: { payload: BackendEvent }) {
 
 const webview = getCurrentWebview();
 const browserHelper = /^(browser-window|browser-dock|browser-pip)-/.test(webview.label);
+const islandHelper = webview.label.startsWith("dynamic-island-");
 if (/^(chat|email|dashboard)-/.test(webview.label)) {
   // WebView2 can close the child view without closing its native window.
   window.close = () => {
@@ -48,7 +50,21 @@ if (/^(chat|email|dashboard)-/.test(webview.label)) {
 if (browserHelper) {
   window.addEventListener("openrust-browser-renderer-event", (event) => deliver({ payload: (event as CustomEvent).detail }));
 }
-const eventBridge = browserHelper ? Promise.resolve() : webview.listen<BackendEvent>("openbot-ipc", deliver);
+const islandSnapshots = new Map<string, BackendEvent>();
+const islandSnapshotEvents = new Map([
+  ["dynamic-island:get-presentation", "dynamic-island:presentation"],
+  ["dynamic-island:get-preference", "dynamic-island:preference"],
+]);
+if (islandHelper) {
+  window.addEventListener("openrust-dynamic-island-event", (event) => {
+    const payload: BackendEvent = (event as CustomEvent).detail;
+    if (payload.channel === "dynamic-island:presentation" || payload.channel === "dynamic-island:preference") {
+      islandSnapshots.set(payload.channel, payload);
+      deliver({ payload });
+    }
+  });
+}
+const eventBridge = browserHelper || islandHelper ? Promise.resolve() : webview.listen<BackendEvent>("openbot-ipc", deliver);
 const terminalEvents = webview.label === "main"
   ? webview.listen<BackendEvent>("openrust-terminal", deliver)
   : Promise.resolve();
@@ -112,8 +128,12 @@ function invokeBackend(channel: string, args: unknown[]): Promise<unknown> {
       throw new Error("Invalid browser dock frame.");
     return invoke("openbot_ipc", { channel, args: args.map(encodeBytes) });
   };
-  const queue = channel === "browser:picture-in-picture-open" || channel === "browser:picture-in-picture-close"
-    ? "browser:picture-in-picture" : channel;
+  let queue = channel;
+  if (channel === "browser:picture-in-picture-open" || channel === "browser:picture-in-picture-close") {
+    queue = "browser:picture-in-picture";
+  } else if (channel === "dynamic-island:set-preference") {
+    queue = "dynamic-island:publish-presentation";
+  }
   const previous = ordered.get(queue);
   if (previous) {
     const request = previous.then(send);
@@ -134,9 +154,14 @@ function invokeBackend(channel: string, args: unknown[]): Promise<unknown> {
 
 export const ipcRenderer = {
   invoke(channel: string, ...args: unknown[]): Promise<unknown> {
+    const snapshotChannel = islandHelper ? islandSnapshotEvents.get(channel) : undefined;
+    const before = snapshotChannel ? islandSnapshots.get(snapshotChannel) : undefined;
     const call = () => invokeBackend(channel, args);
     const request = channel === "app:get-chat-windows" ? eventBridge.then(call) : call();
-    return request.then(decodeBytes, (error: unknown) => {
+    return request.then((value) => {
+      const after = snapshotChannel ? islandSnapshots.get(snapshotChannel) : undefined;
+      return after && after !== before ? after.value : decodeBytes(value);
+    }, (error: unknown) => {
       if (debug()) console.warn(`[openrust] ${channel} failed:`, error);
       throw new Error(typeof error === "string" ? error : String(error));
     });

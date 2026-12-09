@@ -29,13 +29,7 @@ pub fn handle(
         ));
     }
     Some(match channel {
-        "app:get-info" => Ok(json!({
-            "name": "OpenRust",
-            "version": env!("CARGO_PKG_VERSION"),
-            "platform": platform(),
-            "variant": "production",
-            "dynamicIslandUnavailable": true,
-        })),
+        "app:get-info" => Ok(app_info()),
         // coverage-partial: update:get-status — estado da consulta de versões, sem fluxo de instalação.
         // coverage-partial: update:check — consulta a versão estável publicada no GitHub, sem instalador integrado.
         // coverage-partial: update:event — emite mudanças da consulta, sem eventos de instalação.
@@ -252,6 +246,16 @@ fn reg_subkeys(key: &str) -> Vec<String> {
         })
         .map(str::to_string)
         .collect()
+}
+
+pub(crate) fn app_info() -> Value {
+    json!({
+        "name": "OpenRust",
+        "version": env!("CARGO_PKG_VERSION"),
+        "platform": platform(),
+        "variant": "production",
+        "dynamicIslandUnavailable": !cfg!(windows),
+    })
 }
 
 fn platform() -> &'static str {

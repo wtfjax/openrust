@@ -28,6 +28,8 @@ pub struct Backend {
     agent_import: crate::agent_import::PreviewSession,
     pub quit: crate::app_quit::QuitState,
     #[cfg(windows)]
+    pub(crate) dynamic_island: crate::dynamic_island::DynamicIsland,
+    #[cfg(windows)]
     pub(crate) keep_awake: crate::keep_awake::KeepAwake,
     seen: Mutex<HashSet<String>>,
     log: Mutex<Option<std::fs::File>>,
@@ -96,6 +98,8 @@ impl Backend {
             workspace_ready: AtomicBool::new(false),
             agent_import: crate::agent_import::PreviewSession::default(),
             quit: crate::app_quit::QuitState::default(),
+            #[cfg(windows)]
+            dynamic_island: Default::default(),
             #[cfg(windows)]
             keep_awake: Default::default(),
             seen: Mutex::new(HashSet::new()),
@@ -429,6 +433,10 @@ pub async fn openbot_ipc(
     args: Vec<Value>,
 ) -> Result<Value, String> {
     let backend = state.inner().clone();
+    #[cfg(windows)]
+    if crate::dynamic_island::owns_ipc(&channel, webview.label()) {
+        return crate::dynamic_island::invoke(backend, webview, channel, args).await;
+    }
     if crate::terminal::is_request(&channel) {
         if !main_webview_allowed(&webview) {
             return Err("Rejected terminal IPC request outside the main window.".into());
@@ -457,14 +465,17 @@ pub async fn openbot_ipc(
 }
 
 fn main_webview_allowed(webview: &tauri::Webview) -> bool {
+    webview
+        .url()
+        .is_ok_and(|url| main_webview_url_allowed(webview, &url))
+}
+
+pub(crate) fn main_webview_url_allowed(webview: &tauri::Webview, url: &url::Url) -> bool {
     use tauri::Manager;
 
     if webview.label() != "main" || webview.window().label() != "main" {
         return false;
     }
-    let Ok(url) = webview.url() else {
-        return false;
-    };
     let bundled = url.port().is_none()
         && matches!(
             (url.scheme(), url.host_str()),

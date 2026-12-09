@@ -38,6 +38,10 @@ mod dashboard_refresh;
 mod dashboard_tool;
 mod desktop_notifications;
 mod detect;
+#[cfg(windows)]
+mod dynamic_island;
+#[cfg(windows)]
+mod dynamic_island_presentation;
 mod external_links;
 mod host_identity;
 mod host_settings;
@@ -342,6 +346,8 @@ fn main() {
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 let app = window.app_handle();
                 if let Some(backend) = app.try_state::<Arc<ipc::Backend>>() {
+                    #[cfg(windows)]
+                    backend.dynamic_island.destroyed(app, window.label());
                     backend.secondary_windows.destroyed(app, window.label());
                 }
                 #[cfg(windows)]

@@ -1,0 +1,39 @@
+import { expect, mock, test } from "bun:test";
+
+test("the private overlay receives its event and keeps it over an older initial reply", async () => {
+  const stale = Promise.withResolvers<unknown>();
+  const invoke = mock(() => stale.promise);
+  const listen = mock(() => Promise.resolve(() => {}));
+  mock.module("@tauri-apps/api/core", () => ({ invoke }));
+  mock.module("@tauri-apps/api/webview", () => ({
+    getCurrentWebview: () => ({ label: "dynamic-island-fixture", listen }),
+  }));
+  mock.module("@openbot-browser-dock-contract", () => ({
+    isBrowserDockAction: () => false,
+    isBrowserDockFrame: () => false,
+    isBrowserDockPresentation: () => false,
+  }));
+
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const window = new EventTarget();
+  Object.defineProperty(globalThis, "window", { value: window, configurable: true });
+  try {
+    const { ipcRenderer } = await import("../ui/electron-shim");
+    const initial = ipcRenderer.invoke("dynamic-island:get-presentation");
+    const notices = mock(() => {});
+    ipcRenderer.on("dynamic-island:presentation", notices);
+    const latest = { serverId: "local", mode: "working", working: [] };
+    window.dispatchEvent(new CustomEvent("openrust-dynamic-island-event", {
+      detail: { channel: "dynamic-island:presentation", value: latest },
+    }));
+    stale.resolve({ serverId: "local", mode: "idle" });
+    expect(await initial).toEqual(latest);
+    expect(notices).toHaveBeenCalledTimes(1);
+    expect(invoke).toHaveBeenCalledWith("openbot_ipc", { channel: "dynamic-island:get-presentation", args: [] });
+    expect(listen).not.toHaveBeenCalled();
+  } finally {
+    if (previousWindow) Object.defineProperty(globalThis, "window", previousWindow);
+    else Reflect.deleteProperty(globalThis, "window");
+    mock.restore();
+  }
+});

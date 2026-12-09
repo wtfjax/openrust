@@ -1,0 +1,42 @@
+{
+  "agent": {
+    "id": "agent-1",
+    "name": "Ada",
+    "avatarSeed": "fixture",
+    "avatarHue": 185,
+    "avatarColor": "#aabbcc",
+    "avatarUrl": null
+  },
+  "presentations": [
+    { "serverId": "local", "mode": "idle" },
+    { "serverId": "local", "mode": "working", "working": [{ "task": "Review", "turnId": null }] },
+    {
+      "serverId": "local", "mode": "message", "unreadCount": 3,
+      "message": { "messageId": "m-1", "text": "Done", "createdAt": "2026-12-09T00:00:00Z" }
+    },
+    {
+      "serverId": "local", "mode": "question", "remainingCount": 2,
+      "item": {
+        "requestId": 7, "title": "Select", "detail": null,
+        "questions": [{ "id": "q1", "header": "Choice", "question": "Continue?", "isSecret": false,
+          "options": [{ "label": "Continue", "description": "Apply the change" }] }]
+      }
+    },
+    {
+      "serverId": "local", "mode": "approval", "remainingCount": 0,
+      "item": {
+        "requestId": "a-1", "title": "Review", "detail": null, "truncated": false,
+        "approval": { "kind": "permissions", "command": null, "cwd": null, "reason": null,
+          "grantRoot": null, "permissions": { "network": false, "fileSystem": { "read": ["fixture"], "write": [] } } }
+      }
+    },
+    {
+      "serverId": "local", "mode": "takeover",
+      "item": { "requestId": "r-1", "title": "Review page", "detail": null }
+    },
+    {
+      "serverId": "local", "mode": "failed",
+      "item": { "turnId": "t-1", "title": "Turn stopped", "detail": "Fixture" }
+    }
+  ]
+}

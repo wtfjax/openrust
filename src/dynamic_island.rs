@@ -1,0 +1,285 @@
+use crate::{dynamic_island_presentation::*, ipc::Backend};
+use serde_json::{Value, json};
+use std::sync::{Arc, Mutex};
+use tauri::{
+    AppHandle, Emitter, EventTarget, Manager, PhysicalPosition, PhysicalSize, Webview, WebviewUrl,
+    WebviewWindow, WebviewWindowBuilder,
+};
+
+const REJECTED: &str = "Rejected Dynamic Island IPC request from this window.";
+const CLOSED: &str = "The main window is closed.";
+
+#[derive(Default)]
+pub(crate) struct DynamicIsland {
+    state: Mutex<State>,
+    updates: Mutex<()>,
+}
+
+pub(crate) fn owns_ipc(channel: &str, renderer: &str) -> bool {
+    channel.starts_with("dynamic-island:") || renderer.starts_with(OVERLAY_PREFIX)
+}
+
+pub(crate) async fn invoke(
+    backend: Arc<Backend>,
+    webview: Webview,
+    channel: String,
+    args: Vec<Value>,
+) -> Result<Value, String> {
+    let app = webview.app_handle().clone();
+    let url = webview.url().map_err(|_| REJECTED)?;
+    let input = args.into_iter().next().unwrap_or(Value::Null);
+    let sender = backend.dynamic_island.state.lock().unwrap().sender(
+        webview.label(),
+        webview.window().label(),
+        url.as_str(),
+        crate::ipc::main_webview_url_allowed(&webview, &url)
+            && matches!(url.path(), "/" | "/index.html")
+            && !url
+                .query_pairs()
+                .any(|(key, _)| key == "window" || key == "surface"),
+    );
+    match (sender, channel.as_str()) {
+        (Sender::Main, PUBLISH | SET_PREFERENCE) => {
+            tauri::async_runtime::spawn_blocking(move || {
+                backend
+                    .dynamic_island
+                    .update(&app, &backend, &url, &channel, input)
+            })
+            .await
+            .map_err(|error| error.to_string())?
+        }
+        (Sender::Overlay, GET) => {
+            let island = backend.dynamic_island.state.lock().unwrap();
+            if island.sender(
+                webview.label(),
+                webview.window().label(),
+                url.as_str(),
+                false,
+            ) != Sender::Overlay
+            {
+                return Err(REJECTED.into());
+            }
+            Ok(island.presentation.clone())
+        }
+        (Sender::Main | Sender::Overlay, GET_PREFERENCE) => Ok(preference(&backend)),
+        (Sender::Main, "dynamic-island:get-built-in-display-geometry") => Ok(Value::Null),
+        (Sender::Overlay, "app:get-info") => Ok(crate::app_channels::app_info()),
+        (Sender::Overlay, "app:get-language-preference" | "app:get-logo-color-preference") => {
+            Ok(crate::prefs::current(&backend, &channel).unwrap_or(Value::Null))
+        }
+        (Sender::Overlay, "dynamic-island:set-interactive")
+            if input["interactive"] == false
+                && input.get("keyboard").is_none_or(|v| v == false) =>
+        {
+            Ok(Value::Null)
+        }
+        _ => Err(REJECTED.into()),
+    }
+}
+
+fn preference(backend: &Backend) -> Value {
+    backend
+        .store
+        .setting(&format!("value:{GET_PREFERENCE}"))
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .filter(valid_preference)
+        .unwrap_or_else(default_preference)
+}
+
+impl DynamicIsland {
+    fn update(
+        &self,
+        app: &AppHandle,
+        backend: &Backend,
+        main_url: &url::Url,
+        channel: &str,
+        input: Value,
+    ) -> Result<Value, String> {
+        let _update = self.updates.lock().unwrap();
+        if self.state.lock().unwrap().closed {
+            return Err(CLOSED.into());
+        }
+        if channel == SET_PREFERENCE {
+            let raw = input.to_string();
+            if !valid_preference(&input) || raw.len() > 4_000_000 {
+                return Err("Dynamic Island preference is invalid.".into());
+            }
+            crate::store::Store::set_setting_in(
+                &backend.store.db(),
+                &format!("value:{GET_PREFERENCE}"),
+                &raw,
+            )
+            .map_err(|error| error.to_string())?;
+            if let Err(error) = self.reconcile(app, main_url, &input, Some((PREFERENCE, &input))) {
+                backend.log(&format!("Dynamic Island window: {error}"));
+            }
+            let _ = app.emit_to(
+                EventTarget::webview("main"),
+                "openbot-ipc",
+                json!({
+                    "channel": PREFERENCE, "value": input
+                }),
+            );
+            return Ok(input);
+        }
+        if !valid(&input) || input.to_string().len() > 4_000_000 {
+            return Err("Dynamic Island presentation is invalid.".into());
+        }
+        let changed = {
+            let mut state = self.state.lock().unwrap();
+            if state.closed {
+                return Err(CLOSED.into());
+            }
+            let changed = state.presentation != input;
+            if changed {
+                state.presentation = input.clone();
+            }
+            changed
+        };
+        self.reconcile(
+            app,
+            main_url,
+            &preference(backend),
+            changed.then_some((PRESENTATION, &input)),
+        )?;
+        Ok(Value::Null)
+    }
+
+    fn reconcile(
+        &self,
+        app: &AppHandle,
+        main_url: &url::Url,
+        preference: &Value,
+        event: Option<(&str, &Value)>,
+    ) -> Result<(), String> {
+        let (visible, overlay) = {
+            let mut state = self.state.lock().unwrap();
+            if state.closed {
+                return Err(CLOSED.into());
+            }
+            if preference["enabled"] != true {
+                let old = state.overlay.take();
+                drop(state);
+                self.destroy_window(app, old);
+                return Ok(());
+            }
+            (
+                visible(&state.presentation, preference),
+                state.overlay.clone(),
+            )
+        };
+
+        if let Some(overlay) = overlay {
+            if let Some(window) = app.get_webview_window(&overlay.label) {
+                if let Some((channel, value)) = event {
+                    emit(&window, channel, value)?;
+                }
+                if window.is_visible().map_err(|error| error.to_string())? != visible {
+                    if visible {
+                        window.show()
+                    } else {
+                        window.hide()
+                    }
+                    .map_err(|error| error.to_string())?;
+                }
+                return Ok(());
+            }
+            self.state.lock().unwrap().forget(&overlay.label);
+        }
+        if visible {
+            self.create_window(app, main_url)?;
+        }
+        Ok(())
+    }
+
+    fn create_window(&self, app: &AppHandle, main_url: &url::Url) -> Result<(), String> {
+        let main = app.get_webview_window("main").ok_or(CLOSED)?;
+        let url = main_url.join(PAGE).map_err(|error| error.to_string())?;
+        let monitor = main
+            .primary_monitor()
+            .map_err(|error| error.to_string())?
+            .ok_or("The primary display is unavailable.")?;
+        let work = monitor.work_area();
+        let scale = monitor.scale_factor();
+        let width = ((520.0 * scale).round() as u32).min(work.size.width);
+        let height = ((140.0 * scale).round() as u32).min(work.size.height);
+        let x = work.position.x + ((work.size.width - width) / 2) as i32;
+        let y = work.position.y;
+        let label = format!("{OVERLAY_PREFIX}{}", uuid::Uuid::new_v4());
+        {
+            let mut state = self.state.lock().unwrap();
+            if state.closed {
+                return Err(CLOSED.into());
+            }
+            state.overlay = Some(Overlay {
+                label: label.clone(),
+                url: url.to_string(),
+            });
+        }
+        let allowed = url.clone();
+        // WebView2 creation runs on the blocking worker, outside the window event loop.
+        let result = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url))
+            .title("OpenRust Dynamic Island")
+            .decorations(false)
+            .transparent(true)
+            .shadow(false)
+            .resizable(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .disable_drag_drop_handler()
+            .visible(false)
+            .focused(false)
+            .focusable(false)
+            .on_navigation(move |candidate| candidate == &allowed)
+            .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+            .build()
+            .map_err(|error| error.to_string());
+        let result = result.and_then(|window| {
+            let configured = window
+                .set_ignore_cursor_events(true)
+                .and_then(|()| window.set_size(PhysicalSize::new(width, height)))
+                .and_then(|()| window.set_position(PhysicalPosition::new(x, y)));
+            let current = self
+                .state
+                .lock()
+                .unwrap()
+                .overlay
+                .as_ref()
+                .is_some_and(|overlay| overlay.label == label);
+            if !current {
+                let _ = window.destroy();
+                return Err(CLOSED.into());
+            }
+            if let Err(error) = configured.and_then(|()| window.show()) {
+                let _ = window.destroy();
+                return Err(error.to_string());
+            }
+            Ok(())
+        });
+        if result.is_err() {
+            self.state.lock().unwrap().forget(&label);
+        }
+        result
+    }
+
+    fn destroy_window(&self, app: &AppHandle, overlay: Option<Overlay>) {
+        if let Some(overlay) = overlay
+            && let Some(window) = app.get_webview_window(&overlay.label)
+        {
+            let _ = window.destroy();
+        }
+    }
+
+    pub(crate) fn destroyed(&self, app: &AppHandle, label: &str) {
+        let overlay = self.state.lock().unwrap().destroyed(label);
+        self.destroy_window(app, overlay);
+    }
+}
+
+fn emit(window: &WebviewWindow, channel: &str, value: &Value) -> Result<(), String> {
+    let event = json!({"channel": channel, "value": value});
+    let encoded = Value::String(event.to_string());
+    window.eval(format!(
+        "window.dispatchEvent(new CustomEvent('openrust-dynamic-island-event', {{detail: JSON.parse({encoded})}}));"
+    )).map_err(|error| error.to_string())
+}
