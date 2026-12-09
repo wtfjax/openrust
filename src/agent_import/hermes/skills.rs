@@ -2,9 +2,9 @@ use super::reader::{self, Items};
 use crate::agent_import::archive::ExtractionBudget;
 use crate::js;
 use sha2::{Digest, Sha256};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -14,6 +14,7 @@ const MAX_BYTES: u64 = 10 * 1024 * 1024;
 const MAX_ENTRIES: usize = 50_000;
 const UNSAFE: &str = "unsafeFile";
 const INVALID: &str = "invalidSkill";
+const CHANGED: &str = "A Hermes skill changed after preview. Preview the folder again.";
 
 #[derive(Default)]
 pub(super) struct Inventory {
@@ -78,13 +79,33 @@ pub(super) struct Package {
     pub(super) scripts: bool,
     directory: PathBuf,
     fingerprint: [u8; 32],
-    markdown: [u8; 32],
+    digests: BTreeMap<String, [u8; 32]>,
 }
 
 struct Entry {
     path: String,
     bytes: u64,
     modified: Option<SystemTime>,
+}
+
+impl Entry {
+    fn read(&self, root: &Path, folder: &Path) -> Result<Vec<u8>, String> {
+        let path = folder.join(&self.path);
+        crate::skills::check_package_paths(root, &path)?;
+        let file = reader::open_regular(&path)?.ok_or(CHANGED)?;
+        let metadata = file.metadata().map_err(|err| err.to_string())?;
+        if metadata.len() != self.bytes || metadata.modified().ok() != self.modified {
+            return Err(CHANGED.into());
+        }
+        let mut bytes = Vec::new();
+        file.take(self.bytes + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|err| err.to_string())?;
+        if bytes.len() as u64 != self.bytes {
+            return Err(CHANGED.into());
+        }
+        Ok(bytes)
+    }
 }
 
 struct Tree {
@@ -113,47 +134,35 @@ impl Package {
         target: &Path,
         budget: &mut ExtractionBudget,
     ) -> Result<(), String> {
-        let changed = "A Hermes skill changed after preview. Preview the folder again.";
         crate::skills::check_package_paths(source_root, &self.directory)?;
         if fs::canonicalize(source_root).map_err(|err| err.to_string())? != source_root {
-            return Err(changed.into());
+            return Err(CHANGED.into());
         }
         let mut entries = MAX_ENTRIES;
-        let tree = inspect_tree(&self.directory, &mut entries).map_err(|_| changed)?;
-        if tree.fingerprint() != self.fingerprint || !self.same_markdown()? {
-            return Err(changed.into());
+        let tree = inspect_tree(&self.directory, &mut entries).map_err(|_| CHANGED)?;
+        if tree.fingerprint() != self.fingerprint {
+            return Err(CHANGED.into());
         }
         let destination = target.join(&self.slug);
         for entry in tree.files {
-            let path = self.directory.join(&entry.path);
-            crate::skills::check_package_paths(source_root, &path)?;
-            let file = reader::open_regular(&path)?.ok_or(changed)?;
-            let metadata = file.metadata().map_err(|err| err.to_string())?;
-            if metadata.len() != entry.bytes || metadata.modified().ok() != entry.modified {
-                return Err(changed.into());
-            }
             budget.charge(entry.bytes)?;
+            let bytes = entry.read(source_root, &self.directory)?;
+            let digest: [u8; 32] = Sha256::digest(&bytes).into();
+            if self.digests.get(&entry.path) != Some(&digest) {
+                return Err(CHANGED.into());
+            }
             let target = destination.join(&entry.path);
-            let parent = target.parent().ok_or(changed)?;
+            let parent = target.parent().ok_or(CHANGED)?;
             fs::create_dir_all(parent).map_err(|err| err.to_string())?;
             let mut output = File::create_new(target).map_err(|err| err.to_string())?;
-            let count = io::copy(&mut file.take(entry.bytes + 1), &mut output)
-                .map_err(|err| err.to_string())?;
-            if count != entry.bytes {
-                return Err(changed.into());
-            }
+            output.write_all(&bytes).map_err(|err| err.to_string())?;
         }
         entries = MAX_ENTRIES;
-        let latest = inspect_tree(&self.directory, &mut entries).map_err(|_| changed)?;
-        if latest.fingerprint() != self.fingerprint || !self.same_markdown()? {
-            return Err(changed.into());
+        let latest = inspect_tree(&self.directory, &mut entries).map_err(|_| CHANGED)?;
+        if latest.fingerprint() != self.fingerprint {
+            return Err(CHANGED.into());
         }
         Ok(())
-    }
-
-    fn same_markdown(&self) -> Result<bool, String> {
-        let current = reader::bytes(&self.directory.join("SKILL.md"))?;
-        Ok(current.is_some_and(|bytes| <[u8; 32]>::from(Sha256::digest(bytes)) == self.markdown))
     }
 }
 
@@ -199,15 +208,36 @@ pub(super) fn read(folder: &Path) -> Result<Inventory, String> {
         let slug = crate::skills::library::slugify(label);
         if !crate::paths::portable_relative(&slug) {
             inventory.skipped.push((label.to_owned(), UNSAFE));
-        } else if !slugs.insert(slug.clone()) {
+        } else if slugs.contains(&slug) {
             inventory.skipped.push((label.to_owned(), "duplicateSkill"));
         } else {
+            let header = header.as_ref().ok_or("Missing Hermes skill metadata.")?;
+            // Keep only content digests in the preview, within the existing package bounds.
+            let digests: Result<BTreeMap<_, _>, String> = tree
+                .files
+                .iter()
+                .map(|entry| {
+                    let bytes = entry.read(folder, &directory)?;
+                    if entry.path == "SKILL.md" {
+                        let len = bytes.len().min(reader::MAX_TEXT_BYTES as usize);
+                        if <[u8; 32]>::from(Sha256::digest(&bytes[..len])) != header.digest {
+                            return Err(CHANGED.into());
+                        }
+                    }
+                    Ok((entry.path.clone(), <[u8; 32]>::from(Sha256::digest(bytes))))
+                })
+                .collect();
+            let Ok(digests) = digests else {
+                inventory.skipped.push((label.to_owned(), INVALID));
+                continue;
+            };
+            slugs.insert(slug.clone());
             inventory.packages.push(Package {
                 slug,
                 scripts: tree.scripts,
                 fingerprint: tree.fingerprint(),
                 directory,
-                markdown: header.ok_or("Missing Hermes skill metadata.")?.digest,
+                digests,
             });
         }
     }
@@ -284,7 +314,7 @@ fn header(path: &Path) -> Result<Option<Header>, String> {
     }))
 }
 
-// The preview examines names and file metadata. Only SKILL.md is opened for package metadata.
+// Check names, file types and package limits before opening the package contents.
 fn inspect_tree(root: &Path, entries: &mut usize) -> Result<Tree, &'static str> {
     let mut pending = vec![(root.to_path_buf(), String::new())];
     let mut seen = HashSet::new();
@@ -378,4 +408,43 @@ fn has_code(path: &str) -> bool {
                     | "jar"
             )
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_changed_asset_with_unchanged_size_and_modified_time() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().canonicalize().unwrap();
+        let package = root.join("skills/notes");
+        fs::create_dir_all(&package).unwrap();
+        fs::write(
+            package.join("SKILL.md"),
+            "---\nname: Notes\ndescription: Example notes\n---\nExample.",
+        )
+        .unwrap();
+        let asset = package.join("notes.txt");
+        fs::write(&asset, "old notes").unwrap();
+        let inventory = read(&root.join("skills")).unwrap();
+        assert_eq!(inventory.packages.len(), 1);
+        let original = fs::metadata(&asset).unwrap();
+        let mut edit = fs::OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(&asset)
+            .unwrap();
+        edit.write_all(b"new notes").unwrap();
+        edit.set_times(std::fs::FileTimes::new().set_modified(original.modified().unwrap()))
+            .unwrap();
+        drop(edit);
+        let changed = fs::metadata(&asset).unwrap();
+        assert_eq!(changed.len(), original.len());
+        assert_eq!(changed.modified().unwrap(), original.modified().unwrap());
+        let target = root.join("reviewed");
+        let result = inventory.packages[0].copy(&root, &target, &mut ExtractionBudget::default());
+        assert!(result.unwrap_err().contains("changed after preview"));
+        assert!(!target.join("notes/notes.txt").exists());
+    }
 }
