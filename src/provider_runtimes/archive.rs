@@ -1,0 +1,351 @@
+use super::{CatalogEntry, TIMEOUT, metadata_if_exists, real_entry, stable_version};
+use sha2::{Digest, Sha256};
+use std::fs::{self, File, OpenOptions};
+use std::io::{ErrorKind, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+use url::Url;
+
+const NAME: &str = "codex-package-x86_64-pc-windows-msvc.tar.gz";
+pub(super) const TARGET: &str = "win32-x64";
+const TRANSFER_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+const READ_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_REDIRECTS: usize = 3;
+
+pub(super) fn pinned_url(entry: &CatalogEntry) -> Result<Url, String> {
+    let invalid = "The pinned Codex archive is invalid.";
+    let version = stable_version(&entry.version).map_err(|_| invalid)?;
+    let expected =
+        format!("https://github.com/openai/codex/releases/download/rust-v{version}/{NAME}");
+    if !entry.valid() || entry.archive_digest.algorithm != "sha256" || entry.url != expected {
+        return Err(invalid.into());
+    }
+    Url::parse(&entry.url).map_err(|_| invalid.into())
+}
+
+pub(super) fn github_asset(url: &Url) -> bool {
+    url.scheme() == "https"
+        && url.host_str() == Some("release-assets.githubusercontent.com")
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.fragment().is_none()
+}
+
+#[derive(Debug)]
+pub(super) enum Failure {
+    Cancelled,
+    Failed(String),
+}
+
+impl From<String> for Failure {
+    fn from(error: String) -> Self {
+        Self::Failed(error)
+    }
+}
+
+pub(super) fn check_cancel(cancel: &AtomicBool) -> Result<(), Failure> {
+    if cancel.load(Ordering::Acquire) {
+        return Err(Failure::Cancelled);
+    }
+    Ok(())
+}
+
+fn io_failure(error: std::io::Error) -> Failure {
+    Failure::Failed(format!("Could not store the Codex archive: {error}"))
+}
+
+fn directory(path: &Path) -> std::io::Result<()> {
+    match fs::create_dir(path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error),
+    }
+    let meta = fs::symlink_metadata(path)?;
+    if !meta.is_dir() || !real_entry(&meta) {
+        return Err(std::io::Error::other(
+            "runtime path is not a local directory",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) enum VerifiedArchive {
+    Cached,
+    Staged {
+        temp: tempfile::TempDir,
+        destination: PathBuf,
+    },
+}
+
+impl VerifiedArchive {
+    pub(super) fn commit(self, cancel: &AtomicBool) -> Result<(), Failure> {
+        if let Err(error) = check_cancel(cancel) {
+            self.discard()?;
+            return Err(error);
+        }
+        if let Self::Staged { temp, destination } = self {
+            let result = (|| {
+                if metadata_if_exists(&destination)
+                    .map_err(io_failure)?
+                    .is_some()
+                {
+                    return Err(Failure::Failed(
+                        "The Codex archive destination already exists.".into(),
+                    ));
+                }
+                fs::rename(temp.path(), destination).map_err(io_failure)
+            })();
+            if let Err(error) = result {
+                temp.close().map_err(io_failure)?;
+                return Err(error);
+            }
+            let _ = temp.keep();
+        }
+        Ok(())
+    }
+
+    pub(super) fn discard(self) -> Result<(), Failure> {
+        if let Self::Staged { temp, .. } = self {
+            temp.close().map_err(io_failure)?;
+        }
+        Ok(())
+    }
+}
+
+pub(super) struct Request {
+    pub(super) entry: CatalogEntry,
+    pub(super) url: Url,
+    pub(super) allow_redirect: fn(&Url) -> bool,
+    pub(super) timeouts: (Duration, Duration),
+}
+
+impl Request {
+    pub(super) fn pinned(entry: &CatalogEntry) -> Result<Self, String> {
+        Ok(Self {
+            entry: entry.clone(),
+            url: pinned_url(entry)?,
+            allow_redirect: github_asset,
+            timeouts: (TRANSFER_TIMEOUT, READ_TIMEOUT),
+        })
+    }
+
+    pub(super) fn receive(
+        self,
+        data: &Path,
+        cancel: &AtomicBool,
+        progress: impl FnMut(u64),
+    ) -> Result<VerifiedArchive, Failure> {
+        check_cancel(cancel)?;
+        stable_version(&self.entry.version).map_err(|error| Failure::Failed(error.into()))?;
+        let meta = fs::symlink_metadata(data).map_err(io_failure)?;
+        if !meta.is_dir() || !real_entry(&meta) {
+            return Err(Failure::Failed(
+                "OpenRust data path is not a local directory.".into(),
+            ));
+        }
+        let mut root = data.to_path_buf();
+        for segment in [".openrust", "provider-runtimes", "codex", TARGET] {
+            check_cancel(cancel)?;
+            root.push(segment);
+            directory(&root).map_err(io_failure)?;
+        }
+        let destination = root.join(&self.entry.version);
+        if let Some(meta) = metadata_if_exists(&destination).map_err(io_failure)? {
+            if !meta.is_dir() || !real_entry(&meta) {
+                return Err(Failure::Failed(
+                    "The Codex archive destination is not a local directory.".into(),
+                ));
+            }
+            let path = destination.join(NAME);
+            let meta = fs::symlink_metadata(&path).map_err(io_failure)?;
+            if !meta.is_file() || !real_entry(&meta) {
+                return Err(Failure::Failed(
+                    "The cached Codex archive is not a regular file.".into(),
+                ));
+            }
+            let mut existing = File::open(path).map_err(io_failure)?;
+            verify(
+                &mut existing,
+                None,
+                &self.entry,
+                cancel,
+                progress,
+                Instant::now() + TIMEOUT,
+            )?;
+            return Ok(VerifiedArchive::Cached);
+        }
+
+        let deadline = Instant::now() + self.timeouts.0;
+        let mut response = self.open(cancel, deadline)?;
+        if response
+            .headers()
+            .get_all("content-encoding")
+            .iter()
+            .any(|value| value != "identity")
+        {
+            return Err(Failure::Failed(
+                "The Codex archive response used an unexpected content encoding.".into(),
+            ));
+        }
+        if response
+            .body()
+            .content_length()
+            .is_some_and(|length| length != self.entry.download_bytes)
+        {
+            return Err(size_error());
+        }
+        check_cancel(cancel)?;
+        let temp = tempfile::Builder::new()
+            .prefix(".staging-")
+            .tempdir_in(&root)
+            .map_err(io_failure)?;
+        let result = (|| {
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(temp.path().join(NAME))
+                .map_err(io_failure)?;
+            verify(
+                &mut response.body_mut().as_reader(),
+                Some(&mut file),
+                &self.entry,
+                cancel,
+                progress,
+                deadline,
+            )?;
+            file.sync_all().map_err(io_failure)?;
+            Ok(())
+        })();
+        if let Err(error) = result {
+            temp.close().map_err(io_failure)?;
+            return Err(error);
+        }
+        Ok(VerifiedArchive::Staged { temp, destination })
+    }
+
+    fn open(
+        &self,
+        cancel: &AtomicBool,
+        deadline: Instant,
+    ) -> Result<ureq::http::Response<ureq::Body>, Failure> {
+        let mut url = self.url.clone();
+        for hop in 0..=MAX_REDIRECTS {
+            check_cancel(cancel)?;
+            let timeout = deadline.saturating_duration_since(Instant::now());
+            if timeout.is_zero() {
+                return Err(timed_out());
+            }
+            let agent: ureq::Agent = ureq::Agent::config_builder()
+                .timeout_global(Some(timeout))
+                .timeout_resolve(Some(self.timeouts.1))
+                .timeout_connect(Some(self.timeouts.1))
+                .timeout_recv_response(Some(self.timeouts.1))
+                .timeout_per_read(Some(self.timeouts.1))
+                .timeout_per_write(Some(self.timeouts.1))
+                .max_redirects(0)
+                .http_status_as_error(false)
+                .tls_config(
+                    ureq::tls::TlsConfig::builder()
+                        .provider(ureq::tls::TlsProvider::NativeTls)
+                        .build(),
+                )
+                .build()
+                .into();
+            let response = agent
+                .get(url.as_str())
+                .header(
+                    "User-Agent",
+                    concat!("OpenRust/", env!("CARGO_PKG_VERSION")),
+                )
+                .header("Accept-Encoding", "identity")
+                .call();
+            check_cancel(cancel)?;
+            let response = response.map_err(|error| match error {
+                ureq::Error::Timeout(_) => timed_out(),
+                _ => Failure::Failed("Could not reach the Codex archive server.".into()),
+            })?;
+            let status = response.status().as_u16();
+            match status {
+                200 => return Ok(response),
+                301 | 302 | 303 | 307 | 308 if hop < MAX_REDIRECTS => {
+                    url = response
+                        .headers()
+                        .get("location")
+                        .and_then(|location| location.to_str().ok())
+                        .and_then(|location| url.join(location).ok())
+                        .filter(self.allow_redirect)
+                        .ok_or_else(|| {
+                            Failure::Failed("The Codex archive redirect was not trusted.".into())
+                        })?;
+                }
+                _ => {
+                    return Err(Failure::Failed(format!(
+                        "The Codex archive server returned HTTP {status}."
+                    )));
+                }
+            }
+        }
+        unreachable!("the last HTTP response cannot redirect")
+    }
+}
+
+fn size_error() -> Failure {
+    Failure::Failed("The Codex archive did not match the pinned download size.".into())
+}
+
+fn timed_out() -> Failure {
+    Failure::Failed("The Codex archive download timed out.".into())
+}
+
+fn verify(
+    input: &mut impl Read,
+    mut output: Option<&mut File>,
+    entry: &CatalogEntry,
+    cancel: &AtomicBool,
+    mut progress: impl FnMut(u64),
+    deadline: Instant,
+) -> Result<(), Failure> {
+    let mut hash = Sha256::new();
+    let mut bytes = 0;
+    let mut buffer = [0; 64 * 1024];
+    loop {
+        check_cancel(cancel)?;
+        if Instant::now() >= deadline {
+            return Err(timed_out());
+        }
+        let read = input.read(&mut buffer);
+        check_cancel(cancel)?;
+        let count = read.map_err(|error| match ureq::Error::from(error) {
+            ureq::Error::Timeout(_) => timed_out(),
+            ureq::Error::Io(error)
+                if matches!(error.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock) =>
+            {
+                timed_out()
+            }
+            _ => Failure::Failed("Could not read the complete Codex archive.".into()),
+        })?;
+        if count == 0 {
+            break;
+        }
+        bytes += count as u64;
+        if bytes > entry.download_bytes {
+            return Err(size_error());
+        }
+        if let Some(file) = &mut output {
+            file.write_all(&buffer[..count]).map_err(io_failure)?;
+        }
+        hash.update(&buffer[..count]);
+        progress(bytes);
+    }
+    if bytes != entry.download_bytes {
+        return Err(size_error());
+    }
+    if !format!("{:x}", hash.finalize()).eq_ignore_ascii_case(&entry.archive_digest.hex) {
+        return Err(Failure::Failed(
+            "The Codex archive did not match the pinned SHA-256 digest.".into(),
+        ));
+    }
+    Ok(())
+}

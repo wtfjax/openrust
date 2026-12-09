@@ -1,12 +1,15 @@
-//! Read-only managed-runtime catalog and local storage measurement.
+//! Provider runtime catalog, local storage measurement and Codex archive caching.
+
+mod archive;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::fs::{self, Metadata};
 use std::io::ErrorKind;
-use std::path::Path;
-use std::sync::{Mutex, OnceLock};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 use url::Url;
 
@@ -119,12 +122,21 @@ fn target() -> Option<&'static str> {
 pub struct Runtimes {
     state: Mutex<State>,
     refresh: Mutex<()>,
+    finished: Condvar,
 }
 
 #[derive(Default)]
 struct State {
     revision: u64,
     codex: Option<CatalogEntry>,
+    transfer: Option<Transfer>,
+    cached_archive: Option<CatalogEntry>,
+    archive_error: Option<String>,
+}
+
+struct Transfer {
+    cancel: Arc<AtomicBool>,
+    percent: u64,
 }
 
 impl Runtimes {
@@ -138,6 +150,108 @@ impl Runtimes {
             return self.status();
         };
         self.check_at(target, CODEX_RELEASE, TIMEOUT, emit)
+    }
+
+    pub fn download(
+        self: &Arc<Self>,
+        input: &Value,
+        emit: impl Fn(Value) + Send + Sync + 'static,
+    ) -> Result<Value, String> {
+        supported_download(input, target())?;
+        let pinned = catalog()?;
+        let entry = pinned
+            .entries
+            .get(archive::TARGET)
+            .and_then(|providers| providers.get("codex"))
+            .ok_or("The catalog has no pinned Codex archive for Windows x64.")?;
+        let request = archive::Request::pinned(entry)?;
+        self.start_archive(crate::paths::root(), pinned, request, emit)
+    }
+
+    pub fn cancel(&self, input: &Value) -> Result<Value, String> {
+        supported_download(input, target())?;
+        Ok(self.cancel_archive(catalog()?))
+    }
+
+    fn cancel_archive(&self, pinned: &Catalog) -> Value {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(transfer) = &state.transfer {
+            let cancel = transfer.cancel.clone();
+            cancel.store(true, Ordering::Release);
+            state = self
+                .finished
+                .wait_while(state, |state| {
+                    state
+                        .transfer
+                        .as_ref()
+                        .is_some_and(|active| Arc::ptr_eq(&active.cancel, &cancel))
+                })
+                .unwrap_or_else(|e| e.into_inner());
+        }
+        snapshot(pinned, Some(archive::TARGET), &state)
+    }
+
+    fn start_archive(
+        self: &Arc<Self>,
+        root: PathBuf,
+        pinned: &'static Catalog,
+        request: archive::Request,
+        emit: impl Fn(Value) + Send + Sync + 'static,
+    ) -> Result<Value, String> {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.transfer.is_some() {
+            return Ok(snapshot(pinned, Some(archive::TARGET), &state));
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = cancel.clone();
+        let runtimes = self.clone();
+        let emit = Arc::new(emit);
+        let worker_emit = emit.clone();
+        std::thread::Builder::new()
+            .name("codex-archive".into())
+            .spawn(move || {
+                let entry = request.entry.clone();
+                let transferred = request.receive(&root, &worker_cancel, |bytes| {
+                    let mut state = runtimes.state.lock().unwrap_or_else(|e| e.into_inner());
+                    let percent = (bytes * 100 / entry.download_bytes).min(99);
+                    let Some(transfer) = &mut state.transfer else {
+                        return;
+                    };
+                    if percent > transfer.percent && !worker_cancel.load(Ordering::Acquire) {
+                        transfer.percent = percent;
+                        state.revision += 1;
+                        worker_emit(snapshot(pinned, Some(archive::TARGET), &state));
+                    }
+                });
+                let mut state = runtimes.state.lock().unwrap_or_else(|e| e.into_inner());
+                let result = transferred.and_then(|archive| {
+                    if worker_cancel.load(Ordering::Acquire) {
+                        archive.discard()?;
+                        Err(archive::Failure::Cancelled)
+                    } else {
+                        archive.commit(&worker_cancel)
+                    }
+                });
+                match result {
+                    Ok(()) => state.cached_archive = Some(entry),
+                    Err(archive::Failure::Cancelled) => {}
+                    Err(archive::Failure::Failed(message)) => {
+                        state.cached_archive = None;
+                        state.archive_error = Some(message);
+                    }
+                }
+                state.transfer = None;
+                state.revision += 1;
+                runtimes.finished.notify_all();
+                worker_emit(snapshot(pinned, Some(archive::TARGET), &state));
+            })
+            .map_err(|error| format!("Could not start the Codex archive download: {error}"))?;
+        state.archive_error = None;
+        state.transfer = Some(Transfer { cancel, percent: 0 });
+        state.revision += 1;
+        let view = snapshot(pinned, Some(archive::TARGET), &state);
+        emit(view.clone());
+        Ok(view)
     }
 
     fn check_at(
@@ -172,6 +286,14 @@ impl Runtimes {
     }
 }
 
+fn supported_download(input: &Value, target: Option<&str>) -> Result<(), String> {
+    if input.as_str() == Some("codex") && target == Some(archive::TARGET) {
+        Ok(())
+    } else {
+        Err("This OpenRust build only caches Codex archives on Windows x64.".into())
+    }
+}
+
 fn snapshot(pinned: &Catalog, target: Option<&str>, state: &State) -> Value {
     let mut entries = target
         .and_then(|id| pinned.entries.get(id))
@@ -181,6 +303,33 @@ fn snapshot(pinned: &Catalog, target: Option<&str>, state: &State) -> Value {
         entries.insert("codex".into(), codex.clone());
     }
     let status = |runtime: &str| {
+        if runtime == "codex" && target == Some(archive::TARGET) {
+            let (phase, progress, message) = if let Some(transfer) = &state.transfer {
+                (
+                    "downloading",
+                    Some(transfer.percent),
+                    "Downloading the pinned Codex archive.",
+                )
+            } else if let Some(error) = &state.archive_error {
+                ("download-error", None, error.as_str())
+            } else if state.cached_archive.is_some() {
+                (
+                    "not-downloaded",
+                    None,
+                    "The verified Codex archive was saved. Its runtime still needs installation.",
+                )
+            } else {
+                (
+                    "not-downloaded",
+                    None,
+                    "OpenRust can cache the pinned Codex archive. The runtime needs a separate installation.",
+                )
+            };
+            return json!({
+                "phase": phase, "availableVersion": null, "progress": progress,
+                "version": null, "message": message
+            });
+        }
         let message = if entries.contains_key(runtime) {
             "This OpenRust build does not install managed runtimes."
         } else {
@@ -203,6 +352,11 @@ fn snapshot(pinned: &Catalog, target: Option<&str>, state: &State) -> Value {
             "target": target,
             "refreshedProviders": if state.codex.is_some() { &["codex"][..] } else { &[][..] },
             "entries": entries,
+            "cachedArchive": state.cached_archive.as_ref().map(|entry| json!({
+                "provider": "codex",
+                "version": entry.version,
+                "downloadBytes": entry.download_bytes,
+            })),
         },
     })
 }
@@ -589,6 +743,7 @@ impl Meter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sha2::{Digest, Sha256};
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
     use std::path::PathBuf;
@@ -724,18 +879,256 @@ mod tests {
         }
     }
 
-    fn scratch() -> Scratch {
-        let path = std::env::temp_dir()
-            .canonicalize()
+    impl Scratch {
+        fn new() -> Self {
+            let path = std::env::temp_dir()
+                .canonicalize()
+                .unwrap()
+                .join(format!("openrust-runtime-{}", crate::store::new_id()));
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+
+        fn archive_root(&self) -> PathBuf {
+            self.0.join(".openrust/provider-runtimes/codex/win32-x64")
+        }
+    }
+
+    fn fixture_archive(url: &str, expected: &[u8]) -> archive::Request {
+        let mut entry = catalog().unwrap().entries[archive::TARGET]["codex"].clone();
+        entry.version = "1.0.0".into();
+        entry.archive_digest.hex = format!("{:x}", Sha256::digest(expected));
+        entry.download_bytes = expected.len() as u64;
+        archive::Request {
+            entry,
+            url: Url::parse(url).unwrap(),
+            allow_redirect: |_| false,
+            timeouts: (Duration::from_secs(5), Duration::from_millis(500)),
+        }
+    }
+
+    #[test]
+    fn permits_only_the_pinned_windows_codex_archive_and_github_asset_redirect() {
+        let mut entry = catalog().unwrap().entries[archive::TARGET]["codex"].clone();
+        assert!(archive::Request::pinned(&entry).is_ok());
+        assert!(supported_download(&json!("codex"), Some(archive::TARGET)).is_ok());
+        assert!(supported_download(&json!("codex"), Some("linux-x64")).is_err());
+        assert!(supported_download(&json!("claude"), Some(archive::TARGET)).is_err());
+        assert!(
+            supported_download(&json!({ "provider": "codex" }), Some(archive::TARGET)).is_err()
+        );
+        entry.url.push_str("?source=other");
+        assert!(archive::Request::pinned(&entry).is_err());
+        assert!(archive::github_asset(
+            &Url::parse("https://release-assets.githubusercontent.com/path?sig=fixture").unwrap()
+        ));
+        for bad in [
+            "http://release-assets.githubusercontent.com/path",
+            "https://release-assets.githubusercontent.com:8443/path",
+            "https://other@release-assets.githubusercontent.com/path",
+            "https://release-assets.githubusercontent.com.example.invalid/path",
+            "https://github.com/other/project/releases/download/tag/codex.tar.gz",
+        ] {
+            assert!(!archive::github_asset(&Url::parse(bad).unwrap()));
+        }
+    }
+
+    #[test]
+    fn promotes_verified_archive_without_reporting_installed_and_reuses_verified_cache() {
+        let scratch = Scratch::new();
+        let runtime = Arc::new(Runtimes::default());
+        let pinned = catalog().unwrap();
+        let data = "synthetic archive data";
+        let (url, server) = response(200, data.into(), Duration::ZERO);
+        let (send, events) = std::sync::mpsc::channel();
+        let begin = runtime
+            .start_archive(
+                scratch.0.clone(),
+                pinned,
+                fixture_archive(&url, data.as_bytes()),
+                move |event| {
+                    send.send(event).unwrap();
+                },
+            )
+            .unwrap();
+        assert_eq!(begin["providers"]["codex"]["phase"], "downloading");
+        let mut event = events.recv_timeout(TIMEOUT).unwrap();
+        assert_eq!(event, begin);
+        let done = loop {
+            let next = events.recv_timeout(TIMEOUT).unwrap();
+            assert_eq!(
+                next["revision"].as_u64().unwrap(),
+                event["revision"].as_u64().unwrap() + 1
+            );
+            if next["providers"]["codex"]["phase"] != "downloading" {
+                assert_eq!(event["providers"]["codex"]["progress"], 99);
+                break next;
+            }
+            event = next;
+        };
+        assert_eq!(done["providers"]["codex"]["phase"], "not-downloaded");
+        assert!(done["providers"]["codex"]["version"].is_null());
+        assert_eq!(done["catalog"]["cachedArchive"]["version"], "1.0.0");
+        server.join().unwrap();
+        let root = scratch.archive_root();
+        let version = root.join("1.0.0");
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        let archive = fs::read_dir(&version)
             .unwrap()
-            .join(format!("openrust-runtime-{}", crate::store::new_id()));
-        fs::create_dir(&path).unwrap();
-        Scratch(path)
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        assert_eq!(fs::read(&archive).unwrap(), data.as_bytes());
+
+        let request = || fixture_archive("http://127.0.0.1:1/unused", data.as_bytes());
+        let cancel = AtomicBool::new(false);
+        assert!(matches!(
+            request().receive(&scratch.0, &cancel, |_| {}),
+            Ok(archive::VerifiedArchive::Cached)
+        ));
+        fs::write(&archive, vec![0; data.len()]).unwrap();
+        assert!(
+            matches!(request().receive(&scratch.0, &cancel, |_| {}), Err(archive::Failure::Failed(message)) if message.contains("digest"))
+        );
+    }
+
+    #[test]
+    fn rejects_http_errors_bad_sizes_and_bad_digests_without_staging_leftovers() {
+        for (code, body, expected, error) in [
+            (404, "missing", "good", "HTTP 404"),
+            (302, "", "good", "redirect was not trusted"),
+            (200, "too long", "good", "pinned download size"),
+            (200, "evil", "good", "pinned SHA-256 digest"),
+        ] {
+            let scratch = Scratch::new();
+            let (url, server) = response(code, body.into(), Duration::ZERO);
+            let result = fixture_archive(&url, expected.as_bytes()).receive(
+                &scratch.0,
+                &AtomicBool::new(false),
+                |_| {},
+            );
+            server.join().unwrap();
+            assert!(
+                matches!(result, Err(archive::Failure::Failed(message)) if message.contains(error))
+            );
+            assert_eq!(fs::read_dir(scratch.archive_root()).unwrap().count(), 0);
+        }
+    }
+
+    fn stalled_archive() -> (String, thread::JoinHandle<()>) {
+        let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}/runtime", socket.local_addr().unwrap());
+        let worker = thread::spawn(move || {
+            let (mut stream, _) = socket.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            for header in BufReader::new(&stream).lines() {
+                if header.unwrap().is_empty() {
+                    break;
+                }
+            }
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\ngood")
+                .unwrap();
+            // Leave the body unfinished until the receiver closes its side.
+            let _ = std::io::Read::read(&mut stream, &mut [0u8; 1]);
+        });
+        (endpoint, worker)
+    }
+
+    #[test]
+    fn cancel_waits_for_partial_cleanup_and_duplicate_download_keeps_its_transfer() {
+        let scratch = Scratch::new();
+        let runtime = Arc::new(Runtimes::default());
+        let pinned = catalog().unwrap();
+        let (url, server) = stalled_archive();
+        let (send, events) = std::sync::mpsc::channel();
+        let mut request = fixture_archive(&url, b"gooddata");
+        request.timeouts.1 = Duration::from_secs(2);
+        runtime
+            .start_archive(scratch.0.clone(), pinned, request, move |event| {
+                send.send(event).unwrap();
+            })
+            .unwrap();
+        let begin = events.recv_timeout(TIMEOUT).unwrap();
+        let progress = loop {
+            let event = events.recv_timeout(TIMEOUT).unwrap();
+            assert_eq!(event["providers"]["codex"]["phase"], "downloading");
+            if event["providers"]["codex"]["progress"] == 50 {
+                break event;
+            }
+        };
+        assert_eq!(fs::read_dir(scratch.archive_root()).unwrap().count(), 1);
+        let duplicate = runtime
+            .start_archive(
+                scratch.0.clone(),
+                pinned,
+                fixture_archive(&url, b"gooddata"),
+                |_| panic!("duplicate download started"),
+            )
+            .unwrap();
+        assert_eq!(duplicate, progress);
+        let done = runtime.cancel_archive(pinned);
+        assert_eq!(done, events.recv_timeout(TIMEOUT).unwrap());
+        assert_ne!(done["revision"], begin["revision"]);
+        assert_eq!(done["providers"]["codex"]["phase"], "not-downloaded");
+        assert!(done["catalog"]["cachedArchive"].is_null());
+        assert_eq!(fs::read_dir(scratch.archive_root()).unwrap().count(), 0);
+        assert_eq!(runtime.cancel_archive(pinned), done);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn stalled_body_reports_timeout_and_removes_partial_file() {
+        let scratch = Scratch::new();
+        let (url, server) = stalled_archive();
+        let result =
+            fixture_archive(&url, b"gooddata").receive(&scratch.0, &AtomicBool::new(false), |_| {});
+        server.join().unwrap();
+        assert!(
+            matches!(result, Err(archive::Failure::Failed(message)) if message.contains("timed out"))
+        );
+        assert_eq!(fs::read_dir(scratch.archive_root()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn follows_approved_redirect_but_cancels_before_final_promotion() {
+        let data = "synthetic archive";
+        let (asset_url, asset) = response(200, data.into(), Duration::ZERO);
+        let redirect = TcpListener::bind("127.0.0.1:0").unwrap();
+        let entry = format!("http://{}/redirect", redirect.local_addr().unwrap());
+        let server = thread::spawn(move || {
+            let (mut stream, _) = redirect.accept().unwrap();
+            stream.set_read_timeout(Some(TIMEOUT)).unwrap();
+            for header in BufReader::new(&stream).lines() {
+                if header.unwrap().is_empty() {
+                    break;
+                }
+            }
+            write!(stream, "HTTP/1.1 302 Found\r\nLocation: {asset_url}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+        });
+        let scratch = Scratch::new();
+        let mut request = fixture_archive(&entry, data.as_bytes());
+        request.allow_redirect =
+            |url| url.scheme() == "http" && url.host_str() == Some("127.0.0.1");
+        let cancel = AtomicBool::new(false);
+        let verified = request.receive(&scratch.0, &cancel, |_| {}).unwrap();
+        assert_eq!(fs::read_dir(scratch.archive_root()).unwrap().count(), 1);
+        cancel.store(true, Ordering::Release);
+        assert!(matches!(
+            verified.commit(&cancel),
+            Err(archive::Failure::Cancelled)
+        ));
+        assert_eq!(fs::read_dir(scratch.archive_root()).unwrap().count(), 0);
+        server.join().unwrap();
+        asset.join().unwrap();
     }
 
     #[test]
     fn measures_only_regular_files_in_local_removable_versions() {
-        let scratch = scratch();
+        let scratch = Scratch::new();
         let base = scratch
             .0
             .join(".openrust/provider-runtimes/codex/win32-x64");
@@ -771,7 +1164,7 @@ mod tests {
 
     #[test]
     fn removable_runtimes_counts_stale_versions_once_and_keeps_local_downloads_in_use() {
-        let scratch = scratch();
+        let scratch = Scratch::new();
         let root = scratch.0.join(".openrust/provider-runtimes");
         let entries = &catalog().unwrap().entries["win32-x64"];
         for (runtime, target, version, bytes) in [
@@ -833,7 +1226,7 @@ mod tests {
 
     #[test]
     fn removable_runtimes_rejects_an_unexpected_runtime_root() {
-        let scratch = scratch();
+        let scratch = Scratch::new();
         let root = scratch.0.join(".openrust/provider-runtimes");
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("codex"), b"not a directory").unwrap();

@@ -64,21 +64,26 @@ pub fn handle(
         "app:choose-external-link-app" => Ok(crate::external_links::choose(b)),
         // coverage-partial: app:set-provider-on — preferência local para provedores nativos, sem inicialização de clientes gerenciados.
         "app:set-provider-on" => crate::provider_use::set_local(b, p, server),
-        // coverage-partial: provider-runtimes:get-status — catálogo fixado e estado consultivo, sem runtimes gerenciados.
+        // coverage-partial: provider-runtimes:get-status — catálogo e estado do arquivo do Codex, sem instalação.
         "provider-runtimes:get-status" => b.provider_runtimes.status(),
         // coverage-partial: provider-runtimes:measure-download — mede versões removíveis no armazenamento local do OpenRust.
         "provider-runtimes:measure-download" => crate::provider_runtimes::measure(b, p),
         // coverage-partial: provider-runtimes:check-for-updates — confere apenas os metadados do Codex.
-        // coverage-partial: provider-runtimes:event — publica atualizações do catálogo, sem transferências.
+        // coverage-partial: provider-runtimes:event — publica mudanças do catálogo e transferências do Codex.
         "provider-runtimes:check-for-updates" => b
             .provider_runtimes
             .check(|snapshot| b.ob.emit_channel("provider-runtimes:event", snapshot)),
-        // coverage-partial: provider-runtimes:download — operação indisponível, sem simulação pelo renderer.
-        // coverage-partial: provider-runtimes:cancel — operação indisponível, sem simulação pelo renderer.
+        // coverage-partial: provider-runtimes:download — guarda o arquivo verificado do Codex no Windows x64.
+        "provider-runtimes:download" => {
+            let ob = b.ob.clone();
+            b.provider_runtimes.download(p, move |snapshot| {
+                ob.emit_channel("provider-runtimes:event", snapshot)
+            })
+        }
+        // coverage-partial: provider-runtimes:cancel — cancela e limpa a transferência do Codex no Windows x64.
+        "provider-runtimes:cancel" => b.provider_runtimes.cancel(p),
         // coverage-partial: provider-runtimes:remove-download — operação indisponível, sem simulação pelo renderer.
-        "provider-runtimes:download"
-        | "provider-runtimes:cancel"
-        | "provider-runtimes:remove-download" => {
+        "provider-runtimes:remove-download" => {
             Err("This OpenRust build does not manage provider runtime installations.".into())
         }
         "agent:get-status" => Ok(crate::provider_admin::status(&b.store, &b.detected)),
