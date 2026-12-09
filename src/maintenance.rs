@@ -1,6 +1,10 @@
 //! Local backup and privacy-filtered diagnostics from Settings.
 
-use crate::{attachments::Stored, ipc::Backend, ob::Ob};
+use crate::{
+    attachments::{self, Stored},
+    ipc::Backend,
+    ob::Ob,
+};
 use chrono::Utc;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -341,7 +345,7 @@ fn write_backup(
     path: &Path,
     root: &Path,
     manifest: &Value,
-    attachments: &[(i64, i64, Stored)],
+    message_files: &[(i64, i64, Stored)],
 ) -> io::Result<()> {
     write_atomic(path, |file| {
         let mut zip = ZipWriter::new(file);
@@ -350,28 +354,53 @@ fn write_backup(
             .unix_permissions(0o600);
         zip.start_file(format!("{BACKUP_ROOT}/openbot-data.json"), options)?;
         write_json(&mut zip, manifest)?;
-        if !attachments.is_empty() {
-            let expected = fs::canonicalize(root)?.join("Shared").join("Transfers");
-            // A redirected transfer root must not let the backup read unrelated trees.
-            match fs::canonicalize(&expected) {
-                Ok(transfers) if transfers == expected => {
-                    for (index, queue, attachment) in attachments {
-                        let Some(source) = managed_file(&transfers, attachment)? else {
-                            continue;
-                        };
-                        let id = archive_segment(&attachment.id);
-                        let name = archive_segment(&attachment.name);
-                        zip.start_file(
-                            format!("{BACKUP_ROOT}/attachments/{index}-q{queue}/{id}-{name}"),
-                            options.large_file(attachment.size >= u64::from(u32::MAX)),
-                        )?;
-                        copy_attachment(source, &mut zip, attachment)?;
-                    }
+        // A redirected transfer root must not let the backup read unrelated trees.
+        let transfers = root.canonicalize().and_then(|root| {
+            let expected = root.join("Shared").join("Transfers");
+            expected
+                .canonicalize()
+                .map(|path| (path == expected).then_some(path))
+        });
+        match transfers {
+            Ok(Some(transfers)) => {
+                for (index, queue, attachment) in message_files {
+                    let Some(source) = managed_file(&transfers, attachment)? else {
+                        continue;
+                    };
+                    let id = archive_segment(&attachment.id);
+                    let name = archive_segment(&attachment.name);
+                    zip.start_file(
+                        format!("{BACKUP_ROOT}/attachments/{index}-q{queue}/{id}-{name}"),
+                        options.large_file(attachment.size >= u64::from(u32::MAX)),
+                    )?;
+                    copy_attachment(source, &mut zip, attachment)?;
                 }
-                Ok(_) => {}
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error),
+                for asset in attachments::generated_for_backup(&transfers)? {
+                    // Upstream omits missing or corrupt generated files before starting an entry.
+                    match attachments::copy_verified(&asset, &mut io::sink()) {
+                        Ok(()) => {}
+                        Err(error)
+                            if matches!(
+                                error.kind(),
+                                io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+                            ) =>
+                        {
+                            continue;
+                        }
+                        Err(error) => return Err(error),
+                    }
+                    let name = archive_segment(&asset.name);
+                    zip.start_file(
+                        format!("{BACKUP_ROOT}/attachments/generated/{}-{name}", asset.id),
+                        options,
+                    )?;
+                    // A change during the second read discards the entire temporary ZIP.
+                    attachments::copy_verified(&asset, &mut zip)?;
+                }
             }
+            Ok(None) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
         }
         zip.finish()?;
         Ok(())
@@ -413,6 +442,82 @@ mod tests {
             size: bytes.len() as u64,
             mime_type: "text/plain".into(),
             sha256: format!("{:x}", Sha256::digest(bytes)),
+        }
+    }
+
+    fn generated(transfers: &Path, name: &str, bytes: &[u8], mime: &str, size: u64) -> Stored {
+        let id = uuid::Uuid::new_v4().to_string();
+        let directory = transfers.join("generated").join(&id);
+        fs::create_dir_all(&directory).unwrap();
+        let attachment = stored(&id, directory.join(name), bytes);
+        write_json(
+            File::create(directory.join(".openbot-transfer.json")).unwrap(),
+            &json!({
+                "version": 2, "kind": "generated-attachment", "generatedAttachmentId": id,
+                "attachments": [{
+                    "id": id, "name": name, "relativePath": name, "mimeType": mime,
+                    "size": size, "sha256": attachment.sha256,
+                }]
+            }),
+        )
+        .unwrap();
+        attachment
+    }
+
+    #[test]
+    fn backup_includes_only_valid_kept_media_under_the_v4_generated_path() {
+        let fixture = Fixture::new();
+        let transfers = fixture.0.join("Shared").join("Transfers");
+        let image = generated(&transfers, "imagem!.png", b"fixture image", "image/png", 13);
+        let audio = generated(&transfers, "audio.wav", b"fixture audio", "audio/wav", 13);
+        let corrupt = generated(&transfers, "changed.png", b"original", "image/png", 8);
+        fs::write(corrupt.path, b"modified").unwrap();
+        generated(
+            &transfers,
+            "large.mp4",
+            b"x",
+            "video/mp4",
+            crate::workspace_files::FILE_BYTES + 1,
+        );
+        generated(
+            &transfers,
+            "credentials.json",
+            b"PRIVATE",
+            "application/json",
+            7,
+        );
+        let loose = transfers
+            .join("generated")
+            .join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir(&loose).unwrap();
+        fs::write(loose.join("unregistered.png"), b"PRIVATE").unwrap();
+        fs::write(transfers.join("local.openbot-workflow.json"), b"PRIVATE").unwrap();
+
+        let candidates =
+            attachments::generated_for_backup(&transfers.canonicalize().unwrap()).unwrap();
+        assert_eq!(candidates.len(), 3);
+        let path = fixture.0.join("backup.zip");
+        let manifest = json!({"schemaVersion": 4, "scope": {"includes": ["attachments"]}});
+        write_backup(&path, &fixture.0, &manifest, &[]).unwrap();
+        let mut zip = zip::ZipArchive::new(File::open(path).unwrap()).unwrap();
+        let archived_manifest: Value =
+            serde_json::from_reader(zip.by_name("OpenBot Backup/openbot-data.json").unwrap())
+                .unwrap();
+        assert_eq!(archived_manifest, manifest);
+        assert_eq!(zip.len(), 3);
+        for (attachment, name, expected) in [
+            (image, "imagem-.png", b"fixture image"),
+            (audio, "audio.wav", b"fixture audio"),
+        ] {
+            let mut contents = Vec::new();
+            zip.by_name(&format!(
+                "OpenBot Backup/attachments/generated/{}-{name}",
+                attachment.id
+            ))
+            .unwrap()
+            .read_to_end(&mut contents)
+            .unwrap();
+            assert_eq!(&contents, expected);
         }
     }
 

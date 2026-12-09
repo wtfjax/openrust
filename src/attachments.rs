@@ -487,18 +487,46 @@ fn stored_workflow_asset(root: &Path, id: &str) -> Option<Stored> {
         return None;
     }
     let path = owned_file(root, id, name)?;
+    let size = file["size"].as_u64()?;
+    if size > FILE_BYTES {
+        return None;
+    }
     Some(Stored {
         id: id.to_owned(),
         name: name.to_owned(),
         mime_type: mime.to_owned(),
         path,
-        size: file["size"].as_u64()?,
+        size,
         sha256: file["sha256"].as_str()?.to_owned(),
     })
 }
 
 pub(crate) fn workflow_asset(id: &str) -> Option<Stored> {
     stored_workflow_asset(&generated_root(), id)
+}
+
+/// The backup receives a canonical transfer root and only enumerates committed media under it.
+pub(crate) fn generated_for_backup(transfers: &Path) -> io::Result<Vec<Stored>> {
+    let expected = transfers.join("generated");
+    match expected.canonicalize() {
+        Ok(root) if root == expected => {}
+        Ok(_) => return Ok(Vec::new()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    }
+
+    let mut assets = Vec::new();
+    for entry in fs::read_dir(&expected)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir()
+            && let Some(id) = entry.file_name().to_str()
+            && let Some(asset) = stored_workflow_asset(&expected, id)
+        {
+            assets.push(asset);
+        }
+    }
+    assets.sort_unstable_by(|a, b| a.id.cmp(&b.id));
+    Ok(assets)
 }
 
 /// The drafts a message takes, checked before anything is queued.
