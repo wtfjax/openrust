@@ -4,6 +4,8 @@
 // coverage-partial: provider-admin:clear-api-key — remove a credencial do OpenRust; a conta global da CLI permanece intacta.
 // coverage-partial: provider-admin:host-default-provider — consulta do servidor local; falta a administração de servidores remotos.
 // coverage-partial: provider-admin:set-host-default-provider — preferência do servidor local; falta a administração de servidores remotos.
+// coverage-partial: provider-admin:provider-use — consulta quais provedores estão desligados no servidor local.
+// coverage-partial: provider-admin:set-provider-use — altera o uso de provedores nativos do servidor local.
 // coverage-partial: app:set-provider-api-key — usa o mesmo armazenamento local de chaves do servidor.
 // coverage-partial: app:clear-provider-api-key — remove a credencial do OpenRust; a conta global da CLI permanece intacta.
 
@@ -33,6 +35,8 @@ const PROVIDERS: &[&str] = &[
 ];
 const KEY_REQUIRED: &str = "A provider key is required.";
 const UNREADABLE: &str = "The provider credential file is unreadable.";
+const LOCAL_DEFAULT_ONLY: &str = "The default provider is only available on the local server.";
+const LOCAL_USE_ONLY: &str = "Provider use is only available on the local server.";
 
 fn provider_id(value: &Value) -> Result<&str, String> {
     value
@@ -248,9 +252,9 @@ fn refresh(b: &Backend, p: &Value) -> Result<Value, String> {
     Ok(status)
 }
 
-fn require_local_host(scope: &Value) -> Result<(), String> {
+fn require_local_host(scope: &Value, error: &str) -> Result<(), String> {
     if scope["serverId"].as_str() != Some(crate::ob::LOCAL_SERVER) {
-        return Err("The default provider is only available on the local server.".into());
+        return Err(error.into());
     }
     Ok(())
 }
@@ -261,6 +265,18 @@ fn default_provider_snapshot(state: Value) -> Value {
         .get("preferredModel")
         .filter(|model| provider.is_some() && crate::model_visibility::is_model_id(model));
     json!({ "preferredProvider": provider, "preferredModel": model })
+}
+
+fn off_provider_ids(status: Value) -> Value {
+    Value::Array(
+        status["providers"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|provider| provider["off"] == true)
+            .map(|provider| provider["id"].clone())
+            .collect(),
+    )
 }
 
 pub fn handle(
@@ -285,11 +301,20 @@ pub fn handle(
         Ok(())
     };
     let result = match channel {
-        "provider-admin:host-default-provider" => require_local_host(scope)
+        "provider-admin:host-default-provider" => require_local_host(scope, LOCAL_DEFAULT_ONLY)
             .map(|()| default_provider_snapshot(crate::prefs::setup_state(&b.store))),
-        "provider-admin:set-host-default-provider" => require_local_host(scope).and_then(|()| {
-            crate::prefs::save_setup(b, &scope["payload"]).map(default_provider_snapshot)
-        }),
+        "provider-admin:set-host-default-provider" => require_local_host(scope, LOCAL_DEFAULT_ONLY)
+            .and_then(|()| {
+                crate::prefs::save_setup(b, &scope["payload"]).map(default_provider_snapshot)
+            }),
+        "provider-admin:provider-use" => require_local_host(scope, LOCAL_USE_ONLY)
+            .map(|()| off_provider_ids(crate::status::status(&b.store, &b.detected))),
+        "provider-admin:set-provider-use" => {
+            require_local_host(scope, LOCAL_USE_ONLY).and_then(|()| {
+                crate::provider_use::set_local(b, &scope["payload"], scope.get("serverId"))
+                    .map(off_provider_ids)
+            })
+        }
         "app:refresh-agent-providers" => refresh(b, p),
         "app:choose-installed-cli" => local().and_then(|()| crate::installed_cli::choose(b, p)),
         "provider-admin:get-api-key-state" | "app:get-provider-api-key-state" => provider_id(p)
