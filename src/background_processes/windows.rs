@@ -305,21 +305,22 @@ impl Drop for Tracking {
     }
 }
 
-pub(crate) fn spawn(mut command: Command, agent: &str) -> io::Result<(Child, Tracking)> {
-    let tracking = Tracking {
-        job: Some(Arc::new(Job::new()?)),
-        agent: agent.to_owned(),
+pub(crate) fn spawn(mut command: Command, agent: &str) -> io::Result<(Child, Option<Tracking>)> {
+    let Ok(job) = Job::new() else {
+        return command.spawn().map(|child| (child, None));
     };
     // Provider commands already run without a console. Suspend their first thread so a shim
     // cannot start a subprocess before the runtime has assigned the root to its private job.
     let mut child = command
         .creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED)
         .spawn()?;
-    if let Err(error) = tracking
-        .job()
-        .attach(&child)
-        .and_then(|()| resume(child.id()))
-    {
+    // Some parent jobs prevent adding another job. The provider still runs
+    // with its existing process-tree cancellation in that environment.
+    let tracking = job.attach(&child).ok().map(|()| Tracking {
+        job: Some(Arc::new(job)),
+        agent: agent.to_owned(),
+    });
+    if let Err(error) = resume(child.id()) {
         let _ = child.kill();
         let _ = child.wait();
         return Err(error);
@@ -569,6 +570,7 @@ mod tests {
         let unrelated_port: u16 = notice(&mut untracked.0).parse().unwrap();
         let root_command = crate::proc::piped(fixture("root"));
         let (mut root, tracking) = spawn(root_command, OWNER).unwrap();
+        let tracking = tracking.expect("the fixture provider must be tracked");
         let cleanup = FixtureJob(tracking.job().clone());
         let output = notice(&mut root);
         let (pid, port) = output.split_once(':').unwrap();

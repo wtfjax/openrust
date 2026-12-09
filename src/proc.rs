@@ -154,10 +154,7 @@ impl AgentProcess {
     ) -> std::io::Result<Self> {
         #[cfg(windows)]
         let (child, tracking) = match owner {
-            Some(agent) => {
-                let (child, tracking) = crate::background_processes::spawn(command, agent)?;
-                (child, Some(tracking))
-            }
+            Some(agent) => crate::background_processes::spawn(command, agent)?,
             None => (command.spawn()?, None),
         };
         #[cfg(not(windows))]
