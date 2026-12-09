@@ -3,7 +3,7 @@
 Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 (`packages/contracts/src/ipc-endpoints.ts`) que o backend em Rust responde. A contagem é estática e exclui os canais marcados como parciais no código.
 
-**436 de 1004 canais (43%).**
+**443 de 1004 canais (44%).**
 
 | Área | Em Rust | Faltam |
 |---|---:|---:|
@@ -20,18 +20,18 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 | `host-admin` | 38 | 16 |
 | `near-wallet` | 1 | 15 |
 | `github-connector` | 1 | 14 |
-| `browser` | 25 | 14 |
 | `agent-dock` | 1 | 12 |
-| `dynamic-island` | 4 | 11 |
+| `browser` | 27 | 12 |
 | `onepassword-connector` | 1 | 11 |
 | `password-managers` | 1 | 10 |
 | `hosted-servers` | 1 | 9 |
-| `agent-import` | 0 | 9 |
 | `billing` | 0 | 8 |
 | `update` | 4 | 8 |
 | `crm` | 2 | 8 |
+| `agent-import` | 1 | 8 |
 | `instance-transfer` | 0 | 8 |
 | `provider-runtimes` | 0 | 7 |
+| `dynamic-island` | 8 | 7 |
 | `computer-use` | 0 | 7 |
 | `remote-desktop` | 1 | 7 |
 | `acp-registry` | 0 | 6 |
@@ -207,10 +207,10 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `provider-admin:cancel-relay-sign-in`
 - `provider-admin:set-api-key` · parcial: credencial local para Claude, Codex e Antigravity; instalação de CLI e login gerenciado ainda faltam.
 - `provider-admin:clear-api-key` · parcial: remove a credencial do OpenRust; a conta global da CLI permanece intacta.
-- `provider-admin:get-runtimes`
+- `provider-admin:get-runtimes` · parcial: consulta de runtimes apenas no servidor local.
 - `provider-admin:download-runtime`
 - `provider-admin:cancel-runtime`
-- `provider-admin:check-runtime-updates`
+- `provider-admin:check-runtime-updates` · parcial: no servidor local, confere apenas os metadados do Codex.
 - `provider-admin:save-custom-provider` · parcial: endpoint HTTP local; administração remota e configuração gerenciada de CLI ainda faltam.
 - `provider-admin:update-custom-provider` · parcial: endpoint HTTP local; administração remota e migração automática de agentes ainda faltam.
 - `provider-admin:delete-custom-provider` · parcial: remoção local de endpoint sem uso; administração remota e migração automática ainda faltam.
@@ -473,23 +473,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `github-connector:host-open-verification`
 - `github-connector:host-open-install`
 
-### browser
-
-- `browser:take-control`
-- `browser:release-control`
-- `browser:answer-permission`
-- `browser:teach-start`
-- `browser:teach-stop`
-- `browser:start-live-view`
-- `browser:stop-live-view`
-- `browser:live-view-event`
-- `browser:picture-in-picture-open` · parcial: janela flutuante para a aba WebView2 local; transmissão remota pendente
-- `browser:local-sign-in-open`
-- `browser:local-sign-in-finish`
-- `browser:http-sign-in-answer`
-- `browser:element-notes-change`
-- `browser:element-notes-take`
-
 ### agent-dock
 
 - `agent-dock:get-presentation`
@@ -505,19 +488,20 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `agent-dock:drag`
 - `agent-dock:moved`
 
-### dynamic-island
+### browser
 
-- `dynamic-island:publish-presentation`
-- `dynamic-island:get-presentation`
-- `dynamic-island:presentation`
-- `dynamic-island:geometry`
-- `dynamic-island:perform-action`
-- `dynamic-island:perform-haptic`
-- `dynamic-island:action`
-- `dynamic-island:open-browser-takeover`
-- `dynamic-island:set-interactive`
-- `dynamic-island:set-input-region`
-- `dynamic-island:set-xwayland`
+- `browser:take-control`
+- `browser:release-control`
+- `browser:answer-permission`
+- `browser:teach-start`
+- `browser:teach-stop`
+- `browser:start-live-view`
+- `browser:stop-live-view`
+- `browser:live-view-event`
+- `browser:picture-in-picture-open` · parcial: janela flutuante para a aba WebView2 local; transmissão remota pendente
+- `browser:local-sign-in-open`
+- `browser:local-sign-in-finish`
+- `browser:http-sign-in-answer`
 
 ### onepassword-connector
 
@@ -558,18 +542,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `hosted-servers:restart`
 - `hosted-servers:create-server-claim`
 
-### agent-import
-
-- `agent-import:choose` · parcial: prévia e validação de ZIP local, sem upload remoto.
-- `agent-import:apply` · parcial: ZIP local; habilidades ficam em arquivo, rotinas ficam pausadas e servidores remotos seguem pendentes.
-- `agent-import:discard` · parcial: encerra a prévia local, sem sessão de upload remoto.
-- `agent-import:read-skill`
-- `agent-import:save-skill`
-- `agent-import:read-hermes`
-- `agent-import:choose-hermes`
-- `agent-import:apply-hermes`
-- `agent-import:discard-hermes`
-
 ### billing
 
 - `billing:get-state`
@@ -603,6 +575,17 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `crm:source-disconnect`
 - `crm:source-sync`
 
+### agent-import
+
+- `agent-import:choose` · parcial: prévia e validação de ZIP local, sem upload remoto.
+- `agent-import:apply` · parcial: ZIP local; habilidades ficam em arquivo, rotinas ficam pausadas e servidores remotos seguem pendentes.
+- `agent-import:discard` · parcial: encerra a prévia local, sem sessão de upload remoto.
+- `agent-import:read-skill`
+- `agent-import:save-skill`
+- `agent-import:read-hermes` · parcial: prévia local, sem leitura por servidor remoto.
+- `agent-import:apply-hermes`
+- `agent-import:discard-hermes` · parcial: encerra o token da prévia local.
+
 ### instance-transfer
 
 - `instance-transfer:summary`
@@ -623,6 +606,16 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `provider-runtimes:remove-download` · parcial: operação indisponível, sem simulação pelo renderer.
 - `provider-runtimes:check-for-updates` · parcial: confere apenas os metadados do Codex.
 - `provider-runtimes:event` · parcial: publica mudanças do catálogo e transferências do Codex.
+
+### dynamic-island
+
+- `dynamic-island:geometry`
+- `dynamic-island:perform-action`
+- `dynamic-island:perform-haptic`
+- `dynamic-island:action`
+- `dynamic-island:open-browser-takeover`
+- `dynamic-island:set-input-region`
+- `dynamic-island:set-xwayland`
 
 ### computer-use
 
