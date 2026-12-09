@@ -6,7 +6,11 @@ use std::time::Duration;
 
 const MESSAGE_LIMIT: usize = 2_000;
 
-pub(super) fn chunks(mut text: &str) -> impl Iterator<Item = &str> {
+pub(super) fn chunks(text: &str) -> impl Iterator<Item = &str> {
+    chunks_with_limit(text, MESSAGE_LIMIT)
+}
+
+pub(super) fn chunks_with_limit(mut text: &str, limit: usize) -> impl Iterator<Item = &str> {
     std::iter::from_fn(move || {
         if text.is_empty() {
             return None;
@@ -16,12 +20,12 @@ pub(super) fn chunks(mut text: &str) -> impl Iterator<Item = &str> {
         let mut line = None;
         for (index, ch) in text.char_indices() {
             units += ch.len_utf16();
-            if units > MESSAGE_LIMIT {
+            if units > limit {
                 let (chunk, rest) = text.split_at(line.or(word).unwrap_or(index));
                 text = rest;
                 return Some(chunk);
             }
-            if units >= MESSAGE_LIMIT / 2 {
+            if units >= limit / 2 {
                 if ch == '\n' {
                     line = Some(index + 1);
                 } else if ch.is_whitespace() {

@@ -9,8 +9,9 @@ pub(crate) mod results;
 mod telegram;
 
 pub(crate) use inbound::Mention;
-pub(crate) use replies::{DISCORD_KIND, delivery_cancelled, receive, stopped, turn_ended};
+pub(crate) use replies::{DISCORD_KIND, receive, stopped, turn_ended};
 pub(crate) use telegram::KIND as TELEGRAM_KIND;
+pub(crate) use telegram::turn_ended as telegram_turn_ended;
 
 use crate::store::{Store, now_ms};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -107,6 +108,15 @@ CREATE TABLE IF NOT EXISTS messaging_telegram_orchestrator (
     singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
     agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS messaging_telegram_updates (
+    sequence INTEGER PRIMARY KEY,
+    chat_id TEXT NOT NULL REFERENCES messaging_telegram_chats(workspace_id),
+    bot_id TEXT NOT NULL,
+    update_id INTEGER NOT NULL,
+    UNIQUE (chat_id, bot_id, update_id)
+);
+CREATE INDEX IF NOT EXISTS messaging_telegram_updates_recent
+    ON messaging_telegram_updates(chat_id, bot_id, sequence);
 CREATE TABLE IF NOT EXISTS messaging_telegram_messages (
     chat_id TEXT NOT NULL REFERENCES messaging_telegram_chats(workspace_id),
     bot_id TEXT NOT NULL,
@@ -117,6 +127,19 @@ CREATE TABLE IF NOT EXISTS messaging_telegram_messages (
 );
 CREATE INDEX IF NOT EXISTS messaging_telegram_threads
     ON messaging_telegram_messages(chat_id, bot_id, thread_key);
+CREATE TABLE IF NOT EXISTS messaging_telegram_replies (
+    queue_id INTEGER PRIMARY KEY,
+    chat_id TEXT NOT NULL,
+    bot_id TEXT NOT NULL,
+    message_id INTEGER NOT NULL,
+    state TEXT NOT NULL DEFAULT 'queued' CHECK(state IN ('queued', 'ready', 'sending', 'sent', 'stopped', 'failed', 'uncertain')),
+    parts TEXT,
+    next_part INTEGER NOT NULL DEFAULT 0 CHECK(next_part >= 0),
+    retry_at INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (chat_id, bot_id, message_id) REFERENCES messaging_telegram_messages(chat_id, bot_id, message_id)
+);
+CREATE INDEX IF NOT EXISTS messaging_telegram_replies_ready
+    ON messaging_telegram_replies(state, retry_at, queue_id);
 "#;
 
 const DISCORD_API: &str = "https://discord.com/api/v10";
@@ -144,6 +167,11 @@ pub(crate) fn start(
 
 pub(crate) fn start_telegram(ob: std::sync::Arc<crate::ob::Ob>) {
     telegram::start(ob);
+}
+
+pub(crate) fn delivery_cancelled(store: &Store, item: i64) {
+    replies::delivery_cancelled(store, item);
+    telegram::delivery_cancelled(store, item);
 }
 
 pub(crate) fn add_orchestrator(

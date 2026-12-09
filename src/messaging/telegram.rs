@@ -2,12 +2,16 @@
 
 mod inbound;
 mod link;
+mod replies;
 mod transport;
+
+pub(super) use replies::delivery_cancelled;
+pub(crate) use replies::turn_ended;
 
 use super::{CONNECTORS_UNSUPPORTED, INVALID, apply_orchestrator_options, identifier};
 use crate::ob::{LOCAL_SERVER, Ob};
 use crate::store::Store;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 
@@ -146,11 +150,7 @@ fn handle_with_link(
         }
         let workspace = identifier(&payload["workspaceId"], "Workspace id")?;
         let changed = match action {
-            Action::Disconnect => store.db().execute(
-                "UPDATE messaging_telegram_chats SET enabled = 0, disconnected = 1
-                 WHERE workspace_id = ?1",
-                [workspace],
-            ),
+            Action::Disconnect => disconnect(store, workspace),
             Action::Reconnect => set_enabled(store, workspace, true),
             Action::SetEnabled => {
                 let enabled = payload["enabled"].as_bool().ok_or(INVALID)?;
@@ -199,6 +199,18 @@ fn set_enabled(store: &Store, workspace: &str, enabled: bool) -> rusqlite::Resul
          WHERE workspace_id = ?1 AND disconnected = 0",
         params![workspace, enabled],
     )
+}
+
+fn disconnect(store: &Store, workspace: &str) -> rusqlite::Result<usize> {
+    let mut db = store.db();
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let changed = tx.execute(
+        "UPDATE messaging_telegram_chats SET enabled = 0, disconnected = 1 WHERE workspace_id = ?1",
+        [workspace],
+    )?;
+    replies::stop_chat(&tx, workspace)?;
+    tx.commit()?;
+    Ok(changed)
 }
 
 fn database_error(error: rusqlite::Error) -> String {

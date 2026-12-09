@@ -1,6 +1,10 @@
-use super::{inbound, link};
+use super::{inbound, link, replies};
 use crate::{ob::Ob, store::Store};
-use std::{num::NonZeroU16, sync::Arc, time::Duration};
+use std::{
+    num::NonZeroU16,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 
 const POLL_LIMIT: u64 = 68 * 1024;
 const UNAVAILABLE: &str = "The local Telegram update connector is unavailable.";
@@ -13,6 +17,7 @@ trait Transport {
 
 struct Loopback {
     updates: String,
+    replies: String,
     client: ureq::Agent,
 }
 
@@ -20,7 +25,27 @@ impl Loopback {
     fn new(port: NonZeroU16) -> Self {
         Self {
             updates: format!("http://127.0.0.1:{port}/telegram/updates"),
+            replies: format!("http://127.0.0.1:{port}/telegram/replies"),
             client: link::local_client(),
+        }
+    }
+}
+
+impl replies::Transport for Loopback {
+    fn send(&self, part: &replies::Part<'_>) -> Result<(), replies::Failure> {
+        let body = serde_json::to_string(part).map_err(|_| replies::Failure::Refused)?;
+        let response = self
+            .client
+            .post(&self.replies)
+            .header("content-type", "application/json")
+            .send(body)
+            .map_err(|_| replies::Failure::Uncertain)?;
+        match response.status().as_u16() {
+            200..=299 => Ok(()),
+            429 => Err(replies::Failure::Retry),
+            408 => Err(replies::Failure::Uncertain),
+            400..=499 => Err(replies::Failure::Refused),
+            _ => Err(replies::Failure::Uncertain),
         }
     }
 }
@@ -81,9 +106,14 @@ fn poll(
 }
 
 pub(super) fn start(ob: Arc<Ob>) {
+    static STARTED: OnceLock<()> = OnceLock::new();
     let Some(port) = link::configured_port() else {
         return;
     };
+    if STARTED.set(()).is_err() {
+        return;
+    }
+    replies::start(ob.store.clone(), Loopback::new(port));
     std::thread::spawn(move || {
         let transport = Loopback::new(port);
         loop {
@@ -263,6 +293,51 @@ mod tests {
     }
 
     #[test]
+    fn repeated_update_id_is_ignored_without_sharing_ids_between_chats() {
+        let store = fixture();
+        let first = dispatch(&store, "-101", mentioned(-101, 9)).unwrap();
+        let mut replay = mentioned(-101, 10);
+        replay["update_id"] = json!(109);
+        assert_eq!(dispatch(&store, "-101", replay), None);
+        let second = dispatch(&store, "-102", mentioned(-102, 9)).unwrap();
+        assert_ne!(first, second);
+        assert!(dispatch(&store, "-101", mentioned(-101, 11)).is_some());
+    }
+
+    #[test]
+    fn bounds_the_recent_update_window_without_pruning_other_chats() {
+        let store = fixture();
+        store
+            .db()
+            .execute_batch(
+                "
+            WITH RECURSIVE ids(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM ids WHERE n < 2000)
+            INSERT INTO messaging_telegram_updates (chat_id, bot_id, update_id)
+            SELECT '123', '42', n FROM ids;
+            INSERT INTO messaging_telegram_updates (chat_id, bot_id, update_id)
+            VALUES ('-101', '42', 1);
+        ",
+            )
+            .unwrap();
+        assert!(dispatch(&store, "123", message(123, 2_100, "new update")).is_some());
+        let db = store.db();
+        let recent: (i64, i64) = db.query_row(
+            "SELECT COUNT(*), MIN(update_id) FROM messaging_telegram_updates WHERE chat_id = '123'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ).unwrap();
+        assert_eq!(recent, (2_000, 2));
+        let other: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM messaging_telegram_updates WHERE chat_id = '-101'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(other, 1);
+    }
+
+    #[test]
     fn failed_queue_write_rolls_back_and_leaves_delivery_unacknowledged() {
         let store = fixture();
         store
@@ -288,14 +363,17 @@ mod tests {
     }
 
     #[test]
-    fn loopback_connector_pulls_an_update_and_acknowledges_its_delivery_id() {
+    fn loopback_connector_pulls_and_acknowledges_an_update_and_posts_a_reply_part() {
         let store = fixture();
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = NonZeroU16::new(listener.local_addr().unwrap().port()).unwrap();
         let fixture = std::thread::spawn(move || {
+            let mut reply_attempt = 0;
             for expected in [
                 "GET /telegram/updates HTTP/1.1",
                 "POST /telegram/updates/ack HTTP/1.1",
+                "POST /telegram/replies HTTP/1.1",
+                "POST /telegram/replies HTTP/1.1",
             ] {
                 let (mut socket, _) = listener.accept().unwrap();
                 socket
@@ -328,7 +406,7 @@ mod tests {
                     })
                     .to_string();
                     write!(socket, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{update}", update.len()).unwrap();
-                } else {
+                } else if expected.contains("/ack") {
                     assert_eq!(
                         serde_json::from_slice::<Value>(&body).unwrap(),
                         json!({ "deliveryId": "fixture-9" })
@@ -338,15 +416,48 @@ mod tests {
                         "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"
                     )
                     .unwrap();
+                } else {
+                    assert_eq!(
+                        serde_json::from_slice::<Value>(&body).unwrap(),
+                        json!({
+                            "idempotencyKey": "telegram:123:42:1:0",
+                            "chatId": "123", "botId": "42",
+                            "replyToMessageId": 1, "text": "response",
+                        })
+                    );
+                    let status = if reply_attempt == 0 {
+                        "429 Too Many Requests"
+                    } else {
+                        "204 No Content"
+                    };
+                    reply_attempt += 1;
+                    write!(
+                        socket,
+                        "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                    .unwrap();
                 }
             }
         });
         let mut lane = None;
+        let transport = Loopback::new(port);
         assert_eq!(
-            poll(&store, &Loopback::new(port), |value| lane =
-                Some(value.to_owned())),
+            poll(&store, &transport, |value| lane = Some(value.to_owned())),
             Ok(true)
         );
+        let part = replies::Part {
+            idempotency_key: "telegram:123:42:1:0".into(),
+            chat_id: "123",
+            bot_id: "42",
+            reply_to_message_id: 1,
+            topic_id: None,
+            text: "response",
+        };
+        assert!(matches!(
+            replies::Transport::send(&transport, &part),
+            Err(replies::Failure::Retry)
+        ));
+        assert!(replies::Transport::send(&transport, &part).is_ok());
         fixture.join().unwrap();
         assert!(lane.is_some());
     }

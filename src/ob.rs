@@ -487,6 +487,13 @@ impl Ob {
             } => {
                 if kind == crate::messaging::DISCORD_KIND {
                     crate::messaging::turn_ended(&self.store, item_id, status, answer.as_deref());
+                } else if kind == crate::messaging::TELEGRAM_KIND {
+                    crate::messaging::telegram_turn_ended(
+                        &self.store,
+                        item_id,
+                        status,
+                        answer.as_deref(),
+                    );
                 }
                 let lane = agent_id;
                 let task = crate::tasks::task(&self.store, &lane);
