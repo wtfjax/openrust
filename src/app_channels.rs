@@ -70,7 +70,7 @@ pub fn handle(
         "provider-runtimes:get-status" | "provider-admin:get-runtimes" => {
             b.provider_runtimes.status()
         }
-        // coverage-partial: provider-runtimes:measure-download — mede versões removíveis no armazenamento local do OpenRust.
+        // coverage-partial: provider-runtimes:measure-download — mede apenas o cache verificado que a remoção por provedor aceita no Windows x64.
         "provider-runtimes:measure-download" => crate::provider_runtimes::measure(b, p),
         // coverage-partial: provider-runtimes:check-for-updates — confere apenas os metadados do Codex.
         // coverage-partial: provider-runtimes:event — publica mudanças do catálogo e da instalação do Codex.

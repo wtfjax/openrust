@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 use url::Url;
 
-const NAME: &str = "codex-package-x86_64-pc-windows-msvc.tar.gz";
+pub(super) const NAME: &str = "codex-package-x86_64-pc-windows-msvc.tar.gz";
 pub(super) const TARGET: &str = "win32-x64";
 const TRANSFER_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
@@ -84,26 +84,7 @@ impl Removable {
         {
             return Ok(None);
         }
-        let mut options = OpenOptions::new();
-        options.read(true);
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::OpenOptionsExt;
-            use windows_sys::Win32::Foundation::GENERIC_READ;
-            use windows_sys::Win32::Storage::FileSystem::{
-                DELETE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
-            };
-            if for_removal {
-                options.access_mode(GENERIC_READ | DELETE).share_mode(0);
-            } else {
-                options.share_mode(FILE_SHARE_READ);
-            }
-            options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
-        }
-        #[cfg(not(windows))]
-        let _ = for_removal;
-
-        let mut file = match options.open(&path) {
+        let mut file = match open_protected(&path, for_removal) {
             Ok(file) => file,
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(removal_io(error)),
@@ -114,6 +95,7 @@ impl Removable {
             || !past_retention(&meta, now)
             || meta.len() != entry.download_bytes
             || has_other_links(&file).map_err(removal_io)?
+            || (cfg!(windows) && meta.permissions().readonly())
         {
             return Ok(None);
         }
@@ -140,36 +122,64 @@ impl Removable {
     }
 
     pub(super) fn delete(self) -> Result<(), String> {
-        #[cfg(windows)]
-        {
-            use std::os::windows::io::AsRawHandle;
-            use windows_sys::Win32::Storage::FileSystem::{
-                FILE_DISPOSITION_INFO, FileDispositionInfo, SetFileInformationByHandle,
-            };
-            let info = FILE_DISPOSITION_INFO { DeleteFile: true };
-            // Delete through the verified handle, which has denied writes and renames since open.
-            let marked = unsafe {
-                SetFileInformationByHandle(
-                    self.file.as_raw_handle(),
-                    FileDispositionInfo,
-                    (&raw const info).cast(),
-                    std::mem::size_of_val(&info) as u32,
-                )
-            };
-            if marked == 0 {
-                return Err(removal_io(std::io::Error::last_os_error()));
-            }
-        }
-        drop(self.file);
-        #[cfg(not(windows))]
-        fs::remove_file(self.directory.join(NAME)).map_err(removal_io)?;
+        unlink_protected(self.file, &self.directory.join(NAME)).map_err(removal_io)?;
         // Preserve anything else in the version directory.
         let _ = fs::remove_dir(&self.directory);
         Ok(())
     }
 }
 
-fn has_other_links(file: &File) -> std::io::Result<bool> {
+pub(super) fn open_protected(path: &Path, for_removal: bool) -> std::io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Foundation::GENERIC_READ;
+        use windows_sys::Win32::Storage::FileSystem::{
+            DELETE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
+        };
+        if for_removal {
+            options.access_mode(GENERIC_READ | DELETE).share_mode(0);
+        } else {
+            options.share_mode(FILE_SHARE_READ);
+        }
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    #[cfg(not(windows))]
+    let _ = for_removal;
+    options.open(path)
+}
+
+pub(super) fn unlink_protected(file: File, path: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        let _ = path;
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_DISPOSITION_INFO, FileDispositionInfo, SetFileInformationByHandle,
+        };
+        let info = FILE_DISPOSITION_INFO { DeleteFile: true };
+        // Delete through the verified handle, which has denied writes and renames since open.
+        let marked = unsafe {
+            SetFileInformationByHandle(
+                file.as_raw_handle(),
+                FileDispositionInfo,
+                (&raw const info).cast(),
+                std::mem::size_of_val(&info) as u32,
+            )
+        };
+        if marked == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+    }
+    drop(file);
+    #[cfg(not(windows))]
+    fs::remove_file(path)?;
+    Ok(())
+}
+
+pub(super) fn has_other_links(file: &File) -> std::io::Result<bool> {
     #[cfg(windows)]
     {
         use std::os::windows::io::AsRawHandle;

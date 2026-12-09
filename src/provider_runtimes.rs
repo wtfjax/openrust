@@ -1,7 +1,10 @@
 //! Provider runtime catalog, local storage measurement and isolated Codex installation.
 
 mod archive;
+mod cleanup;
 mod install;
+
+pub use cleanup::{removable, remove_removable};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -124,6 +127,7 @@ pub struct Runtimes {
     state: Mutex<State>,
     refresh: Mutex<()>,
     archive_access: Mutex<()>,
+    cleanup_access: Mutex<()>,
     finished: Condvar,
 }
 
@@ -591,91 +595,17 @@ pub fn measure(backend: &crate::ipc::Backend, input: &Value) -> Result<Value, St
         .as_str()
         .filter(|provider| PROVIDERS.contains(provider))
         .ok_or("Invalid managed provider.")?;
-    let Some(target) = target() else {
-        return Ok(json!({ "bytes": 0, "versions": 0 }));
-    };
-    if (provider, target) == ("codex", archive::TARGET) {
-        let entry = pinned_codex(catalog()?)?;
-        let bytes =
-            codex_reclaimable_bytes(backend, &crate::paths::root(), entry, SystemTime::now())?;
-        return Ok(json!({
-            "bytes": bytes,
-            "versions": usize::from(bytes > 0),
-        }));
-    }
-    let system = backend.detected.snapshot().is_some_and(|list| {
-        list.iter()
-            .any(|item| item.id == provider && item.available && item.version.is_some())
-    });
-    if !system && !crate::provider_use::is_off(&backend.store, provider) {
+    if (provider, target()) != ("codex", Some(archive::TARGET)) {
         return Ok(json!({ "bytes": 0, "versions": 0 }));
     }
-    let (bytes, versions) = measure_at(
+    let bytes = cleanup::cached_archive(
+        backend,
         &crate::paths::root(),
-        provider,
-        target,
+        catalog()?,
         SystemTime::now(),
-        Instant::now() + TIMEOUT,
-    )
-    .map_err(|error| format!("Could not measure the local provider runtime: {error}"))?;
-    Ok(json!({ "bytes": bytes, "versions": versions }))
-}
-
-pub fn removable(backend: &crate::ipc::Backend) -> Result<Value, String> {
-    let Some(target) = target() else {
-        return Ok(json!({ "bytes": 0, "providers": [] }));
-    };
-    let Some(entries) = catalog()?.entries.get(target) else {
-        return Ok(json!({ "bytes": 0, "providers": [] }));
-    };
-    let detected = backend.detected.snapshot().unwrap_or_default();
-    let off = crate::provider_use::off_providers(&backend.store);
-    let data = crate::paths::root();
-    let now = SystemTime::now();
-    removable_at(
-        &data,
-        target,
-        entries,
-        now,
-        Instant::now() + TIMEOUT,
-        |entry| codex_reclaimable_bytes(backend, &data, entry, now).map_err(std::io::Error::other),
-        |provider| {
-            if crate::installed_cli::saved_path(&backend.store, provider).is_some() {
-                return DownloadPolicy::KeepAll;
-            }
-            if provider == "pi"
-                && ["inception", "deepseek", "openrouter"]
-                    .iter()
-                    .any(|id| !off.contains(*id))
-            {
-                return DownloadPolicy::KeepCurrent;
-            }
-            let system = detected
-                .iter()
-                .any(|item| item.id == provider && item.available && item.version.is_some());
-            if off.contains(provider) || system {
-                DownloadPolicy::Remove
-            } else {
-                DownloadPolicy::KeepCurrent
-            }
-        },
-    )
-    .map_err(|error| format!("Could not measure local provider runtimes: {error}"))
-}
-
-fn codex_reclaimable_bytes(
-    backend: &crate::ipc::Backend,
-    data: &Path,
-    entry: &CatalogEntry,
-    now: SystemTime,
-) -> Result<u64, String> {
-    archive::pinned_url(entry)?;
-    backend
-        .provider_runtimes
-        .codex_reclaimable_bytes(data, entry, now, || {
-            let active = backend.store.provider_activity();
-            check_codex_removal(backend, entry, active.contains_key("codex")).is_ok()
-        })
+        false,
+    )?;
+    Ok(json!({ "bytes": bytes.unwrap_or(0), "versions": usize::from(bytes.is_some()) }))
 }
 
 #[derive(Clone, Copy)]
@@ -685,6 +615,8 @@ enum DownloadPolicy {
     KeepAll,
 }
 
+#[cfg(test)]
+#[cfg(test)]
 fn removable_at(
     data: &Path,
     target: &str,
@@ -731,22 +663,24 @@ fn removable_at(
 
 pub fn remove(backend: &crate::ipc::Backend, input: &Value) -> Result<Value, String> {
     supported_download(input, target())?;
+    let _selection = crate::installed_cli::hold_selection()?;
     let pinned = catalog()?;
     let entry = pinned_codex(pinned)?;
     archive::pinned_url(entry)?;
+    let data = crate::paths::root();
     {
         let active = backend.store.provider_activity();
-        check_codex_removal(backend, entry, active.contains_key("codex"))?;
+        check_codex_removal(backend, &data, entry, active.contains_key("codex"))?;
     }
     backend.provider_runtimes.remove_at(
-        &crate::paths::root(),
+        &data,
         pinned,
         entry,
         SystemTime::now(),
         |archive| {
             // Recheck after hashing while holding admission for new provider work.
             let active = backend.store.provider_activity();
-            check_codex_removal(backend, entry, active.contains_key("codex"))?;
+            check_codex_removal(backend, &data, entry, active.contains_key("codex"))?;
             archive.delete()
         },
         |view| backend.ob.emit_channel("provider-runtimes:event", view),
@@ -755,16 +689,24 @@ pub fn remove(backend: &crate::ipc::Backend, input: &Value) -> Result<Value, Str
 
 fn check_codex_removal(
     backend: &crate::ipc::Backend,
+    data: &Path,
     entry: &CatalogEntry,
     active: bool,
 ) -> Result<(), String> {
     if crate::installed_cli::saved_path(&backend.store, "codex").is_some() {
         return Err("Codex is using a configured CLI path.".into());
     }
-    if active || backend.detected.is_checking() {
+    if active || backend.ob.rt.has_provider_turn("codex") || backend.detected.is_checking() {
         return Err(
             "Wait for Codex activity and CLI detection to finish before removing the archive."
                 .into(),
+        );
+    }
+    if cleanup::cached_version_in_use(backend, data, &entry.version)
+        .map_err(|error| error.to_string())?
+    {
+        return Err(
+            "A configured or detected CLI is using the cached Codex version directory.".into(),
         );
     }
     let detected = backend.detected.snapshot().unwrap_or_default();
@@ -799,6 +741,7 @@ fn can_remove_codex(version: &str, cli: Option<Option<&str>>, off: bool) -> Resu
     Ok(())
 }
 
+#[cfg(test)]
 fn measure_at(
     data: &Path,
     provider: &str,
@@ -888,6 +831,7 @@ impl Meter {
         }
     }
 
+    #[cfg(test)]
     fn versions(
         &mut self,
         data: &Path,
@@ -899,6 +843,19 @@ impl Meter {
         let Some(root) = runtime_root(data, runtime, target)? else {
             return Ok(0);
         };
+        let paths = self.expired_versions(&root, now, pinned)?;
+        for path in &paths {
+            self.tree(path)?;
+        }
+        Ok(paths.len())
+    }
+
+    fn expired_versions(
+        &mut self,
+        root: &Path,
+        now: SystemTime,
+        pinned: Option<&str>,
+    ) -> std::io::Result<Vec<PathBuf>> {
         let mut expired = Vec::new();
         let mut latest = None;
         for entry in fs::read_dir(root)? {
@@ -926,17 +883,14 @@ impl Meter {
                 expired.push((path, release));
             }
         }
-        let mut versions = 0;
-        for (path, release) in expired {
-            // OpenRust has no active managed version. Keep the pinned and newest copies
-            // for providers still in use, including ties and unknown version formats.
-            if pinned.is_some() && (release.is_none() || release == latest) {
-                continue;
-            }
-            self.tree(&path)?;
-            versions += 1;
-        }
-        Ok(versions)
+        // Keep the pinned and newest copies for providers still in use, including ties
+        // and unknown version formats.
+        Ok(expired
+            .into_iter()
+            .filter_map(|(path, release)| {
+                (pinned.is_none() || (release.is_some() && release != latest)).then_some(path)
+            })
+            .collect())
     }
 
     fn visit(&mut self) -> std::io::Result<()> {
@@ -955,6 +909,16 @@ impl Meter {
         Ok(())
     }
 
+    fn add_bytes(&mut self, bytes: u64) -> std::io::Result<()> {
+        self.bytes = self
+            .bytes
+            .checked_add(bytes)
+            .filter(|n| *n <= MAX_JS_INTEGER)
+            .ok_or_else(|| std::io::Error::other("storage size exceeds the supported range"))?;
+        Ok(())
+    }
+
+    #[cfg(test)]
     fn tree(&mut self, root: &Path) -> std::io::Result<()> {
         let mut pending = vec![root.to_path_buf()];
         while let Some(root) = pending.pop() {
@@ -969,13 +933,7 @@ impl Meter {
                 if meta.is_dir() {
                     pending.push(path);
                 } else if meta.is_file() {
-                    self.bytes = self
-                        .bytes
-                        .checked_add(meta.len())
-                        .filter(|n| *n <= MAX_JS_INTEGER)
-                        .ok_or_else(|| {
-                            std::io::Error::other("storage size exceeds the supported range")
-                        })?;
+                    self.add_bytes(meta.len())?;
                 }
             }
         }

@@ -30,6 +30,14 @@ const LOST_FILE: &str =
     "The selected CLI is unavailable. Choose its executable again or restore automatic detection.";
 static SELECTION: Mutex<()> = Mutex::new(());
 
+pub(crate) fn hold_selection() -> Result<std::sync::MutexGuard<'static, ()>, String> {
+    match SELECTION.try_lock() {
+        Ok(selection) => Ok(selection),
+        Err(TryLockError::Poisoned(error)) => Ok(error.into_inner()),
+        Err(TryLockError::WouldBlock) => Err("A provider CLI selection is already open.".into()),
+    }
+}
+
 fn parse(value: &Value) -> Result<(&'static ProviderDef, bool), String> {
     let provider = value["provider"].as_str().ok_or(INVALID_CHOICE)?;
     let installed = value["installed"].as_bool().ok_or(INVALID_CHOICE)?;
@@ -174,13 +182,7 @@ fn apply(store: &Store, provider: &ProviderDef, choice: Choice<'_>) -> Result<bo
 
 pub fn choose(backend: &Backend, payload: &Value) -> Result<Value, String> {
     let (provider, installed) = parse(payload)?;
-    let _selection = match SELECTION.try_lock() {
-        Ok(selection) => selection,
-        Err(TryLockError::Poisoned(error)) => error.into_inner(),
-        Err(TryLockError::WouldBlock) => {
-            return Err("A provider CLI selection is already open.".into());
-        }
-    };
+    let _selection = hold_selection()?;
     let picked;
     let choice = if installed {
         picked = pick(backend, provider)?;

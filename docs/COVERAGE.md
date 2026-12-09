@@ -591,7 +591,7 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `provider-runtimes:get-status` · parcial: catálogo e estado do arquivo do Codex, sem instalação.
 - `provider-runtimes:download` · parcial: guarda o arquivo verificado do Codex no Windows x64.
 - `provider-runtimes:cancel` · parcial: cancela e limpa a transferência do Codex no Windows x64.
-- `provider-runtimes:measure-download` · parcial: mede versões removíveis no armazenamento local do OpenRust.
+- `provider-runtimes:measure-download` · parcial: mede apenas o cache verificado que a remoção por provedor aceita no Windows x64.
 - `provider-runtimes:remove-download` · parcial: remove o arquivo reconhecido e expirado do Codex no Windows x64.
 - `provider-runtimes:check-for-updates` · parcial: confere apenas os metadados do Codex.
 - `provider-runtimes:event` · parcial: publica mudanças do catálogo e transferências do Codex.
@@ -770,7 +770,7 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 
 ### storage
 
-- `storage:remove-removable-runtimes`
+- `storage:remove-removable-runtimes` · parcial: instalações locais identificadas por manifesto e cache verificado do Codex no Windows x64.
 
 ### plugins
 

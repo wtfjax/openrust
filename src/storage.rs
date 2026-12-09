@@ -635,12 +635,17 @@ pub fn handle(
     Some(match channel {
         "storage:get-usage" => parse_input(p).and_then(|input| usage(&b.store, &input)),
         "storage:get-disk" => Ok(disk(&roots().data)),
-        "storage:get-removable-runtimes" => {
+        // coverage-partial: storage:remove-removable-runtimes — instalações locais identificadas por manifesto e cache verificado do Codex no Windows x64.
+        "storage:get-removable-runtimes" | "storage:remove-removable-runtimes" => {
             if !p.is_null() || server.is_some_and(|id| id.as_str() != Some(crate::ob::LOCAL_SERVER))
             {
                 Err(invalid("removable runtimes request"))
-            } else {
+            } else if channel == "storage:get-removable-runtimes" {
                 crate::provider_runtimes::removable(b)
+            } else {
+                let result = crate::provider_runtimes::remove_removable(b);
+                invalidate();
+                result
             }
         }
         "storage:get-machine-metrics" => match server.and_then(Value::as_str) {
