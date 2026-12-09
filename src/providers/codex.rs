@@ -130,6 +130,7 @@ struct Server {
     lines: mpsc::Receiver<Value>,
     next_id: u64,
     stderr: std::thread::JoinHandle<String>,
+    _cli: crate::installed_cli::Executable,
 }
 
 impl Drop for Server {
@@ -142,8 +143,8 @@ impl Drop for Server {
 
 impl Server {
     fn start(input: &TurnInput, api_key: Option<&str>) -> Result<Server, String> {
-        let exe = super::resolve_turn_exe(input.store, super::def("codex"))?;
-        let mut cmd = proc::piped(proc::command(&exe));
+        let cli = super::resolve_launch_cli(input.store, super::def("codex"))?;
+        let mut cmd = proc::piped(proc::command(cli.path()));
         // The server's Codex variables, and OPENAI_BASE_URL as a model provider (codexVariableOverrides).
         let variables = crate::host_settings::provider_variables("codex");
         cmd.current_dir(&input.agent.workspace).arg("app-server");
@@ -182,6 +183,7 @@ impl Server {
             lines,
             next_id: 0,
             stderr,
+            _cli: cli,
         })
     }
 

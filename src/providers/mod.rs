@@ -465,7 +465,10 @@ pub fn write_instruction_files(agent: &Agent) {
 /// Resolves the executable for a CLI provider, or explains how to install it.
 pub fn resolve_exe(d: &ProviderDef) -> Result<PathBuf, String> {
     for exe in d.exes {
-        if let Some(p) = crate::proc::resolve(exe) {
+        if let Some(p) = crate::proc::resolve(exe)
+            && (d.id != "codex"
+                || !crate::installed_cli::is_managed_path(&crate::paths::root(), &p))
+        {
             return Ok(p);
         }
     }
@@ -477,12 +480,19 @@ pub fn resolve_exe(d: &ProviderDef) -> Result<PathBuf, String> {
 
 /// Per-turn path resolution keeps a running process on its original executable.
 pub fn resolve_turn_exe(store: Option<&Store>, provider: &ProviderDef) -> Result<PathBuf, String> {
+    resolve_launch_cli(store, provider).map(|cli| cli.path().to_path_buf())
+}
+
+pub(crate) fn resolve_launch_cli(
+    store: Option<&Store>,
+    provider: &ProviderDef,
+) -> Result<crate::installed_cli::Executable, String> {
     if let Some(configured) =
         store.and_then(|store| crate::installed_cli::configured_executable(store, provider))
     {
         return configured;
     }
-    resolve_exe(provider)
+    resolve_exe(provider).map(crate::installed_cli::Executable::External)
 }
 
 /// Reads JSON lines from a reader, calling `f` for each parsed value.

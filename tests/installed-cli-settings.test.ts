@@ -13,6 +13,9 @@ test("the original settings route uses both sides of the installed CLI contract"
   expect(patched).toContain('provider === "grok" || provider === "pi" || provider === "muse"');
   expect(patched).toContain("props.onChooseInstalledCli?.(provider(), true)");
   expect(patched).toContain("props.onChooseInstalledCli?.(provider(), false)");
+  expect(patched).toContain('props.option.id === "codex" && runtime()?.phase === "ready"');
+  expect(patched).toContain('t("provider.settings.useDownloadedVersion")');
+  expect(patched).toContain('props.option.cliSource !== "managed" && !(managedCodexAvailable() && otherCli())');
   expect(new Bun.Transpiler({ loader: "tsx" }).transformSync(patched)).toContain("chooseLocalCli");
 });
 

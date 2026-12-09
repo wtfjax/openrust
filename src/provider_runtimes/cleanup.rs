@@ -164,7 +164,7 @@ fn policy(backend: &Backend, data: &Path, runtime: &str, active: bool) -> Downlo
     if active
         || backend.ob.rt.has_provider_turn(runtime)
         || backend.detected.is_checking()
-        || crate::installed_cli::saved_path(&backend.store, runtime).is_some()
+        || crate::installed_cli::has_choice(&backend.store, runtime)
     {
         return DownloadPolicy::KeepAll;
     }
@@ -556,7 +556,7 @@ fn inspect_install(
     Ok((found.files.len() == record.files.len() + 1).then_some(found))
 }
 
-fn protected_regular_file(
+pub(super) fn protected_regular_file(
     path: &Path,
     expected: &Metadata,
     delete: bool,
@@ -585,7 +585,12 @@ fn protected_regular_file(
     Ok(Some(file))
 }
 
-fn matches_digest(file: &mut File, size: u64, digest: &str, deadline: Instant) -> io::Result<bool> {
+pub(super) fn matches_digest(
+    file: &mut File,
+    size: u64,
+    digest: &str,
+    deadline: Instant,
+) -> io::Result<bool> {
     let mut hash = Sha256::new();
     let mut remaining = size;
     let mut buffer = [0_u8; 64 * 1024];

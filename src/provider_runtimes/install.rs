@@ -4,7 +4,7 @@ use flate2::read::MultiGzDecoder;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -12,10 +12,11 @@ use std::time::{Duration, Instant};
 
 const PACKAGE_MANIFEST: &str = "codex-package.json";
 const INSTALL_MANIFEST: &str = "openrust-install.json";
+const ENTRYPOINT: &str = "bin/codex.exe";
 const LICENSE: &[u8] = include_bytes!("codex-LICENSE");
 const LICENSE_SHA256: &str = "d17f227e4df5da1600391338865ce0f3055211760a36688f816941d58232d8dc";
 const REQUIRED: &[&str] = &[
-    "bin/codex.exe",
+    ENTRYPOINT,
     "bin/codex-code-mode-host.exe",
     "bin/codex-exec-server.exe",
     "codex-path/rg.exe",
@@ -38,7 +39,29 @@ pub(super) fn is_installed(data: &Path, entry: &CatalogEntry) -> bool {
     read_installation(data, entry).is_some()
 }
 
-fn read_installation(data: &Path, entry: &CatalogEntry) -> Option<()> {
+pub(super) fn installation_path(data: &Path, version: &str) -> PathBuf {
+    data.join(".openrust/provider-runtime-installs/codex")
+        .join(TARGET)
+        .join(version)
+}
+
+struct Installation {
+    path: PathBuf,
+    receipt: File,
+    receipt_sha256: String,
+    files: BTreeMap<String, String>,
+}
+
+#[derive(Debug)]
+pub(crate) struct VerifiedCodex {
+    pub(crate) executable: PathBuf,
+    pub(crate) version: String,
+    pub(crate) receipt_sha256: String,
+    // The Windows handles deny writes and renames until the turn ends.
+    _locked: Vec<File>,
+}
+
+fn read_installation(data: &Path, entry: &CatalogEntry) -> Option<Installation> {
     stable_version(&entry.version).ok()?;
     let mut path = data.to_path_buf();
     for part in [
@@ -57,16 +80,16 @@ fn read_installation(data: &Path, entry: &CatalogEntry) -> Option<()> {
 
     let receipt = path.join(INSTALL_MANIFEST);
     let meta = fs::symlink_metadata(&receipt).ok()?;
-    if !meta.is_file() || !real_entry(&meta) || meta.len() > MAX_INSTALL_MANIFEST_BYTES {
+    if meta.len() > MAX_INSTALL_MANIFEST_BYTES {
         return None;
     }
     let mut bytes = Vec::new();
-    fs::File::open(receipt)
-        .ok()?
+    let file = super::cleanup::protected_regular_file(&receipt, &meta, false).ok()??;
+    (&file)
         .take(MAX_INSTALL_MANIFEST_BYTES + 1)
         .read_to_end(&mut bytes)
         .ok()?;
-    if bytes.len() as u64 > MAX_INSTALL_MANIFEST_BYTES {
+    if bytes.len() as u64 != meta.len() {
         return None;
     }
     let record: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
@@ -79,6 +102,17 @@ fn read_installation(data: &Path, entry: &CatalogEntry) -> Option<()> {
         return None;
     }
 
+    let files: BTreeMap<String, String> = serde_json::from_value(record["files"].clone()).ok()?;
+    if files.len() > MAX_ENTRIES
+        || files.get("LICENSE").map(String::as_str) != Some(LICENSE_SHA256)
+        || !files.contains_key(PACKAGE_MANIFEST)
+        || files.iter().any(|(name, digest)| {
+            (name != "LICENSE" && safe_path(name.as_bytes(), false).ok() != Some(name))
+                || !hex(digest, 64)
+        })
+    {
+        return None;
+    }
     for directory in ["bin", "codex-path", "codex-resources"] {
         let meta = fs::symlink_metadata(path.join(directory)).ok()?;
         if !meta.is_dir() || !real_entry(&meta) {
@@ -87,17 +121,134 @@ fn read_installation(data: &Path, entry: &CatalogEntry) -> Option<()> {
     }
     for file in REQUIRED {
         let meta = fs::symlink_metadata(path.join(file)).ok()?;
-        if !meta.is_file()
-            || !real_entry(&meta)
-            || meta.len() == 0
-            || !record["files"][*file]
-                .as_str()
-                .is_some_and(|digest| hex(digest, 64))
-        {
+        if !meta.is_file() || !real_entry(&meta) || meta.len() == 0 || !files.contains_key(*file) {
             return None;
         }
     }
-    Some(())
+    Some(Installation {
+        path,
+        receipt: file,
+        receipt_sha256: format!("{:x}", Sha256::digest(bytes)),
+        files,
+    })
+}
+
+pub(super) fn discovered_cli(
+    data: &Path,
+    entry: &CatalogEntry,
+    expected_receipt: Option<&str>,
+) -> Option<PathBuf> {
+    let install = read_installation(data, entry)?;
+    if expected_receipt.is_some_and(|expected| expected != install.receipt_sha256) {
+        return None;
+    }
+    Some(install.path.join(ENTRYPOINT))
+}
+
+pub(super) fn verify_cli(
+    data: &Path,
+    entry: &CatalogEntry,
+    expected_receipt: Option<&str>,
+) -> Option<VerifiedCodex> {
+    let root = data.canonicalize().ok()?;
+    let path = installation_path(&root, &entry.version);
+    let mut locked = Vec::new();
+    #[cfg(windows)]
+    {
+        // Keep the version directory attached while its files are being verified and used.
+        let mut directory = root.clone();
+        for part in [
+            ".openrust",
+            "provider-runtime-installs",
+            "codex",
+            TARGET,
+            &entry.version,
+        ] {
+            directory.push(part);
+            locked.push(lock_directory(&directory)?);
+        }
+    }
+    let install = read_installation(data, entry)?;
+    if expected_receipt.is_some_and(|expected| expected != install.receipt_sha256) {
+        return None;
+    }
+    if install.path.canonicalize().ok()? != path {
+        return None;
+    }
+    let deadline = Instant::now() + INSTALL_TIMEOUT;
+    locked.push(install.receipt);
+    let mut pending = vec![path.clone()];
+    let mut verified = 0;
+    let mut visited = 0;
+    let mut bytes = 0_u64;
+    let limit = entry
+        .installed_bytes
+        .saturating_mul(2)
+        .min(MAX_EXTRACTED_BYTES)
+        + MAX_INSTALL_MANIFEST_BYTES;
+    while let Some(directory) = pending.pop() {
+        for child in fs::read_dir(directory).ok()? {
+            visited += 1;
+            if visited > MAX_ENTRIES + 2 || Instant::now() >= deadline {
+                return None;
+            }
+            let child = child.ok()?.path();
+            let relative = child
+                .strip_prefix(&path)
+                .ok()?
+                .to_str()?
+                .replace(std::path::MAIN_SEPARATOR, "/");
+            let meta = fs::symlink_metadata(&child).ok()?;
+            if !real_entry(&meta) {
+                return None;
+            }
+            if meta.is_dir() {
+                safe_path(relative.as_bytes(), true).ok()?;
+                #[cfg(windows)]
+                locked.push(lock_directory(&child)?);
+                pending.push(child);
+                continue;
+            }
+            if relative == INSTALL_MANIFEST {
+                continue;
+            }
+            bytes = bytes
+                .checked_add(meta.len())
+                .filter(|size| *size <= limit)?;
+            let digest = install.files.get(&relative)?;
+            let mut file = super::cleanup::protected_regular_file(&child, &meta, false).ok()??;
+            if !super::cleanup::matches_digest(&mut file, meta.len(), digest, deadline).ok()? {
+                return None;
+            }
+            locked.push(file);
+            verified += 1;
+        }
+    }
+    if verified != install.files.len() {
+        return None;
+    }
+    Some(VerifiedCodex {
+        executable: path.join(ENTRYPOINT),
+        version: entry.version.clone(),
+        receipt_sha256: install.receipt_sha256,
+        _locked: locked,
+    })
+}
+
+#[cfg(windows)]
+fn lock_directory(path: &Path) -> Option<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    };
+    let file = OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .ok()?;
+    let meta = file.metadata().ok()?;
+    (meta.is_dir() && real_entry(&meta)).then_some(file)
 }
 
 impl Staged {
@@ -420,6 +571,20 @@ pub(super) fn fixture_package(version: &str, extra: Option<(&str, tar::EntryType
         add(path, b"", kind);
     }
     package.into_inner().unwrap().finish().unwrap()
+}
+
+#[cfg(all(test, windows, target_arch = "x86_64"))]
+pub(super) fn write_fixture(data: &Path, entry: &CatalogEntry) -> PathBuf {
+    let path = installation_path(data, &entry.version);
+    fs::create_dir_all(&path).unwrap();
+    extract(
+        fixture_package(&entry.version, None).as_slice(),
+        &path,
+        entry,
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    path.join(ENTRYPOINT)
 }
 
 #[cfg(test)]

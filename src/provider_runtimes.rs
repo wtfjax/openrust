@@ -5,6 +5,7 @@ mod cleanup;
 mod install;
 
 pub use cleanup::{measure, removable, remove, remove_removable};
+pub(crate) use install::VerifiedCodex;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -439,7 +440,7 @@ fn start_download(backend: &crate::ipc::Backend, input: &Value) -> Result<Archiv
     let pinned = catalog()?;
     let request = archive::Request::pinned(pinned_codex(pinned)?)?;
     let _selection = crate::installed_cli::hold_selection()?;
-    if crate::installed_cli::saved_path(&backend.store, "codex").is_some() {
+    if crate::installed_cli::has_external_codex(&backend.store)? {
         return Err("Codex is using a configured CLI path.".into());
     }
     let ob = backend.ob.clone();
@@ -477,6 +478,57 @@ fn pinned_codex(pinned: &Catalog) -> Result<&CatalogEntry, String> {
         .get(archive::TARGET)
         .and_then(|providers| providers.get("codex"))
         .ok_or_else(|| "The catalog has no pinned Codex archive for Windows x64.".into())
+}
+
+pub(crate) fn managed_codex_version(data: &Path) -> Option<&'static str> {
+    let entry = managed_codex_entry()?;
+    install::discovered_cli(data, entry, None).map(|_| entry.version.as_str())
+}
+
+fn managed_codex_entry() -> Option<&'static CatalogEntry> {
+    (target()? == archive::TARGET).then_some(())?;
+    catalog().and_then(pinned_codex).ok()
+}
+
+pub(crate) fn selectable_codex(data: &Path) -> Result<Option<VerifiedCodex>, String> {
+    let Some(entry) = managed_codex_entry() else {
+        return Ok(None);
+    };
+    let path = install::installation_path(data, &entry.version);
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Ok(_) => install::verify_cli(data, entry, None)
+            .map(Some)
+            .ok_or_else(|| MANAGED_CODEX_UNAVAILABLE.into()),
+        Err(_) => Err(MANAGED_CODEX_UNAVAILABLE.into()),
+    }
+}
+
+pub(crate) const MANAGED_CODEX_UNAVAILABLE: &str = "The OpenRust Codex installation is missing or changed. Restore it or choose a local executable.";
+
+pub(crate) fn discover_selected_codex(
+    data: &Path,
+    version: &str,
+    receipt_sha256: &str,
+) -> Option<PathBuf> {
+    let entry = managed_codex_entry()?;
+    (entry.version == version).then_some(())?;
+    install::discovered_cli(data, entry, Some(receipt_sha256))
+}
+
+pub(crate) fn verify_selected_codex(
+    data: &Path,
+    version: &str,
+    receipt_sha256: &str,
+) -> Option<VerifiedCodex> {
+    let entry = managed_codex_entry()?;
+    (entry.version == version).then_some(())?;
+    install::verify_cli(data, entry, Some(receipt_sha256))
+}
+
+#[cfg(all(test, windows, target_arch = "x86_64"))]
+pub(crate) fn write_managed_codex_fixture(data: &Path) -> PathBuf {
+    install::write_fixture(data, managed_codex_entry().unwrap())
 }
 
 fn snapshot(pinned: &Catalog, target: Option<&str>, state: &State) -> Value {
@@ -716,7 +768,7 @@ fn check_codex_removal(
     entry: &CatalogEntry,
     active: bool,
 ) -> Result<(), String> {
-    if crate::installed_cli::saved_path(&backend.store, "codex").is_some() {
+    if crate::installed_cli::has_choice(&backend.store, "codex") {
         return Err("Codex is using a configured CLI path.".into());
     }
     if active || backend.ob.rt.has_provider_turn("codex") || backend.detected.is_checking() {

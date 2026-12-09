@@ -307,7 +307,7 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `app:cancel-provider-sign-in`
 - `app:restart-provider`
 - `app:cancel-provider-restart`
-- `app:choose-installed-cli` · parcial: seleciona CLIs locais compatíveis; não distribui versões gerenciadas.
+- `app:choose-installed-cli` · parcial: escolhe CLIs locais e a cópia verificada do Codex no Windows x64.
 - `app:update-provider-cli` · parcial: aguarda a instalação isolada do Codex fixado no Windows x64 e devolve AgentStatus.
 - `app:set-provider-api-key` · parcial: usa o mesmo armazenamento local de chaves do servidor.
 - `app:clear-provider-api-key` · parcial: remove a credencial do OpenRust; a conta global da CLI permanece intacta.

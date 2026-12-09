@@ -11,6 +11,8 @@ pub struct Detected {
     pub id: &'static str,
     pub path: Option<String>,
     pub version: Option<String>,
+    pub managed: bool,
+    pub other_cli_version: Option<String>,
     /// Models offered by a local OpenAI-compatible server.
     pub models: Vec<String>,
     pub available: bool,
@@ -66,24 +68,43 @@ impl Detector {
         let scan = self.snapshot();
         let completed = scan.is_some();
         let mut found = scan.unwrap_or_default();
+        let root = crate::paths::root();
+        let managed_codex = crate::provider_runtimes::managed_codex_version(&root);
         for &id in crate::installed_cli::SUPPORTED {
             let provider = crate::providers::def(id);
-            let Some(choice) = crate::installed_cli::configured_executable(&self.store, provider)
+            let prior = found.iter_mut().find(|item| item.id == id);
+            let Some(choice) = crate::installed_cli::discover_choice(&self.store, provider, &root)
             else {
+                if id == "codex"
+                    && let Some(prior) = prior
+                {
+                    prior.other_cli_version = managed_codex.map(str::to_owned);
+                }
                 continue;
             };
-            let prior = found.iter_mut().find(|item| item.id == id);
             let mut selected = Detected {
                 id,
                 ..Default::default()
             };
             match choice {
-                Ok(path) => {
-                    let path = path.to_string_lossy().into_owned();
-                    selected.version = prior
+                Ok(choice) => {
+                    let path = choice.path.to_string_lossy().into_owned();
+                    selected.managed = choice.managed_version.is_some();
+                    let system_version = prior
                         .as_ref()
-                        .filter(|auto| auto.path.as_deref() == Some(path.as_str()))
+                        .filter(|auto| {
+                            selected.managed || auto.path.as_deref() == Some(path.as_str())
+                        })
                         .and_then(|auto| auto.version.clone());
+                    if selected.managed {
+                        selected.version = choice.managed_version;
+                        selected.other_cli_version = system_version;
+                    } else {
+                        selected.version = system_version;
+                        if id == "codex" {
+                            selected.other_cli_version = managed_codex.map(str::to_owned);
+                        }
+                    }
                     selected.path = Some(path);
                     selected.available = true;
                 }
@@ -131,8 +152,7 @@ impl Detector {
         let handles: Vec<_> = PROVIDERS
             .iter()
             .filter_map(|definition| {
-                let skip_version =
-                    crate::installed_cli::saved_path(&self.store, definition.id).is_some();
+                let skip_version = crate::installed_cli::has_choice(&self.store, definition.id);
                 std::thread::Builder::new()
                     .spawn(move || probe(definition, skip_version))
                     .ok()

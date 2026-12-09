@@ -15,6 +15,9 @@ export function patchInstalledCliSettings(source: string): string {
     if (provider === "grok" || provider === "pi" || provider === "muse") return undefined;
     return provider;
   };
+  const managedCodexAvailable = () =>
+    props.option.id === "codex" && runtime()?.phase === "ready" &&
+    (props.option.cliSource !== "system" || Boolean(props.option.otherCliVersion));
   const shown = () =>
     Boolean(localCliProvider()) || Boolean(runtime()) || row().restartOffered() || Boolean(lastError()) || row().diagnosticsOffered();`)
     .replace(runtimeSection, `${runtimeSection}
@@ -25,15 +28,22 @@ export function patchInstalledCliSettings(source: string): string {
                   <ItemTitle>CLI</ItemTitle>
                 </ItemContent>
                 <ItemActions>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={props.disabled || row().connecting()}
-                    onClick={() => void props.onChooseInstalledCli?.(provider(), false)}
-                  >
-                    {t("provider.settings.detectLocalCli")}
-                  </Button>
+                  <Show when={
+                    provider() !== "codex" ||
+                    (props.option.cliSource !== "managed" && !(managedCodexAvailable() && otherCli()))
+                  }>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={props.disabled || row().connecting()}
+                      onClick={() => void props.onChooseInstalledCli?.(provider(), false)}
+                    >
+                      {managedCodexAvailable()
+                        ? t("provider.settings.useDownloadedVersion")
+                        : t("provider.settings.detectLocalCli")}
+                    </Button>
+                  </Show>
                   <Button
                     type="button"
                     variant="outline"

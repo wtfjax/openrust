@@ -124,15 +124,19 @@ pub fn status(store: &Store, shared: &Shared) -> Value {
                     json!(format!("Instale com: {}", def.install_hint)),
                 ),
             };
-            json!({
+            let mut status = json!({
                 "id": id,
                 "displayName": def.label,
                 "state": state,
                 "version": d.and_then(version_number),
                 "message": message,
                 "email": Value::Null,
-                "cliSource": "system",
-            })
+                "cliSource": if d.is_some_and(|d| d.managed) { "managed" } else { "system" },
+            });
+            if let Some(version) = d.and_then(|d| d.other_cli_version.clone()) {
+                status["otherCliVersion"] = json!(version);
+            }
+            status
         })
         .collect();
     let any = list
