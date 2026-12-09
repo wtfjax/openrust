@@ -513,6 +513,14 @@ pub async fn openbot_ipc(
         return Err("Browser permission IPC is unavailable in this window.".into());
     }
     #[cfg(windows)]
+    if matches!(
+        channel.as_str(),
+        "browser:teach-start" | "browser:teach-stop"
+    ) && !main_webview_allowed(&webview)
+    {
+        return Err("Browser teaching IPC is unavailable in this window.".into());
+    }
+    #[cfg(windows)]
     if channel == crate::agent_dock_displays::LIST {
         let allowed = webview.url().is_ok_and(|url| {
             main_webview_url_allowed(&webview, &url)

@@ -133,6 +133,36 @@ export function browserPanelLayout() {
         );
         return { code, map: null };
       }
+      if (path.endsWith("/src/renderer/src/features/conversation/stores/browser-store.ts")) {
+        const source = input.replaceAll("\r\n", "\n");
+        let code = replace(
+          source,
+          "  const [teach, setTeach] = createSignal<BrowserTeachState | null>(null);",
+          "  const localWindowsTeach = () =>\n" +
+          '    !deps.props.runtime && deps.props.server?.kind === "local" && navigator.userAgent.includes("Windows");\n' +
+          "  const [teach, setTeach] = createSignal<BrowserTeachState | null>(null);",
+        );
+        code = replace(
+          code,
+          "      if (moved) {\n        takenBrowserTabIds.delete(current.tabId);",
+          "      if (moved || (localWindowsTeach() && !open && !current.pending)) {\n" +
+          "        takenBrowserTabIds.delete(current.tabId);",
+        );
+        code = replace(
+          code,
+          '    serverSupportsCapability(deps.props.server, BROWSER_TEACH_CAPABILITY) &&\n' +
+          '    serverSupportsCapability(deps.props.server, BROWSER_USER_CONTROL_CAPABILITY);',
+          '    (localWindowsTeach() ||\n' +
+          '      (serverSupportsCapability(deps.props.server, BROWSER_TEACH_CAPABILITY) &&\n' +
+          '        serverSupportsCapability(deps.props.server, BROWSER_USER_CONTROL_CAPABILITY)));',
+        );
+        code = replace(
+          code,
+          "      takenBrowserTabIds.add(tab.id);",
+          "      if (!localWindowsTeach()) takenBrowserTabIds.add(tab.id);",
+        );
+        return { code, map: null };
+      }
       if (path.endsWith("/src/renderer/src/features/browser/BrowserDockSurface.tsx")) {
         const source = input.replaceAll("\r\n", "\n");
         let code = replace(source, "  let revision = -1;", "  let revision = -1;\n  let scope: string | undefined;");

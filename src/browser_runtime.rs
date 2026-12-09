@@ -8,6 +8,8 @@ mod element_notes;
 mod permissions;
 #[path = "browser_pip.rs"]
 mod pip;
+#[path = "browser_teach.rs"]
+mod teach;
 #[path = "browser_window.rs"]
 mod window;
 
@@ -95,6 +97,7 @@ struct Tab {
     page: RefCell<Page>,
     notes: RefCell<element_notes::State>,
     permission: RefCell<Option<permissions::Pending>>,
+    teach: RefCell<teach::State>,
     size: Cell<(i32, i32)>,
     visible: Cell<bool>,
     focused: Cell<bool>,
@@ -178,6 +181,8 @@ enum Request {
     ChangeElementNotes(String, element_notes::Change),
     TakeElementNotes(String),
     AnswerPermission(permissions::Answer),
+    TeachStart(String),
+    TeachStop(String, bool),
     Pip(pip::Request),
     Dock(dock::Request),
     Window(window::Request),
@@ -417,6 +422,12 @@ fn parse(channel: &str, payload: &Value) -> Option<Result<Request, String>> {
             delete: true,
         }),
         "browser:get-display-state" => Ok(Request::Display),
+        // coverage-partial: browser:teach-start — observação manual da página principal do WebView2; frames e controle por agente pendentes
+        "browser:teach-start" => id(payload).map(Request::TeachStart),
+        // coverage-partial: browser:teach-stop — exporta os passos locais de navegação e os papéis de controles clicados; nomes dos alvos e frames pendentes
+        "browser:teach-stop" => {
+            teach::parse_stop(payload).map(|(id, save)| Request::TeachStop(id, save))
+        }
         "browser:element-notes-change" => element_notes::parse_change(payload)
             .map(|(tab, change)| Request::ChangeElementNotes(tab, change)),
         "browser:element-notes-take" => id(payload).map(Request::TakeElementNotes),
@@ -531,11 +542,27 @@ fn dispatch(app: AppHandle, ob: Arc<Ob>, request: Request, reply: Reply, rendere
         }
         Request::Display if pip::owns(renderer) => Ok(display_for_auxiliary(display())),
         Request::Display => Ok(display()),
-        Request::ChangeElementNotes(id, change) => {
-            find(&id).and_then(|tab| element_notes::change(&tab, change))
-        }
+        Request::ChangeElementNotes(id, change) => find(&id).and_then(|tab| {
+            if tab.teach.borrow().active()
+                && matches!(
+                    change,
+                    element_notes::Change::Start(_) | element_notes::Change::Open(_)
+                )
+            {
+                return Err(
+                    "The browser note picker is unavailable while recording a lesson.".into(),
+                );
+            }
+            element_notes::change(&tab, change)
+        }),
         Request::TakeElementNotes(id) => find(&id).map(|tab| element_notes::take(&tab)),
         Request::AnswerPermission(answer) => permissions::answer(answer).map(|()| Value::Null),
+        Request::TeachStart(id) => find(&id)
+            .and_then(|tab| teach::start(&tab))
+            .map(|()| Value::Null),
+        Request::TeachStop(id, save) => {
+            Ok(find(&id).map_or_else(|_| json!([]), |tab| teach::finish(&tab, save)))
+        }
         Request::Visible {
             visible,
             bounds,
@@ -641,6 +668,7 @@ pub fn main_page_loading(app: &AppHandle) {
     });
     for tab in tabs {
         permissions::cancel(&tab);
+        teach::discard(&tab);
     }
     window::main_page_loading(app);
     pip::main_page_loading(app);
@@ -810,6 +838,7 @@ fn sync_view() -> Result<(), String> {
     for tab in BROWSER.with_borrow(|browser| browser.tabs.clone()) {
         if !can_pick_elements(&tab) {
             element_notes::stop(&tab);
+            teach::discard(&tab);
         }
     }
     let result = sync_native_view();
@@ -902,6 +931,7 @@ fn sync_native_view() -> Result<(), String> {
         if tab.focus_on_visible.replace(false) {
             let _ = tab.view().focus();
         }
+        teach::document_loaded(&tab);
     }
     Ok(())
 }
@@ -945,6 +975,7 @@ fn forget_destroyed_views(host: NativeHost) {
         tab.host.set(NativeHost::Main);
         tab.pending_restore.set(true);
         element_notes::view_discarded(tab);
+        teach::discard(tab);
         drop(tab.view.take());
     }
 }
@@ -1225,6 +1256,7 @@ impl Tab {
             page: RefCell::default(),
             notes: RefCell::default(),
             permission: RefCell::default(),
+            teach: RefCell::default(),
             size: Cell::new(INITIAL_VIEWPORT),
             visible: Cell::new(false),
             focused: Cell::new(false),
@@ -1371,6 +1403,9 @@ impl Tab {
         }
         if let Some(permission) = self.permission.borrow().as_ref() {
             details["permissionRequest"] = permission.public();
+        }
+        if self.teach.borrow().active() {
+            details["userControl"] = Value::Bool(true);
         }
         details
     }
@@ -1673,6 +1708,7 @@ impl Tab {
                     }
                     drop(page);
                     permissions::cancel(&tab);
+                    teach::invalidate(&tab);
                     emit(&tab.ob);
                     Ok(())
                 })),
@@ -1715,6 +1751,7 @@ impl Tab {
                         });
                     }
                     element_notes::document_loaded(&tab);
+                    teach::document_loaded(&tab);
                     Ok(())
                 })),
                 &mut token,
@@ -1729,6 +1766,7 @@ impl Tab {
                         let waiting = page.current.as_ref().is_some_and(|nav| nav.id.is_none());
                         drop(page);
                         permissions::cancel(&tab);
+                        teach::invalidate(&tab);
                         element_notes::document_changed(&tab, new_document);
                         if let Err(error) = persist(&tab.ob) {
                             eprintln!("{error}");
@@ -1738,6 +1776,9 @@ impl Tab {
                             element_notes::document_loaded(&tab);
                         } else {
                             emit(&tab.ob);
+                        }
+                        if !new_document {
+                            teach::document_loaded(&tab);
                         }
                     }
                     Ok(())

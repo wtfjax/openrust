@@ -204,7 +204,7 @@ pub(super) fn change(tab: &Rc<Tab>, change: Change) -> Result<Value, String> {
     match change {
         Change::Start(labels) => {
             tab.ensure_view()?;
-            if tab.notes.borrow().context_receiver.is_none() {
+            if !context_available(tab) {
                 return Err(UNAVAILABLE.into());
             }
             tab.wake();
@@ -442,6 +442,7 @@ pub(super) fn bind_context_events(tab: &Rc<Tab>, view: &ICoreWebView2) {
                             let response = text_property(|value| args.ParameterObjectAsJson(value));
                             if let Ok(value) = serde_json::from_str::<Value>(&response) {
                                 note_context(&tab, &value["context"]);
+                                super::teach::context_created(&tab, &value["context"]);
                             }
                         }
                         Ok(())
@@ -452,6 +453,10 @@ pub(super) fn bind_context_events(tab: &Rc<Tab>, view: &ICoreWebView2) {
             })
     };
     tab.notes.borrow_mut().context_receiver = registration.ok();
+}
+
+pub(super) fn context_available(tab: &Tab) -> bool {
+    tab.notes.borrow().context_receiver.is_some()
 }
 
 fn note_context(tab: &Rc<Tab>, value: &Value) {
@@ -653,7 +658,7 @@ fn evaluate_raw(
     )
 }
 
-fn command(
+pub(super) fn command(
     tab: &Rc<Tab>,
     method: &'static str,
     args: Value,

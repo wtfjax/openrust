@@ -473,8 +473,8 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `browser:take-control`
 - `browser:release-control`
 - `browser:answer-permission` · parcial: geolocalização pontual na aba ativa da janela principal; permitir sempre, coordenadas remotas e bloqueios legados pendentes
-- `browser:teach-start`
-- `browser:teach-stop`
+- `browser:teach-start` · parcial: observação manual da página principal do WebView2; frames e controle por agente pendentes
+- `browser:teach-stop` · parcial: exporta os passos locais de navegação e os papéis de controles clicados; nomes dos alvos e frames pendentes
 - `browser:start-live-view`
 - `browser:stop-live-view`
 - `browser:live-view-event`

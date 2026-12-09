@@ -19,6 +19,7 @@ const files = [
   ["src/renderer/src/features/conversation/BrowserFullViewAdapter.tsx", /browserExpandedOpen\(\) && activeBrowserTab\(\)\?\.permissionRequest !== undefined,[\s\S]+if \(requesting\) setActiveRightPanel\("browser"\)/],
   ["src/renderer/src/features/conversation/ConversationBrowserLocation.tsx", /allowAlways=\{Boolean\(props\.runtime\) \|\| props\.server\?\.kind !== "local" \|\| !navigator\.userAgent\.includes\("Windows"\)\}/],
   ["packages/ui/src/features/conversation/ConversationPrompts.tsx", /<Show when=\{props\.allowAlways !== false\}>[\s\S]+onClick=\{\(\) => props\.onAnswer\(true, true\)\}[\s\S]+<\/Show>/],
+  ["src/renderer/src/features/conversation/stores/browser-store.ts", /!deps\.props\.runtime && deps\.props\.server\?\.kind === "local" && navigator\.userAgent\.includes\("Windows"\);[\s\S]+localWindowsTeach\(\) && !open && !current\.pending[\s\S]+localWindowsTeach\(\) \|\|[\s\S]+BROWSER_TEACH_CAPABILITY\) &&[\s\S]+BROWSER_USER_CONTROL_CAPABILITY\)[\s\S]+if \(!localWindowsTeach\(\)\) takenBrowserTabIds\.add\(tab\.id\)/],
 ];
 
 for (const [relative, expected] of files) {

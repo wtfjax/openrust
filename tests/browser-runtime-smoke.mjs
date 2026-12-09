@@ -218,6 +218,26 @@ try {
   const isolated = await browser("open", { url: `${origin}/isolated`, ownerAgentId: agent.id });
   assert.equal(hits.find(({ pathname }) => pathname === "/isolated").headers.cookie, undefined);
   assert.deepEqual(await ipc("agent:admin:list-browser-tab-profiles", { serverId: "local", payload: null }), [{ tabId: isolated.id, name: profile.name, hue: profile.hue }]);
+  await browser("set-visible", { visible: true, target: "main", bounds: { x: 2, y: 70, width: 900, height: 600 } });
+  await assert.rejects(browser("teach-start", first.id), /active browser panel/);
+  await browser("teach-start", isolated.id);
+  assert.equal((await browser("list-tabs")).find(({ id }) => id === isolated.id).userControl, true);
+  await browser("navigate", { tabId: isolated.id, url: `${origin}/teach-next?fixture=hidden#step` });
+  await browser("teach-start", isolated.id);
+  assert.deepEqual(await browser("teach-stop", { tabId: isolated.id, save: true }), [
+    { kind: "page", host: "127.0.0.1", path: "/isolated" },
+    { kind: "page", host: "127.0.0.1", path: "/teach-next" },
+  ]);
+  assert.deepEqual(await browser("teach-stop", { tabId: isolated.id, save: true }), []);
+  await browser("teach-start", isolated.id);
+  assert.deepEqual(await browser("teach-stop", { tabId: isolated.id, save: false }), []);
+  await browser("teach-start", isolated.id);
+  await browser("set-visible", { visible: false, target: "main" });
+  assert.deepEqual(await browser("teach-stop", { tabId: isolated.id, save: true }), []);
+  await browser("set-visible", { visible: true, target: "main", bounds: { x: 2, y: 70, width: 900, height: 600 } });
+  await browser("teach-start", isolated.id);
+  await browser("activate", first.id);
+  assert.deepEqual(await browser("teach-stop", { tabId: isolated.id, save: true }), []);
   const noteLabels = { placeholder: "Fixture note", add: "Add", save: "Save", remove: "Remove", close: "Close", parent: "Parent", openNote: "Open note" };
   await assert.rejects(browser("element-notes-change", { tabId: first.id, kind: "start", labels: {} }), /Invalid browser element notes/);
   await assert.rejects(ipc("browser:element-notes-change", { serverId: "remote-fixture", payload: { tabId: first.id, kind: "stop" } }), /local server/);
@@ -362,6 +382,7 @@ try {
   await assert.rejects(invokeIn(detached, "browser:answer-permission", stalePermission), /unavailable/);
   await assert.rejects(invokeIn(detached, "browser-dock:set-frame", { seq: 402, height: 80, glass: [] }), /unavailable/);
   await assert.rejects(invokeIn(detached, "browser:element-notes-take", first.id), /unavailable/);
+  await assert.rejects(invokeIn(detached, "browser:teach-start", first.id), /unavailable/);
   await assert.rejects(invokeIn(detached, "browser:set-visible", { visible: true, target: "main", bounds: sidebar }), /unavailable/);
   await assert.rejects(invokeIn(detached, "agent:list", { serverId: "local", payload: null }), /unavailable/);
   const model = {

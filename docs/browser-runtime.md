@@ -18,6 +18,8 @@ As páginas usam diretórios WebView2 separados da interface em `OPENRUST_HOME/.
 
 No painel expandido, o seletor permite associar notas aos elementos da página. `browser:element-notes-change` inicia ou encerra o seletor e abre ou remove uma nota. `browser:element-notes-take` devolve as notas na ordem em que foram criadas, encerra o seletor e esvazia a fila numa única operação. Cada fila fica em memória na aba com seu agente, conversa e sessão WebView2. O seletor roda num contexto isolado da página e as notas completas ficam no renderer principal. A integração remota dessas notas continua pendente.
 
+O modo de ensino local grava navegações e cliques manuais em botões, links e abas da página principal. `browser:teach-start` abre uma gravação na aba ativa do agente, e `browser:teach-stop` devolve a lista ou descarta a gravação de acordo com a escolha da pessoa. A gravação fica em memória, tem limite de dez minutos ou 200 passos e é descartada ao fechar o painel expandido, trocar de aba ou mover a página para outra janela. Os passos de clique guardam o papel do controle, e os endereços omitem credenciais, parâmetros e fragmentos. Os nomes dos controles, cliques em frames e a tomada de controle por agentes continuam pendentes.
+
 O WebView2 pode solicitar geolocalização na aba ativa da janela principal. Quando o painel está expandido, o app volta ao painel lateral para mostrar a escolha na conversa. `browser:answer-permission` permite ou bloqueia o pedido uma vez, na mesma instância da janela principal, da aba e do WebView2. A janela precisa estar em foco na solicitação e na resposta, e o documento, a origem e a sessão precisam corresponder. Fechar a aba, selecionar outra, mover a página para uma janela auxiliar, recarregar ou navegar descarta o pedido. O tempo limite é de dez minutos. A opção de permitir sempre, coordenadas remotas e a recuperação de bloqueios gravados em perfis por versões anteriores continuam pendentes. [API WebView2](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2permissionrequestedeventargs3?view=webview2-1.0.3650.58).
 
 No Windows, `agent:admin:clear-browser-data` fecha as abas da sessão indicada e espera a limpeza de dados dessa sessão pelo WebView2. `agent:admin:delete-browser-profile` usa a mesma limpeza e depois remove o perfil, remove seu vínculo com o proxy e devolve seus agentes à sessão compartilhada. O WebView2 mantém seu diretório de infraestrutura. [API ClearBrowsingDataAll](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/clear-browsing-data).
@@ -40,6 +42,7 @@ Antes do teste, rode `bun ui/build.mjs build` para gerar o bundle da interface c
 
 ```powershell
 bun tests/browser-panel-layout.mjs
+bun test tests/browser-teach-observer.test.ts
 bun ui/gen-browser-element-picker.ts --check
 $env:TAURI_CONFIG = '{"identifier":"org.openrust.browserruntime.smoke","app":{"windows":[{"label":"main","title":"OpenRust Browser Runtime Test","visible":true,"width":1280,"height":820,"dragDropEnabled":false}]}}'
 cargo build --locked
