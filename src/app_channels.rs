@@ -15,9 +15,13 @@ pub fn handle(
             if server.is_some() {
                 return Some(Err("Account sign-in is only available locally.".into()));
             }
-            return Some(account.handle(&b.store, channel, p, |state| {
+            let result = account.handle(&b.store, channel, p, |state| {
                 b.ob.emit_channel("auth:event", state)
-            }));
+            });
+            if channel == crate::central_account::UNSNOOZE && result.is_ok() {
+                b.ob.emit_channel(crate::central_account::SNOOZE_CLEARED, Value::Null);
+            }
+            return Some(result);
         }
         if crate::central_account::requires_online_account(channel) {
             return Some(Err("Online account sign-in is disabled in OpenRust.".into()));

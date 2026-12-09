@@ -3,7 +3,7 @@
 Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 (`packages/contracts/src/ipc-endpoints.ts`) que o backend em Rust responde. A contagem é estática e exclui os canais marcados como parciais no código.
 
-**450 de 1004 canais (45%).**
+**453 de 1004 canais (45%).**
 
 | Área | Em Rust | Faltam |
 |---|---:|---:|
@@ -14,7 +14,7 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 | `voice` | 0 | 34 |
 | `app` | 49 | 25 |
 | `email` | 2 | 25 |
-| `auth` | 12 | 23 |
+| `auth` | 15 | 20 |
 | `host` | 3 | 18 |
 | `vault` | 0 | 17 |
 | `host-admin` | 38 | 16 |
@@ -369,11 +369,8 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `auth:company-sign-in:revoke-scim-token`
 - `auth:accept-owner-transfer`
 - `auth:decline-owner-transfer`
-- `auth:answer-extension-sign-in-request`
-- `auth:deny-extension-sign-in-request`
-- `auth:unsnooze-extension-sign-in`
 - `auth:owner-transfers-changed`
-- `auth:extension-sign-in-requests-changed`
+- `auth:extension-sign-in-requests-changed` · parcial: notifica o fim de uma pausa; faltam atualizações iniciadas pelo servidor.
 
 ### host
 

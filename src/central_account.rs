@@ -1,6 +1,9 @@
 //! Opt-in account sign-in. The default desktop still uses its local profile.
 
 use crate::store::{Store, now_ms};
+pub(crate) use extension::{SNOOZE_CLEARED, UNSNOOZE};
+
+mod extension;
 use serde_json::{Value, json};
 use std::{sync::Mutex, time::Duration};
 use url::Url;
@@ -102,10 +105,16 @@ impl Challenge {
 }
 
 pub(crate) fn requires_online_account(channel: &str) -> bool {
-    matches!(
-        channel,
-        REQUEST_CODE | VERIFY_CODE | LIST_SESSIONS | REVOKE_SESSION | LIST_DEVICES | REVOKE_DEVICE
-    )
+    extension::requires_account(channel)
+        || matches!(
+            channel,
+            REQUEST_CODE
+                | VERIFY_CODE
+                | LIST_SESSIONS
+                | REVOKE_SESSION
+                | LIST_DEVICES
+                | REVOKE_DEVICE
+        )
 }
 
 impl Account {
@@ -135,6 +144,7 @@ impl Account {
 
     pub(crate) fn handles(channel: &str) -> bool {
         requires_online_account(channel)
+            || channel == extension::LIST
             || matches!(
                 channel,
                 "auth:get-state"
@@ -157,14 +167,19 @@ impl Account {
         emit: impl FnOnce(Value),
     ) -> Result<Value, String> {
         let mut flow = self.flow.lock().unwrap_or_else(|error| error.into_inner());
-        if matches!(
-            channel,
-            LIST_SESSIONS | REVOKE_SESSION | LIST_DEVICES | REVOKE_DEVICE
-        ) {
-            let result = self.manage_sessions(store, channel, input);
+        let operation = match channel {
+            LIST_SESSIONS | REVOKE_SESSION | LIST_DEVICES | REVOKE_DEVICE => {
+                Some(self.manage_sessions(store, channel, input))
+            }
+            _ if channel == extension::LIST || extension::requires_account(channel) => {
+                Some(self.manage_extension_requests(store, channel, input))
+            }
+            _ => None,
+        };
+        if let Some(result) = operation {
             if matches!(
                 &result,
-                Err(SessionFailure::Request(Failure::Service {
+                Err(OperationFailure::Request(Failure::Service {
                     status: 401,
                     ..
                 }))
@@ -179,7 +194,7 @@ impl Account {
                     emit(state);
                 }
             }
-            return result.map_err(SessionFailure::message);
+            return result.map_err(OperationFailure::message);
         }
         let state = match channel {
             "auth:get-state" if !flow.state.is_null() => return Ok(flow.state.clone()),
@@ -215,13 +230,13 @@ impl Account {
         store: &Store,
         channel: &str,
         input: &Value,
-    ) -> Result<Value, SessionFailure> {
+    ) -> Result<Value, OperationFailure> {
         let mut url = self.base.join(DEVICES_PATH).expect("valid devices path");
         let revoke = matches!(channel, REVOKE_SESSION | REVOKE_DEVICE);
         if revoke {
             let session = session_argument(input, "sessionId")?;
             if matches!(session, "." | "..") {
-                return Err(SessionFailure::Input("sessionId is invalid.".into()));
+                return Err(OperationFailure::Input("sessionId is invalid.".into()));
             }
             url.path_segments_mut()
                 .expect("account origin supports path segments")
@@ -238,8 +253,8 @@ impl Account {
             url.query_pairs_mut().append_pair("host", host);
         }
         let bearer = stored_session(store)
-            .map_err(SessionFailure::Input)?
-            .ok_or_else(|| SessionFailure::Input(ACCOUNT_REQUIRED.into()))?;
+            .map_err(OperationFailure::Input)?
+            .ok_or_else(|| OperationFailure::Input(ACCOUNT_REQUIRED.into()))?;
         let request = if revoke {
             self.http
                 .delete(url.as_str())
@@ -251,8 +266,9 @@ impl Account {
                 .header("authorization", format!("Bearer {bearer}"))
                 .call()
         };
-        let response = request.map_err(|_| SessionFailure::Request(Failure::Unavailable))?;
-        let data = read_response(response, 1024 * 1024, revoke).map_err(SessionFailure::Request)?;
+        let response = request.map_err(|_| OperationFailure::Request(Failure::Unavailable))?;
+        let data =
+            read_response(response, 1024 * 1024, revoke).map_err(OperationFailure::Request)?;
         if revoke {
             return Ok(Value::Null);
         }
@@ -265,7 +281,7 @@ impl Account {
             .as_array()
             .and_then(|rows| rows.iter().map(decode).collect::<Option<Vec<_>>>())
             .map(Value::Array)
-            .ok_or(SessionFailure::Request(Failure::InvalidResponse))
+            .ok_or(OperationFailure::Request(Failure::InvalidResponse))
     }
 
     fn restore(&self, store: &Store) -> Result<Value, String> {
@@ -497,17 +513,17 @@ fn read_response(
     data.map_err(|_| Failure::InvalidResponse)
 }
 
-enum SessionFailure {
+enum OperationFailure {
     Input(String),
     Request(Failure),
 }
 
-impl SessionFailure {
+impl OperationFailure {
     fn message(self) -> String {
         match self {
             Self::Input(message) => message,
             Self::Request(Failure::Service { status: 401, .. }) => ACCOUNT_REQUIRED.into(),
-            Self::Request(failure) => failure.issue("session_management_failed")["message"]
+            Self::Request(failure) => failure.issue("account_operation_failed")["message"]
                 .as_str()
                 .unwrap_or("The account service could not complete this request.")
                 .into(),
@@ -515,12 +531,12 @@ impl SessionFailure {
     }
 }
 
-fn session_argument<'a>(input: &'a Value, field: &str) -> Result<&'a str, SessionFailure> {
+fn session_argument<'a>(input: &'a Value, field: &str) -> Result<&'a str, OperationFailure> {
     input
         .as_str()
         .filter(|value| !crate::js::trim(value).is_empty())
         .filter(|value| crate::js::len(value) <= 128)
-        .ok_or_else(|| SessionFailure::Input(format!("{field} must be a nonempty identifier.")))
+        .ok_or_else(|| OperationFailure::Input(format!("{field} must be a nonempty identifier.")))
 }
 
 fn decode_account_session(row: &Value) -> Option<Value> {
@@ -639,6 +655,8 @@ mod tests {
                 Err(error) => panic!("fixture server did not receive the next request: {error}"),
             }
         };
+        // Winsock can give an accepted socket the listener's nonblocking mode.
+        stream.set_nonblocking(false).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(3)))
             .unwrap();
@@ -945,6 +963,95 @@ mod tests {
             handle(&account, &store, "auth:get-state", Value::Null),
             signed_out()
         );
+        task.join().unwrap();
+    }
+
+    #[test]
+    fn extension_requests_require_an_account_and_only_forward_valid_choices() {
+        const ID: &str = "ada63bf1-e9ec-4baa-9eb7-020e8d1d4e36";
+        const ANSWER: &str = "auth:answer-extension-sign-in-request";
+        const DENY: &str = "auth:deny-extension-sign-in-request";
+        let expected_row =
+            json!({"id":ID,"choices":[25,48,99],"platform":"unknown","createdAt":8,"expiresAt":42});
+        let mut remote_row = expected_row.clone();
+        remote_row["platform"] = json!("future");
+        remote_row["unused"] = json!("omitted");
+        let (account, task) = server(move |listener| {
+            let listed = answer(
+                &listener,
+                "200 OK",
+                json!({"requests":[remote_row,{"id":"bad"}],"snoozedUntil":null}),
+                "",
+            );
+            let approved = answer(
+                &listener,
+                "200 OK",
+                json!({"status":"approved","code":"omitted"}),
+                "",
+            );
+            let denied = answer(&listener, "200 OK", json!({"snoozedUntil":99}), "");
+            let unsnoozed = answer(&listener, "204 No Content", Value::Null, "");
+            for (request, method, path, body) in [
+                (
+                    listed,
+                    "GET",
+                    "/v1/extension-sign-in/requests/".to_owned(),
+                    Value::Null,
+                ),
+                (
+                    approved,
+                    "POST",
+                    format!("/v1/extension-sign-in/requests/{ID}/answer"),
+                    json!({"number":48}),
+                ),
+                (
+                    denied,
+                    "POST",
+                    format!("/v1/extension-sign-in/requests/{ID}/deny"),
+                    json!({"snooze":"1h"}),
+                ),
+                (
+                    unsnoozed,
+                    "DELETE",
+                    "/v1/extension-sign-in/snooze".to_owned(),
+                    Value::Null,
+                ),
+            ] {
+                assert_eq!(request.line.trim_end(), format!("{method} {path} HTTP/1.1"));
+                assert_eq!(
+                    request.headers["authorization"],
+                    "Bearer fixture-extension-session"
+                );
+                assert_eq!(request.body, body);
+            }
+        });
+        let store = Store::memory();
+        let call = |channel, input| {
+            account.handle(&store, channel, &input, |_| {
+                panic!("unexpected sign-in state")
+            })
+        };
+        assert!(call(ANSWER, json!({"id":ID, "number":48})).is_err());
+        store.set_setting(
+            SESSION,
+            &crate::secret::protect("fixture-extension-session").unwrap(),
+        );
+        assert!(call(ANSWER, json!({"id":ID, "number":7})).is_err());
+        assert!(call(DENY, json!({"id":ID, "snooze":"3h"})).is_err());
+        assert!(call(DENY, json!({"id":"../invalid", "snooze":"1h"})).is_err());
+        assert_eq!(
+            call(extension::LIST, Value::Null).unwrap(),
+            json!({"requests":[expected_row],"snoozedUntil":null})
+        );
+        assert_eq!(
+            call(ANSWER, json!({"id":ID, "number":48})).unwrap(),
+            json!({"status":"approved"})
+        );
+        assert_eq!(
+            call(DENY, json!({"id":ID, "snooze":"1h"})).unwrap(),
+            json!({"snoozedUntil":99})
+        );
+        assert_eq!(call(UNSNOOZE, Value::Null).unwrap(), Value::Null);
         task.join().unwrap();
     }
 
