@@ -248,7 +248,7 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `agent:channel-routines:update` · parcial: altera o agendamento, sem disparo automático no canal.
 - `agent:channel-routines:test` · parcial: registra o resultado da tentativa; o executor do canal continua pendente.
 - `agent:attachment-download` · parcial: progresso no salvamento individual local; a interface original acompanha apenas transferências remotas
-- `agent:attachment-import-progress`
+- `agent:attachment-import-progress` · parcial: progresso da gravação local na janela que iniciou a importação; transferência remota pendente
 - `agent:admin:preview-template` · parcial: prévia local, sem publicação ou leitura remota.
 - `agent:admin:publish-template`
 - `agent:admin:unpublish-template`

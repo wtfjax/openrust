@@ -406,7 +406,8 @@ impl Backend {
         if let Some(result) = crate::storage::handle(self, channel, &payload, server) {
             return result;
         }
-        if let Some(result) = crate::attachments::handle(self, channel, &payload, server) {
+        if let Some(result) = crate::attachments::handle(self, channel, &payload, server, renderer)
+        {
             return result;
         }
         if let Some(result) = crate::workspace_files::handle(self, channel, &payload) {

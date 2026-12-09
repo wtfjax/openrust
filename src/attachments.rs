@@ -10,6 +10,7 @@
 //! agent reads them. Drafts last until OpenRust closes, as in OpenBot.
 
 mod download;
+mod import;
 
 use crate::ipc::Backend;
 use crate::store::Store;
@@ -281,118 +282,7 @@ pub struct DataInput {
 
 /// prepareImportedAttachments / AttachmentFiles.prepareDrafts.
 pub fn prepare(paths: &[String], data: Vec<DataInput>) -> Result<Vec<Value>, String> {
-    if paths.is_empty() && data.is_empty() {
-        return Ok(vec![]);
-    }
-    if paths.len() + data.len() > MAX_ATTACHMENTS {
-        return Err(format!("Choose at most {MAX_ATTACHMENTS} files."));
-    }
-    if DRAFTS.lock().unwrap_or_else(|e| e.into_inner()).len() + paths.len() + data.len()
-        > MAX_DRAFTS
-    {
-        return Err(format!("Keep at most {MAX_DRAFTS} draft attachments."));
-    }
-    if paths
-        .iter()
-        .any(|p| p.is_empty() || crate::js::len(p) > 4096)
-    {
-        return Err("An attachment path is invalid.".into());
-    }
-    if data
-        .iter()
-        .any(|d| crate::js::len(&d.name) > NAME_LIMIT || crate::js::len(&d.mime_type) > MIME_LIMIT)
-    {
-        return Err("Attachment metadata is too long.".into());
-    }
-    let mut prepared: Vec<Stored> = Vec::new();
-    let result = (|| {
-        let mut total = 0u64;
-        for source in paths {
-            let source = inspect_source(source)?;
-            let id = uuid::Uuid::new_v4().to_string();
-            let name = sanitize_name(&source.to_string_lossy());
-            let dir = drafts_root().join(&id);
-            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-            let target = dir.join(&name);
-            prepared.push(Stored {
-                id,
-                name: name.clone(),
-                size: 0,
-                mime_type: String::new(),
-                path: target.clone(),
-                sha256: String::new(),
-            });
-            std::fs::copy(&source, &target).map_err(|e| e.to_string())?;
-            let bytes = std::fs::read(&target).map_err(|e| e.to_string())?;
-            if bytes.is_empty() {
-                return Err(format!(
-                    "{name} is empty or OpenBot cannot read it. Save the file again, then attach it again."
-                ));
-            }
-            if bytes.len() as u64 > FILE_BYTES {
-                return Err(format!("{name} is larger than the 100 MB limit."));
-            }
-            total += bytes.len() as u64;
-            if total > TOTAL_BYTES {
-                return Err(TOTAL_TOO_LARGE.into());
-            }
-            let last = prepared
-                .last_mut()
-                .ok_or("An attachment path is invalid.")?;
-            last.size = bytes.len() as u64;
-            last.sha256 = sha256_hex(&bytes);
-            last.mime_type = heif_safe(&name, &bytes, None);
-        }
-        for item in data {
-            let name = sanitize_name(if item.name.is_empty() {
-                "pasted-image.png"
-            } else {
-                &item.name
-            });
-            if item.bytes.is_empty() {
-                return Err(format!(
-                    "{name} is empty or OpenBot cannot read it. Save the file again, then attach it again."
-                ));
-            }
-            if item.bytes.len() as u64 > FILE_BYTES {
-                return Err(format!("{} is larger than the 100 MB limit.", item.name));
-            }
-            total += item.bytes.len() as u64;
-            if total > TOTAL_BYTES {
-                return Err(TOTAL_TOO_LARGE.into());
-            }
-            let id = uuid::Uuid::new_v4().to_string();
-            let dir = drafts_root().join(&id);
-            let given = files::is_supported_name(&name).then_some(item.mime_type.as_str());
-            let mime_type = heif_safe(&name, &item.bytes, given);
-            let target = dir.join(&name);
-            prepared.push(Stored {
-                id,
-                name,
-                size: item.bytes.len() as u64,
-                mime_type,
-                path: target.clone(),
-                sha256: sha256_hex(&item.bytes),
-            });
-            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-            std::fs::write(&target, &item.bytes).map_err(|e| e.to_string())?;
-        }
-        Ok(())
-    })();
-    if let Err(e) = result {
-        for draft in &prepared {
-            if let Some(dir) = draft.path.parent() {
-                let _ = std::fs::remove_dir_all(dir);
-            }
-        }
-        return Err(e);
-    }
-    let summaries = prepared.iter().map(Stored::summary).collect();
-    DRAFTS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .extend(prepared);
-    Ok(summaries)
+    import::prepare(&drafts_root(), &DRAFTS, paths, data, |_, _| {})
 }
 
 /// discardDraft.
@@ -1121,7 +1011,7 @@ fn parse_data(list: &Value) -> Result<Vec<DataInput>, String> {
 }
 
 /// parseImportAttachments.
-fn parse_import(p: &Value) -> Result<(Vec<String>, Vec<DataInput>), String> {
+fn parse_import(p: &Value) -> Result<(Vec<String>, Vec<DataInput>, Option<&str>), String> {
     let (Some(paths), Some(data)) = (p["paths"].as_array(), p["data"].as_array()) else {
         return Err("Invalid attachment import.".into());
     };
@@ -1137,15 +1027,16 @@ fn parse_import(p: &Value) -> Result<(Vec<String>, Vec<DataInput>), String> {
         })
         .collect::<Option<_>>()
         .ok_or("Invalid attachment path.")?;
-    if let Some(r) = p.get("requestId") {
-        let ok = r.as_str().is_some_and(|s| {
-            !crate::js::trim(s).is_empty() && crate::js::len(s) <= IDENTIFIER_LIMIT
-        });
-        if !ok {
-            return Err("requestId is required.".into());
-        }
-    }
-    Ok((paths, parse_data(&p["data"])?))
+    let request_id = p
+        .get("requestId")
+        .map(|value| {
+            value
+                .as_str()
+                .filter(|s| !crate::js::trim(s).is_empty() && crate::js::len(s) <= IDENTIFIER_LIMIT)
+                .ok_or("requestId is required.")
+        })
+        .transpose()?;
+    Ok((paths, parse_data(&p["data"])?, request_id))
 }
 
 fn attachment_id(v: &Value) -> Result<String, String> {
@@ -1470,11 +1361,27 @@ pub fn handle(
     channel: &str,
     p: &Value,
     server: Option<&Value>,
+    renderer: &str,
 ) -> Option<Result<Value, String>> {
     Some(match channel {
-        "agent:import-attachments" => parse_import(p)
-            .and_then(|(paths, data)| prepare(&paths, data))
-            .map(Value::from),
+        "agent:import-attachments" => import::request(
+            &drafts_root(),
+            &DRAFTS,
+            p,
+            server,
+            renderer,
+            |target, progress| {
+                use tauri::{Emitter, EventTarget};
+                if let Some(app) = b.app.get() {
+                    let _ = app.emit_to(
+                        EventTarget::webview(target),
+                        "openbot-ipc",
+                        json!({ "channel": import::EVENT, "value": progress }),
+                    );
+                }
+            },
+        )
+        .map(Value::from),
         "agent:import-attachment-data" => parse_data(p)
             .and_then(|data| prepare(&[], data))
             .map(Value::from),
