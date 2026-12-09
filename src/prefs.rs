@@ -4,7 +4,7 @@
 
 use crate::ipc::Backend;
 use crate::store::Store;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::sync::OnceLock;
 
 fn defaults() -> &'static serde_json::Map<String, Value> {
@@ -24,12 +24,6 @@ const SETTERS: &[(&str, &str, Option<&str>, bool)] = &[
         "app:set-appearance-preference",
         "app:get-appearance-preference",
         Some("app:appearance-preference"),
-        false,
-    ),
-    (
-        "app:set-behavior-preference",
-        "app:get-behavior-preference",
-        None,
         false,
     ),
     (
@@ -125,6 +119,125 @@ pub(crate) fn current_db(db: &rusqlite::Connection, channel: &str) -> Option<Val
 /// Saves the value a startup channel answers from now on.
 pub fn save_in(store: &crate::store::Store, channel: &str, value: &Value) {
     store.set_setting(&key(channel), &value.to_string());
+}
+
+const BEHAVIOR_PREFERENCE: &str = "app:get-behavior-preference";
+const KEEP_AWAKE: &str = "keepAwake";
+const KEEP_AWAKE_ON_BATTERY: &str = "keepAwakeOnBattery";
+const BAD_BEHAVIOR_PREFERENCE: &str = "The app behavior setting is required.";
+
+fn parse_behavior_change(input: &Value) -> Result<Map<String, Value>, String> {
+    let input = input.as_object().ok_or(BAD_BEHAVIOR_PREFERENCE)?;
+    let mut change = Map::new();
+    for name in [
+        "launchAtLogin",
+        "keepRunningInBackground",
+        "useGpu",
+        "quitGuard",
+        KEEP_AWAKE,
+        KEEP_AWAKE_ON_BATTERY,
+    ] {
+        let Some(value) = input.get(name) else {
+            continue;
+        };
+        let valid = if name == "quitGuard" {
+            crate::app_quit::valid_guard(value)
+        } else {
+            value.is_boolean()
+        };
+        if !valid {
+            return Err(BAD_BEHAVIOR_PREFERENCE.into());
+        }
+        change.insert(name.to_owned(), value.clone());
+    }
+    if change.is_empty() {
+        return Err(BAD_BEHAVIOR_PREFERENCE.into());
+    }
+    Ok(change)
+}
+
+fn behavior_in(db: &rusqlite::Connection) -> Map<String, Value> {
+    let mut behavior = defaults()
+        .get(BEHAVIOR_PREFERENCE)
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    if let Some(Value::Object(saved)) = current_db(db, BEHAVIOR_PREFERENCE) {
+        behavior.extend(saved);
+    }
+    behavior
+}
+
+fn save_behavior_preference(
+    store: &Store,
+    mut change: Map<String, Value>,
+    apply_power: impl FnOnce(&Value),
+) -> Result<Value, String> {
+    if !cfg!(target_os = "macos") {
+        change.remove("quitGuard");
+    }
+    if !cfg!(windows) {
+        change.remove(KEEP_AWAKE);
+        change.remove(KEEP_AWAKE_ON_BATTERY);
+    }
+    let db = store.db();
+    let changed = !change.is_empty();
+    let mut behavior = behavior_in(&db);
+    behavior.extend(change);
+    let value = Value::Object(behavior);
+    if changed {
+        Store::set_setting_in(&db, &key(BEHAVIOR_PREFERENCE), &value.to_string())
+            .map_err(|error| error.to_string())?;
+        apply_power(&value);
+    }
+    Ok(value)
+}
+
+fn expose_power_switches(value: &mut Value, supported: bool) {
+    for name in [KEEP_AWAKE, KEEP_AWAKE_ON_BATTERY] {
+        value[name] = if supported {
+            json!(value[name] == true)
+        } else {
+            Value::Null
+        };
+    }
+}
+
+fn behavior_reply(mut value: Value) -> Value {
+    value["launchAtLogin"] = json!(crate::tray::login::enabled());
+    crate::app_quit::expose_guard(&mut value);
+    expose_power_switches(&mut value, cfg!(windows));
+    value
+}
+
+fn set_behavior_preference(b: &Backend, input: &Value) -> Result<Value, String> {
+    let mut change = parse_behavior_change(input)?;
+    if let Some(launch) = change
+        .remove("launchAtLogin")
+        .and_then(|value| value.as_bool())
+    {
+        crate::tray::login::set(launch)?;
+    }
+    #[cfg(windows)]
+    let apply_power = |value: &Value| b.sync_keep_awake(power_preference(value));
+    #[cfg(not(windows))]
+    let apply_power = |_: &Value| {};
+    let value = save_behavior_preference(&b.store, change, apply_power)?;
+    crate::tray::sync(b);
+    Ok(behavior_reply(value))
+}
+
+#[cfg(windows)]
+fn power_preference(value: &Value) -> crate::keep_awake::Preference {
+    crate::keep_awake::Preference {
+        enabled: value[KEEP_AWAKE] == true,
+        on_battery: value[KEEP_AWAKE_ON_BATTERY] == true,
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn keep_awake_at_start(store: &Store) -> crate::keep_awake::Preference {
+    power_preference(&Value::Object(behavior_in(&store.db())))
 }
 
 const NOTIFICATION_PREFERENCE: &str = "notifications:get-preference";
@@ -236,6 +349,11 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
         }
         "app:save-setup" => return Some(save_setup(b, p)),
         "app:get-analytics-default" => return Some(Ok(json!({"enabled": false}))),
+        BEHAVIOR_PREFERENCE => {
+            let behavior = behavior_in(&b.store.db());
+            return Some(Ok(behavior_reply(Value::Object(behavior))));
+        }
+        "app:set-behavior-preference" => return Some(set_behavior_preference(b, p)),
         "app:set-external-link-preference" => {
             return Some(crate::external_links::preference(p).and_then(|value| {
                 crate::store::Store::set_setting_in(
@@ -253,29 +371,10 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
         return Some(Ok(Value::Null));
     }
     if let Some(&(_, getter, event, replace)) = SETTERS.iter().find(|s| s.0 == channel) {
-        // "Launch at login" lives in the system, not in the saved value.
-        if channel == "app:set-behavior-preference" {
-            if p.get("quitGuard")
-                .is_some_and(|guard| !crate::app_quit::valid_guard(guard))
-            {
-                return Some(Err("Invalid quit guard.".into()));
-            }
-            if let Some(on) = p["launchAtLogin"].as_bool() {
-                if let Err(e) = crate::tray::login::set(on) {
-                    return Some(Err(e));
-                }
-            }
-        }
         let mut value = current(b, getter).unwrap_or_else(|| json!({}));
         match (replace, &mut value, p) {
             (false, Value::Object(cur), Value::Object(change)) => {
                 for (k, v) in change {
-                    if channel == "app:set-behavior-preference"
-                        && k == "quitGuard"
-                        && !cfg!(target_os = "macos")
-                    {
-                        continue;
-                    }
                     cur.insert(k.clone(), v.clone());
                 }
             }
@@ -290,11 +389,6 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
                 frame_theme(app, &value);
             }
         }
-        if channel == "app:set-behavior-preference" {
-            crate::tray::sync(b);
-            value["launchAtLogin"] = json!(crate::tray::login::enabled());
-            crate::app_quit::expose_guard(&mut value);
-        }
         return Some(Ok(value));
     }
     let value = &default_value(channel)?;
@@ -306,11 +400,6 @@ pub fn handle(b: &Backend, channel: &str, p: &Value) -> Option<Result<Value, Str
     } else {
         current(b, channel).unwrap_or_else(|| value.clone())
     };
-    let mut value = value;
-    if channel == "app:get-behavior-preference" {
-        value["launchAtLogin"] = json!(crate::tray::login::enabled());
-        crate::app_quit::expose_guard(&mut value);
-    }
     Some(Ok(value))
 }
 
@@ -370,6 +459,90 @@ pub fn appearance_at_start(store: &crate::store::Store) -> Value {
         .and_then(|s| serde_json::from_str(&s).ok())
         .or_else(|| defaults().get("app:get-appearance-preference").cloned())
         .unwrap_or(Value::Null)
+}
+
+#[cfg(test)]
+mod behavior_tests {
+    use super::*;
+
+    #[test]
+    fn behavior_changes_require_at_least_one_valid_contract_field() {
+        for input in [
+            Value::Null,
+            json!([]),
+            json!({"keepAwake": "true"}),
+            json!({"keepAwakeOnBattery": null, "keepRunningInBackground": true}),
+            json!({"keepAwake": true, "quitGuard": "invalid"}),
+            json!({"useGpuAtStart": true}),
+        ] {
+            assert_eq!(
+                parse_behavior_change(&input),
+                Err(BAD_BEHAVIOR_PREFERENCE.into())
+            );
+        }
+        assert_eq!(
+            parse_behavior_change(&json!({"keepAwakeOnBattery": false, "ignored": true})),
+            Ok(Map::from_iter([(
+                KEEP_AWAKE_ON_BATTERY.to_owned(),
+                json!(false)
+            )]))
+        );
+    }
+
+    #[test]
+    fn legacy_and_unsupported_power_preferences_have_explicit_defaults() {
+        let mut legacy = json!({"keepAwakeOnBattery": "true"});
+        expose_power_switches(&mut legacy, true);
+        assert_eq!(
+            legacy,
+            json!({"keepAwake": false, "keepAwakeOnBattery": false})
+        );
+        legacy["keepAwake"] = json!(true);
+        expose_power_switches(&mut legacy, false);
+        assert_eq!(
+            legacy,
+            json!({"keepAwake": null, "keepAwakeOnBattery": null})
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn power_updates_merge_with_saved_behavior_and_apply_the_persisted_preferences() {
+        let store = Store::memory();
+        save_in(
+            &store,
+            BEHAVIOR_PREFERENCE,
+            &json!({
+                "keepRunningInBackground": true, "quitGuard": "always", "useGpu": true,
+            }),
+        );
+        assert_eq!(keep_awake_at_start(&store), Default::default());
+
+        let mut applied = Vec::new();
+        for change in [
+            json!({"keepAwakeOnBattery": true, "quitGuard": "never"}),
+            json!({"keepAwake": true}),
+            json!({"keepAwake": false}),
+        ] {
+            let change = parse_behavior_change(&change).unwrap();
+            let saved = save_behavior_preference(&store, change, |value| {
+                applied.push(power_preference(value));
+            })
+            .unwrap();
+            assert_eq!(current_in(&store, BEHAVIOR_PREFERENCE), Some(saved.clone()));
+            assert_eq!(saved["keepRunningInBackground"], true);
+            assert_eq!(saved["quitGuard"], "always");
+            assert_eq!(saved["useGpu"], true);
+        }
+        assert_eq!(
+            applied
+                .iter()
+                .map(|p| (p.enabled, p.on_battery))
+                .collect::<Vec<_>>(),
+            [(false, true), (true, true), (false, true)]
+        );
+        assert_eq!(keep_awake_at_start(&store), applied[2]);
+    }
 }
 
 #[cfg(test)]

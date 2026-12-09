@@ -27,6 +27,8 @@ pub struct Backend {
     pub workspace_ready: AtomicBool,
     agent_import: crate::agent_import::PreviewSession,
     pub quit: crate::app_quit::QuitState,
+    #[cfg(windows)]
+    pub(crate) keep_awake: crate::keep_awake::KeepAwake,
     seen: Mutex<HashSet<String>>,
     log: Mutex<Option<std::fs::File>>,
     bench: Mutex<Option<Instant>>,
@@ -93,12 +95,21 @@ impl Backend {
             workspace_ready: AtomicBool::new(false),
             agent_import: crate::agent_import::PreviewSession::default(),
             quit: crate::app_quit::QuitState::default(),
+            #[cfg(windows)]
+            keep_awake: Default::default(),
             seen: Mutex::new(HashSet::new()),
             log: Mutex::new(log),
             bench: Mutex::new(bench),
             on_ready: Mutex::new(None),
             app: std::sync::OnceLock::new(),
         })
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn sync_keep_awake(&self, preference: crate::keep_awake::Preference) {
+        if let Err(error) = self.keep_awake.apply(preference) {
+            self.log(&format!("keep awake: {error}"));
+        }
     }
 
     /// First renderer timing report = the interface is up (used by --bench-startup).

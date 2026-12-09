@@ -44,6 +44,8 @@ mod idle_restart;
 mod installed_cli;
 mod ipc;
 mod js;
+#[cfg(windows)]
+mod keep_awake;
 mod library_folders;
 mod local_avatar;
 mod local_profile;
@@ -302,6 +304,8 @@ fn main() {
                 .set(desktop_notifications::disconnected(app.handle().clone()));
             #[cfg(windows)]
             browser_runtime::restore(&handle, &backend.ob);
+            #[cfg(windows)]
+            backend.sync_keep_awake(prefs::keep_awake_at_start(&backend.store));
             app.manage(backend.clone());
             tray::sync(&backend);
             idle_restart::start(backend.clone());
@@ -361,6 +365,8 @@ fn main() {
                 if matches!(event, tauri::RunEvent::Exit)
                     && let Some(backend) = handle.try_state::<Arc<ipc::Backend>>()
                 {
+                    #[cfg(windows)]
+                    backend.keep_awake.shutdown();
                     backend.side_runs.shutdown();
                     #[cfg(windows)]
                     backend.ob.terminals.shutdown();
