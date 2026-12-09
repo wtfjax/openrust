@@ -1,4 +1,6 @@
-//! Local routine destinations and durable Discord delivery for routine and workflow results.
+//! Durable delivery for routine results and Discord workflow outputs.
+
+mod telegram_delivery;
 
 use super::telegram::routine_destinations as telegram;
 use super::{DISCORD_API, database_error, discord_get, places, post, snowflake};
@@ -22,6 +24,8 @@ const UNCERTAIN: &str =
 const INVALID: &str = "Invalid routine request.";
 static SEND: Mutex<()> = Mutex::new(());
 
+pub(super) use telegram_delivery::stop_chat as stop_telegram_chat;
+
 #[derive(Clone)]
 struct Destination {
     connection: String,
@@ -43,8 +47,12 @@ impl Destination {
     }
 
     fn value(&self) -> Value {
+        self.value_for("discord")
+    }
+
+    fn value_for(&self, platform: &str) -> Value {
         json!({
-            "connectionId": self.connection, "platform": "discord", "connectionName": self.connection_name,
+            "connectionId": self.connection, "platform": platform, "connectionName": self.connection_name,
             "placeId": self.place, "placeName": self.place_name,
         })
     }
@@ -177,6 +185,7 @@ fn save_destination(
                 AND d.bot_id = messaging_discord_results.bot_id AND d.place_id = messaging_discord_results.place_id)",
         params![now_ms(), routine, agent],
     ).map_err(database_error)?;
+    telegram_delivery::stop_moved(&tx, agent, routine).map_err(database_error)?;
     tx.commit().map_err(database_error)?;
     Ok(saved)
 }
@@ -220,16 +229,19 @@ pub(crate) fn queue_routine(
     else {
         return Ok(());
     };
+    let now = now_ms();
+    let body = format!("**{}**\n\n{answer}", run.routine_name);
     db.execute(
         "INSERT INTO messaging_discord_results
           (id, run_id, routine_id, agent_id, connection_id, bot_id, connection_name, place_id, place_name, body, status, updated_at)
          SELECT ?1, ?2, d.routine_id, ?3, d.connection_id, d.bot_id, d.connection_name, d.place_id, d.place_name, ?4, 'pending', ?5
          FROM messaging_discord_routine_destinations d JOIN routines r ON d.routine_id = r.id
          WHERE d.routine_id = ?6 AND r.agent_id = ?3
+         AND NOT EXISTS (SELECT 1 FROM messaging_telegram_results WHERE run_id = ?2)
          ON CONFLICT(id) DO NOTHING",
-        params![format!("routine:{}", run.id), run.id, run.agent_id, format!("**{}**\n\n{answer}", run.routine_name), now_ms(), run.routine_id],
+        params![format!("routine:{}", run.id), run.id, run.agent_id, body, now, run.routine_id],
     )?;
-    Ok(())
+    telegram_delivery::queue(db, run, &body, now)
 }
 
 fn deliveries(store: &Store, agent: &str, routine: &str) -> Result<Value, String> {
@@ -237,20 +249,27 @@ fn deliveries(store: &Store, agent: &str, routine: &str) -> Result<Value, String
     let mut statement = db
         .prepare(
             "SELECT run_id, status, reason, attempts, updated_at, sent_at,
-                connection_id, bot_id, connection_name, place_id, place_name
-         FROM messaging_discord_results WHERE agent_id = ?1 AND routine_id = ?2
-         ORDER BY updated_at DESC, run_id LIMIT 100",
+                connection_id, bot_id, connection_name, place_id, place_name, 'discord' AS platform
+             FROM messaging_discord_results WHERE agent_id = ?1 AND routine_id = ?2
+             UNION ALL
+             SELECT run_id, status, reason, attempts, updated_at, sent_at,
+                ?3 || chat_id || ':' || bot_id, bot_id, chat_name, chat_id, chat_name, 'telegram'
+             FROM messaging_telegram_results WHERE agent_id = ?1 AND routine_id = ?2
+             ORDER BY updated_at DESC, run_id LIMIT 100",
         )
         .map_err(database_error)?;
     let rows = statement
-        .query_map(params![agent, routine], |row| {
-            Ok(json!({
-                "runId": row.get::<_, String>(0)?, "status": row.get::<_, String>(1)?,
-                "reason": row.get::<_, Option<String>>(2)?, "attempts": row.get::<_, u32>(3)?,
-                "updatedAt": iso(row.get(4)?), "sentAt": row.get::<_, Option<i64>>(5)?.map(iso),
-                "destination": Destination::read(row, 6)?.value(),
-            }))
-        })
+        .query_map(
+            params![agent, routine, telegram::CONNECTION_PREFIX],
+            |row| {
+                Ok(json!({
+                    "runId": row.get::<_, String>(0)?, "status": row.get::<_, String>(1)?,
+                    "reason": row.get::<_, Option<String>>(2)?, "attempts": row.get::<_, u32>(3)?,
+                    "updatedAt": iso(row.get(4)?), "sentAt": row.get::<_, Option<i64>>(5)?.map(iso),
+                    "destination": Destination::read(row, 6)?.value_for(&row.get::<_, String>(11)?),
+                }))
+            },
+        )
         .map_err(database_error)?;
     rows.collect::<rusqlite::Result<Vec<_>>>()
         .map(Value::Array)
@@ -258,6 +277,9 @@ fn deliveries(store: &Store, agent: &str, routine: &str) -> Result<Value, String
 }
 
 fn resend(store: &Store, agent: &str, run: &str) -> Result<Value, String> {
+    if telegram_delivery::resend(store, agent, run)? {
+        return Ok(Value::Null);
+    }
     let db = store.db();
     let status = db.query_row(
         "SELECT d.status FROM messaging_discord_results d JOIN routine_runs r ON d.run_id = r.id
@@ -286,8 +308,8 @@ fn resend(store: &Store, agent: &str, run: &str) -> Result<Value, String> {
 
 // coverage-partial: routine-results:options — lista canais de texto do Discord e chats verificados do Telegram no host local.
 // coverage-partial: routine-results:destination — lê escolhas locais de Discord e Telegram, sem relay.
-// coverage-partial: routine-results:set-destination — grava canais Discord e chats Telegram verificados; somente Discord entrega resultados.
-// coverage-partial: routine-results:resend — repete apenas envios do Discord com falha confirmada, preservando as partes já aceitas.
+// coverage-partial: routine-results:set-destination — grava canais Discord e chats Telegram locais verificados, com entrega nesses destinos.
+// coverage-partial: routine-results:resend — repete falhas confirmadas no Discord e no Telegram local, preservando as partes já aceitas.
 pub(crate) fn handle(ob: &Ob, channel: &str, input: &Value) -> Option<Result<Value, String>> {
     match channel {
         "routine-results:options" => return Some(options(&ob.store, DISCORD_API)),
@@ -564,6 +586,7 @@ pub(crate) fn start(ob: Arc<Ob>) {
     if STARTED.set(()).is_err() {
         return;
     }
+    telegram_delivery::start(ob.clone());
     let _ = recover(&ob.store);
     std::thread::spawn(move || {
         loop {
@@ -593,7 +616,7 @@ pub(crate) fn start(ob: Arc<Ob>) {
 mod tests {
     use super::*;
 
-    fn fixture() -> (Store, Run, Destination) {
+    pub(super) fn fixture() -> (Store, Run, Destination) {
         let store = Store::memory();
         let encrypted =
             crate::secret::protect("synthetic-result-token").unwrap_or_else(|| "fixture".into());
@@ -679,7 +702,7 @@ mod tests {
 
     const OFFLINE_API: &str = "http://127.0.0.1:1";
 
-    fn register_telegram(store: &Store) {
+    pub(super) fn register_telegram(store: &Store) {
         store
             .db()
             .execute_batch(
@@ -694,7 +717,7 @@ mod tests {
             .unwrap();
     }
 
-    fn telegram_choice(connection: &str, place: &str) -> Value {
+    pub(super) fn telegram_choice(connection: &str, place: &str) -> Value {
         json!({"connectionId": connection, "placeId": place, "placeName": "Client label"})
     }
 
@@ -756,7 +779,7 @@ mod tests {
     }
 
     #[test]
-    fn switching_platforms_replaces_the_choice_without_queueing_a_telegram_result() {
+    fn switching_platforms_keeps_previous_runs_on_their_original_destination() {
         let (store, run, discord) = fixture();
         register_telegram(&store);
         store.db().execute_batch(
@@ -794,12 +817,17 @@ mod tests {
             "stopped"
         );
         assert!(resend(&store, "agent-a", "run").is_err());
-        store
-            .db()
-            .execute("DELETE FROM messaging_discord_results", [])
-            .unwrap();
         queue_routine(&store.db(), &run, Some("Telegram answer")).unwrap();
-        assert_eq!(deliveries(&store, "agent-a", "routine").unwrap(), json!([]));
+        assert_eq!(
+            deliveries(&store, "agent-a", "routine")
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        let telegram_run = another_run(&store, "telegram-run", "routine");
+        queue_routine(&store.db(), &telegram_run, Some("Telegram answer")).unwrap();
 
         set_discord().unwrap();
         assert_eq!(
@@ -807,11 +835,19 @@ mod tests {
             discord.value()
         );
         assert!(telegram::chosen(&store.db(), "routine").unwrap().is_none());
-        queue_routine(&store.db(), &run, Some("New Discord answer")).unwrap();
-        assert_eq!(
-            deliveries(&store, "agent-a", "routine").unwrap()[0]["status"],
-            "pending"
-        );
+        queue_routine(&store.db(), &telegram_run, Some("Duplicate Discord answer")).unwrap();
+        let discord_run = another_run(&store, "discord-run", "routine");
+        queue_routine(&store.db(), &discord_run, Some("New Discord answer")).unwrap();
+        let history = deliveries(&store, "agent-a", "routine").unwrap();
+        let history = history.as_array().unwrap();
+        assert_eq!(history.len(), 3);
+        assert!(history.iter().any(|item| item["runId"] == "telegram-run"
+            && item["status"] == "failed"
+            && item["reason"] == "stopped"
+            && item["destination"]["platform"] == "telegram"));
+        assert!(history.iter().any(|item| item["runId"] == "discord-run"
+            && item["status"] == "pending"
+            && item["destination"]["platform"] == "discord"));
         let origin: (String, String, i64, String, String) = store.db().query_row(
             "SELECT chat_id, bot_id, message_id, thread_key, state FROM messaging_telegram_messages
              JOIN messaging_telegram_replies USING (chat_id, bot_id, message_id)",
@@ -822,6 +858,17 @@ mod tests {
             origin,
             ("-101".into(), "31".into(), 87, "t7".into(), "ready".into())
         );
+    }
+
+    pub(super) fn another_run(store: &Store, id: &str, routine: &str) -> Run {
+        store.db().execute(
+            "INSERT INTO routine_runs
+               (id, routine_id, agent_id, kind, scheduled_for, routine_name, instruction, status, created_at, updated_at)
+             SELECT ?1, id, agent_id, 'test', '2026-01-01', name, instruction, 'succeeded', '2026-01-01', '2026-01-01'
+             FROM routines WHERE id = ?2",
+            params![id, routine],
+        ).unwrap();
+        crate::routines::run_by_id(store, id).unwrap()
     }
 
     #[cfg(windows)]

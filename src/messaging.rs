@@ -122,6 +122,30 @@ CREATE TABLE IF NOT EXISTS messaging_telegram_routine_destinations (
     bot_id TEXT NOT NULL,
     chat_name TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS messaging_telegram_results (
+    sequence INTEGER PRIMARY KEY,
+    run_id TEXT NOT NULL UNIQUE,
+    routine_id TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    chat_id TEXT NOT NULL,
+    bot_id TEXT NOT NULL,
+    chat_name TEXT NOT NULL,
+    parts TEXT,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'sending', 'sent', 'failed', 'uncertain')),
+    reason TEXT,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_part INTEGER NOT NULL DEFAULT 0 CHECK (next_part >= 0),
+    retry_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    sent_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS messaging_telegram_results_pending
+    ON messaging_telegram_results(status, retry_at, sequence);
+CREATE INDEX IF NOT EXISTS messaging_telegram_results_chat
+    ON messaging_telegram_results(chat_id, bot_id, status, sequence);
+CREATE INDEX IF NOT EXISTS messaging_telegram_results_routine
+    ON messaging_telegram_results(agent_id, routine_id, updated_at);
 CREATE TABLE IF NOT EXISTS messaging_telegram_orchestrator (
     singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
     agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE

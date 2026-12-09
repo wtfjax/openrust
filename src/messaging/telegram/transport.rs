@@ -15,19 +15,23 @@ trait Transport {
     fn acknowledge(&self, delivery: &str) -> Result<(), &'static str>;
 }
 
-struct Loopback {
+pub(in crate::messaging) struct Loopback {
     updates: String,
     replies: String,
     client: ureq::Agent,
 }
 
 impl Loopback {
-    fn new(port: NonZeroU16) -> Self {
+    pub(in crate::messaging) fn new(port: NonZeroU16) -> Self {
         Self {
             updates: format!("http://127.0.0.1:{port}/telegram/updates"),
             replies: format!("http://127.0.0.1:{port}/telegram/replies"),
             client: link::local_client(),
         }
+    }
+
+    pub(in crate::messaging) fn configured() -> Option<Self> {
+        link::configured_port().map(Self::new)
     }
 }
 
@@ -576,7 +580,7 @@ mod tests {
             idempotency_key: "telegram:123:42:1:0".into(),
             chat_id: "123",
             bot_id: "42",
-            reply_to_message_id: 1,
+            reply_to_message_id: Some(1),
             topic_id: None,
             text: "response",
         };

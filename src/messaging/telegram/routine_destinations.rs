@@ -47,6 +47,23 @@ fn valid_chat_id(chat: &str) -> bool {
     valid_id(chat.strip_prefix('-').unwrap_or(chat))
 }
 
+pub(in crate::messaging) fn enabled(
+    db: &Connection,
+    chat: &str,
+    bot: &str,
+) -> rusqlite::Result<Option<bool>> {
+    if !valid_chat_id(chat) || !valid_id(bot) {
+        return Ok(None);
+    }
+    db.query_row(
+        "SELECT enabled FROM messaging_telegram_chats c
+         WHERE c.workspace_id = ?1 AND c.bot_user_id = ?2 AND c.disconnected = 0
+           AND NOT EXISTS (SELECT 1 FROM messaging_telegram_relay_chats r WHERE r.chat_id = c.workspace_id)",
+        params![chat, bot],
+        |row| row.get(0),
+    ).optional()
+}
+
 pub(in crate::messaging) fn options(db: &Connection) -> rusqlite::Result<Vec<Value>> {
     let mut stmt = db.prepare(&format!("{ACTIVE_CHATS} ORDER BY created_at, workspace_id"))?;
     let mut rows = stmt.query([])?;

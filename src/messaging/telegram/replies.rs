@@ -9,24 +9,25 @@ const RETRY_DELAY_MS: i64 = 2_000;
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct Part<'a> {
-    pub(super) idempotency_key: String,
-    pub(super) chat_id: &'a str,
-    pub(super) bot_id: &'a str,
-    pub(super) reply_to_message_id: i64,
+pub(in crate::messaging) struct Part<'a> {
+    pub idempotency_key: String,
+    pub chat_id: &'a str,
+    pub bot_id: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) topic_id: Option<i64>,
-    pub(super) text: &'a str,
+    pub reply_to_message_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub topic_id: Option<i64>,
+    pub text: &'a str,
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum Failure {
+pub(in crate::messaging) enum Failure {
     Retry,
     Refused,
     Uncertain,
 }
 
-pub(super) trait Transport {
+pub(in crate::messaging) trait Transport {
     fn send(&self, part: &Part<'_>) -> Result<(), Failure>;
 }
 
@@ -65,9 +66,7 @@ pub(crate) fn delivery_cancelled(store: &Store, item: i64) {
 pub(crate) fn turn_ended(store: &Store, item: i64, status: &str, answer: Option<&str>) {
     let answer = answer.map(str::trim).filter(|value| !value.is_empty());
     if let ("completed", Some(answer)) = (status, answer) {
-        let text = inert_mentions(answer);
-        let parts: Vec<_> = post::chunks_with_limit(&text, PART_LIMIT).collect();
-        let Ok(parts) = serde_json::to_string(&parts) else {
+        let Ok(parts) = encode_parts(answer) else {
             return;
         };
         let _ = store.db().execute(
@@ -88,6 +87,11 @@ pub(crate) fn turn_ended(store: &Store, item: i64, status: &str, answer: Option<
             params![state, item],
         );
     }
+}
+
+pub(in crate::messaging) fn encode_parts(text: &str) -> serde_json::Result<String> {
+    let text = inert_mentions(text);
+    serde_json::to_string(&post::chunks_with_limit(&text, PART_LIMIT).collect::<Vec<_>>())
 }
 
 fn inert_mentions(text: &str) -> String {
@@ -203,7 +207,7 @@ fn send_next(store: &Store, transport: &impl Transport) -> rusqlite::Result<bool
             ),
             chat_id: &delivery.chat,
             bot_id: &delivery.bot,
-            reply_to_message_id: delivery.message,
+            reply_to_message_id: Some(delivery.message),
             topic_id: topic,
             text,
         }),

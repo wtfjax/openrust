@@ -3,9 +3,9 @@
 mod inbound;
 mod link;
 pub(crate) mod relay;
-mod replies;
+pub(super) mod replies;
 pub(super) mod routine_destinations;
-mod transport;
+pub(super) mod transport;
 
 pub(super) use replies::delivery_cancelled;
 pub(crate) use replies::turn_ended;
@@ -268,6 +268,7 @@ fn disconnect(
     )?;
     if changed != 0 {
         replies::stop_chat(&tx, workspace)?;
+        super::results::stop_telegram_chat(&tx, workspace)?;
     }
     tx.commit()?;
     Ok(changed)

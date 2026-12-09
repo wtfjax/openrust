@@ -104,6 +104,8 @@ O mesmo conector deve responder a `GET /telegram/updates` com 204 quando não ho
 
 Ao concluir um turno Telegram recebido após esta atualização, OpenRust envia `POST /telegram/replies` ao conector com `chatId`, `botId`, `replyToMessageId`, `topicId` (quando existe), `text` e `idempotencyKey`. Aceite cada chave uma única vez e retorne 2xx apenas depois de registrar a parte localmente. Uma resposta 429 informa que a parte pode ser tentada novamente com a mesma chave. Uma entrega sem confirmação fica como incerta no SQLite. O OpenRust envia essas requisições somente ao conector na própria máquina.
 
+Resultados de rotinas usam o mesmo endpoint e omitem `replyToMessageId` e `topicId`. O conector deve entregar essas partes como mensagens no chat. O OpenRust guarda a ordem das partes e retoma da primeira pendente após uma recusa confirmada. A fila espera a reativação de um chat pausado.
+
 ## Próximos passos
 
 0. Completar os ajustes do servidor para atualização, voz, sinal e identidade remota. Os recursos sem implementação ainda usam o backend
