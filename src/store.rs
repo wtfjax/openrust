@@ -168,6 +168,15 @@ CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS provider_account_metadata (
+    provider TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    state TEXT NOT NULL,
+    label TEXT,
+    email TEXT,
+    uses_api_key INTEGER CHECK (uses_api_key IN (0, 1)),
+    PRIMARY KEY (provider, account_id)
+);
 PRAGMA user_version = 1;
 "#;
 

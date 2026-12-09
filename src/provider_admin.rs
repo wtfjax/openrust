@@ -2,6 +2,7 @@
 //! passed to the provider process only when it launches.
 // coverage-partial: provider-admin:set-api-key — credencial local para Claude, Codex e Antigravity; instalação de CLI e login gerenciado ainda faltam.
 // coverage-partial: provider-admin:clear-api-key — remove a credencial do OpenRust; a conta global da CLI permanece intacta.
+// coverage-partial: provider-admin:accounts — lê os metadados de contas registrados no servidor local, sem login, pools ou administração remota.
 // coverage-partial: provider-admin:host-default-provider — consulta do servidor local; falta a administração de servidores remotos.
 // coverage-partial: provider-admin:set-host-default-provider — preferência do servidor local; falta a administração de servidores remotos.
 // coverage-partial: provider-admin:provider-use — consulta quais provedores estão desligados no servidor local.
@@ -12,6 +13,8 @@
 use crate::{ipc::Backend, store::Store};
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
+
+mod accounts;
 
 const PROVIDERS: &[&str] = &[
     "codex",
@@ -301,6 +304,11 @@ pub fn handle(
         Ok(())
     };
     let result = match channel {
+        "provider-admin:accounts" => require_local_host(
+            scope,
+            "Provider accounts are only available on the local server.",
+        )
+        .and_then(|()| accounts::list(&b.store, &scope["payload"])),
         "provider-admin:host-default-provider" => require_local_host(scope, LOCAL_DEFAULT_ONLY)
             .map(|()| default_provider_snapshot(crate::prefs::setup_state(&b.store))),
         "provider-admin:set-host-default-provider" => require_local_host(scope, LOCAL_DEFAULT_ONLY)
