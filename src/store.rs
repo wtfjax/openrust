@@ -112,6 +112,7 @@ CREATE TABLE IF NOT EXISTS messages (
     created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS messages_agent ON messages(agent_id, id);
+CREATE INDEX IF NOT EXISTS messages_agent_created ON messages(agent_id, created_at);
 CREATE TABLE IF NOT EXISTS queue (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     agent_id TEXT NOT NULL,

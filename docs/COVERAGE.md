@@ -219,7 +219,7 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 
 ### agent
 
-- `agent:get-analytics`
+- `agent:get-analytics` · parcial: atividade do chat principal local; sem registros históricos de tokens, custos ou modelos.
 - `agent:channels:list` · parcial: lista histórico e sessões locais; faltam tarefas e servidores remotos
 - `agent:channels:read` · parcial: pagina histórico e estados das menções locais; faltam tarefas e servidores remotos
 - `agent:channels:command` · parcial: executa menções locais com streaming; faltam tarefas, anexos e roteamento automático

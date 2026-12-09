@@ -150,6 +150,8 @@ pub fn handle(
         "agent:get-usage" => {
             crate::usage::get_usage(&b.ob, &b.detected, p.as_str().filter(|s| !s.is_empty()))
         }
+        // coverage-partial: agent:get-analytics — atividade do chat principal local; sem registros históricos de tokens, custos ou modelos.
+        "agent:get-analytics" => crate::agent_analytics::get(&b.store, p, server),
         _ => return None,
     })
 }
