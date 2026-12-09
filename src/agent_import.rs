@@ -2,13 +2,14 @@
 
 mod archive;
 
-use self::archive::{Archive, MANIFEST, MAX_ARCHIVE_BYTES, safe_path};
+use self::archive::{Archive, MANIFEST, MAX_ARCHIVE_BYTES};
 use crate::agent_templates::{
     AGENT_DESCRIPTION_LIMIT, AGENT_NAME_LIMIT, AGENT_TITLE_LIMIT, ROUTINE_INSTRUCTION_LIMIT,
     ROUTINE_NAME_LIMIT, bounded, required,
 };
 use crate::ipc::Backend;
 use crate::ob::LOCAL_SERVER;
+use crate::paths::portable_relative;
 use crate::store::{Store, now_ms};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
@@ -84,7 +85,7 @@ fn relative<'a>(value: &'a Value, agent_key: &str) -> Result<Option<&'a str>, St
     let path = value
         .as_str()
         .map(|path| path.trim_end_matches('/'))
-        .filter(|path| safe_path(path) && path.starts_with(&format!("agents/{agent_key}/")))
+        .filter(|path| portable_relative(path) && path.starts_with(&format!("agents/{agent_key}/")))
         .ok_or_else(|| format!("Agent \"{agent_key}\" has an invalid archive path."))?;
     Ok(Some(path))
 }

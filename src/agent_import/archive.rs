@@ -117,41 +117,6 @@ fn directory(input: &mut (impl Read + Seek), size: u64) -> Result<(usize, u64), 
     Ok((count as usize, offset))
 }
 
-fn reserved_device(part: &str) -> bool {
-    let stem = part
-        .split('.')
-        .next()
-        .unwrap_or("")
-        .trim_end_matches(' ')
-        .to_ascii_uppercase();
-    matches!(
-        stem.as_str(),
-        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-    ) || stem
-        .strip_prefix("COM")
-        .or_else(|| stem.strip_prefix("LPT"))
-        .is_some_and(|suffix| {
-            matches!(
-                suffix,
-                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
-            )
-        })
-}
-
-pub(super) fn safe_path(path: &str) -> bool {
-    !path.is_empty()
-        && path.len() <= 4096
-        && !path
-            .chars()
-            .any(|ch| ch.is_control() || "\\:<>*?\"|".contains(ch))
-        && path.split('/').all(|part| {
-            !part.is_empty()
-                && crate::js::len(part) <= 255
-                && !part.ends_with(['.', ' '])
-                && !reserved_device(part)
-        })
-}
-
 fn ignored(path: &str) -> bool {
     path.split('/')
         .any(|part| part.eq_ignore_ascii_case(".git") || part.eq_ignore_ascii_case("node_modules"))
@@ -191,7 +156,7 @@ impl<R: Read + Seek> Archive<R> {
             let name = joined.strip_suffix('/').unwrap_or(&joined);
             let folder = joined.ends_with('/');
             let kind = member.unix_mode().unwrap_or(0) & 0o170000;
-            if !safe_path(name)
+            if !crate::paths::portable_relative(name)
                 || !matches!(kind, 0 | 0o040000 | 0o100000)
                 || (kind == 0o040000 && !folder)
                 || !names.insert(name.to_lowercase())

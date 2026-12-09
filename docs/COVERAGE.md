@@ -3,7 +3,7 @@
 Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 (`packages/contracts/src/ipc-endpoints.ts`) que o backend em Rust responde. A contagem é estática e exclui os canais marcados como parciais no código.
 
-**428 de 1004 canais (43%).**
+**431 de 1004 canais (43%).**
 
 | Área | Em Rust | Faltam |
 |---|---:|---:|
@@ -36,7 +36,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 | `remote-desktop` | 1 | 7 |
 | `acp-registry` | 0 | 6 |
 | `bitwarden-connector` | 1 | 6 |
-| `skills` | 11 | 5 |
 | `link-account` | 0 | 5 |
 | `hosted-sites` | 0 | 5 |
 | `license` | 0 | 5 |
@@ -49,6 +48,7 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 | `notifications` | 3 | 3 |
 | `workflows` | 29 | 3 |
 | `background-processes` | 0 | 2 |
+| `skills` | 14 | 2 |
 | `marketplace-agents` | 5 | 2 |
 | `shared` | 0 | 2 |
 | `storage` | 11 | 2 |
@@ -666,14 +666,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `bitwarden-connector:host-connect`
 - `bitwarden-connector:host-disconnect`
 
-### skills
-
-- `skills:local-create`
-- `skills:local-revise`
-- `skills:local-install`
-- `skills:choose-package`
-- `skills:submit`
-
 ### link-account
 
 - `link-account:status`
@@ -753,6 +745,11 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 
 - `background-processes:list`
 - `background-processes:stop`
+
+### skills
+
+- `skills:choose-package`
+- `skills:submit`
 
 ### marketplace-agents
 
