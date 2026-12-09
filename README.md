@@ -147,11 +147,11 @@ openrust agents
 
 | | |
 |---|---|
-| Canais IPC do OpenBot respondidos em Rust | **429 de 1004 (43%)** |
+| Canais IPC do OpenBot respondidos em Rust | **444 de 1004 (44%)** |
 | Fase atual | **Fase 2 de 4: portar o backend, canal por canal** |
 | Interface | 100% a original do OpenBot (SolidJS), sem telas inventadas |
 | Backend em Node/Electron restante | nenhum: o que não foi portado cai num backend de pré-visualização vazio, só para a tela abrir |
-| Testes automáticos | 225 testes em Rust (`cargo test`), mais unidades conferidas com o rust-anything ([docs/PORTED.md](docs/PORTED.md)) |
+| Testes automáticos | 396 testes em Rust (`cargo test`), mais unidades conferidas com o rust-anything ([docs/PORTED.md](docs/PORTED.md)) |
 | Plataforma testada | Windows 11 (WebView2). Linux e macOS compilam pelo Tauri, mas ainda não foram testados |
 
 ### As fases do projeto
@@ -241,7 +241,7 @@ Em ordem de prioridade:
    abre um novo `codex app-server` ou processo ACP a cada vez.
 5. **Integrações (Fase 3)**: mensageiros, e-mail, navegador embutido, Computer Use, voz, cofre de senhas e
    conectores.
-6. **Notificações nativas**, "Impedir suspensão" e a confirmação ao fechar com agentes trabalhando.
+6. **Notificações nativas** e suporte a "Impedir suspensão" fora do Windows.
 7. **Desempenho (Fase 4)**: medir e reduzir o tempo de abertura e a memória do WebView2. Testar também em Linux e macOS.
 
 Lacunas conhecidas nas partes já portadas:
