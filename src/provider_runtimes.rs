@@ -1,6 +1,7 @@
-//! Provider runtime catalog, local storage measurement and Codex archive caching.
+//! Provider runtime catalog, local storage measurement and isolated Codex installation.
 
 mod archive;
+mod install;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -132,12 +133,14 @@ struct State {
     codex: Option<CatalogEntry>,
     transfer: Option<Transfer>,
     cached_archive: Option<CatalogEntry>,
+    installed_version: Option<String>,
     archive_error: Option<String>,
 }
 
 struct Transfer {
     cancel: Arc<AtomicBool>,
     percent: u64,
+    finishing: bool,
 }
 
 impl Runtimes {
@@ -224,20 +227,32 @@ impl Runtimes {
                         worker_emit(snapshot(pinned, Some(archive::TARGET), &state));
                     }
                 });
-                let mut state = runtimes.state.lock().unwrap_or_else(|e| e.into_inner());
-                let result = transferred.and_then(|archive| {
-                    if worker_cancel.load(Ordering::Acquire) {
-                        archive.discard()?;
-                        Err(archive::Failure::Cancelled)
-                    } else {
-                        archive.commit(&worker_cancel)
+                let prepared = transferred.and_then(|archive| {
+                    {
+                        let mut state = runtimes.state.lock().unwrap_or_else(|e| e.into_inner());
+                        archive.commit(&worker_cancel)?;
+                        state.cached_archive = Some(entry.clone());
+                        if let Some(transfer) = &mut state.transfer {
+                            transfer.finishing = true;
+                        }
+                        state.revision += 1;
+                        worker_emit(snapshot(pinned, Some(archive::TARGET), &state));
                     }
+                    install::Staged::from_cache(&root, &entry, &worker_cancel)
                 });
+                let mut state = runtimes.state.lock().unwrap_or_else(|e| e.into_inner());
+                let result = prepared.and_then(|staged| staged.promote(&worker_cancel));
                 match result {
-                    Ok(()) => state.cached_archive = Some(entry),
+                    Ok(()) => state.installed_version = Some(entry.version),
                     Err(archive::Failure::Cancelled) => {}
                     Err(archive::Failure::Failed(message)) => {
-                        state.cached_archive = None;
+                        if !state
+                            .transfer
+                            .as_ref()
+                            .is_some_and(|transfer| transfer.finishing)
+                        {
+                            state.cached_archive = None;
+                        }
                         state.archive_error = Some(message);
                     }
                 }
@@ -248,7 +263,11 @@ impl Runtimes {
             })
             .map_err(|error| format!("Could not start the Codex archive download: {error}"))?;
         state.archive_error = None;
-        state.transfer = Some(Transfer { cancel, percent: 0 });
+        state.transfer = Some(Transfer {
+            cancel,
+            percent: 0,
+            finishing: false,
+        });
         state.revision += 1;
         let view = snapshot(pinned, Some(archive::TARGET), &state);
         emit(view.clone());
@@ -353,7 +372,7 @@ fn supported_download(input: &Value, target: Option<&str>) -> Result<(), String>
     if input.as_str() == Some("codex") && target == Some(archive::TARGET) {
         Ok(())
     } else {
-        Err("This OpenRust build only caches Codex archives on Windows x64.".into())
+        Err("This OpenRust build only supports the pinned Codex package on Windows x64.".into())
     }
 }
 
@@ -376,13 +395,27 @@ fn snapshot(pinned: &Catalog, target: Option<&str>, state: &State) -> Value {
     let status = |runtime: &str| {
         if runtime == "codex" && target == Some(archive::TARGET) {
             let (phase, progress, message) = if let Some(transfer) = &state.transfer {
-                (
-                    "downloading",
-                    Some(transfer.percent),
-                    "Downloading the pinned Codex archive.",
-                )
+                if transfer.finishing {
+                    (
+                        "finishing",
+                        None,
+                        "Verifying and preparing the local Codex installation.",
+                    )
+                } else {
+                    (
+                        "downloading",
+                        Some(transfer.percent),
+                        "Downloading the pinned Codex archive.",
+                    )
+                }
             } else if let Some(error) = &state.archive_error {
                 ("download-error", None, error.as_str())
+            } else if state.installed_version.is_some() {
+                (
+                    "not-downloaded",
+                    None,
+                    "Codex was installed locally. OpenRust continues to use the selected CLI.",
+                )
             } else if state.cached_archive.is_some() {
                 (
                     "not-downloaded",
@@ -393,7 +426,7 @@ fn snapshot(pinned: &Catalog, target: Option<&str>, state: &State) -> Value {
                 (
                     "not-downloaded",
                     None,
-                    "OpenRust can cache the pinned Codex archive. The runtime needs a separate installation.",
+                    "OpenRust can prepare the pinned Codex runtime locally.",
                 )
             };
             return json!({
@@ -428,6 +461,7 @@ fn snapshot(pinned: &Catalog, target: Option<&str>, state: &State) -> Value {
                 "version": entry.version,
                 "downloadBytes": entry.download_bytes,
             })),
+            "installedVersion": state.installed_version,
         },
     })
 }
@@ -935,6 +969,14 @@ mod tests {
     use std::thread;
 
     fn response(code: u16, body: String, delay: Duration) -> (String, thread::JoinHandle<()>) {
+        response_bytes(code, body.into_bytes(), delay)
+    }
+
+    fn response_bytes(
+        code: u16,
+        body: Vec<u8>,
+        delay: Duration,
+    ) -> (String, thread::JoinHandle<()>) {
         let socket = TcpListener::bind("127.0.0.1:0").unwrap();
         let endpoint = format!("http://{}/releases/latest", socket.local_addr().unwrap());
         let worker = thread::spawn(move || {
@@ -955,9 +997,10 @@ mod tests {
             thread::sleep(delay);
             let _ = write!(
                 stream,
-                "HTTP/1.1 {code} Fixture\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                "HTTP/1.1 {code} Fixture\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                 body.len()
             );
+            let _ = stream.write_all(&body);
         });
         (endpoint, worker)
     }
@@ -1078,6 +1121,11 @@ mod tests {
             self.0.join(".openrust/provider-runtimes/codex/win32-x64")
         }
 
+        fn install_root(&self) -> PathBuf {
+            self.0
+                .join(".openrust/provider-runtime-installs/codex/win32-x64")
+        }
+
         fn write_archive(&self, entry: &CatalogEntry, contents: &[u8]) -> PathBuf {
             let version = self.archive_root().join(&entry.version);
             fs::create_dir_all(&version).unwrap();
@@ -1127,18 +1175,18 @@ mod tests {
     }
 
     #[test]
-    fn promotes_verified_archive_without_reporting_installed_and_reuses_verified_cache() {
+    fn downloads_and_installs_verified_fixture_without_activating_the_runtime() {
         let scratch = Scratch::new();
         let runtime = Arc::new(Runtimes::default());
         let pinned = catalog().unwrap();
-        let data = "synthetic archive data";
-        let (url, server) = response(200, data.into(), Duration::ZERO);
+        let data = install::fixture_package("1.0.0", None);
+        let (url, server) = response_bytes(200, data.clone(), Duration::ZERO);
         let (send, events) = std::sync::mpsc::channel();
         let begin = runtime
             .start_archive(
                 scratch.0.clone(),
                 pinned,
-                fixture_archive(&url, data.as_bytes()),
+                fixture_archive(&url, &data),
                 move |event| {
                     send.send(event).unwrap();
                 },
@@ -1153,8 +1201,10 @@ mod tests {
                 next["revision"].as_u64().unwrap(),
                 event["revision"].as_u64().unwrap() + 1
             );
-            if next["providers"]["codex"]["phase"] != "downloading" {
+            if next["providers"]["codex"]["phase"] == "finishing" {
                 assert_eq!(event["providers"]["codex"]["progress"], 99);
+            } else if next["providers"]["codex"]["phase"] != "downloading" {
+                assert_eq!(event["providers"]["codex"]["phase"], "finishing");
                 break next;
             }
             event = next;
@@ -1162,6 +1212,24 @@ mod tests {
         assert_eq!(done["providers"]["codex"]["phase"], "not-downloaded");
         assert!(done["providers"]["codex"]["version"].is_null());
         assert_eq!(done["catalog"]["cachedArchive"]["version"], "1.0.0");
+        assert_eq!(done["catalog"]["installedVersion"], "1.0.0");
+        let installed = scratch.install_root().join("1.0.0");
+        assert_eq!(
+            fs::read(installed.join("bin/codex.exe")).unwrap(),
+            b"fixture data, not an executable"
+        );
+        let record: Value =
+            serde_json::from_slice(&fs::read(installed.join("openrust-install.json")).unwrap())
+                .unwrap();
+        assert_eq!(
+            record["archiveSha256"],
+            format!("{:x}", Sha256::digest(&data))
+        );
+        assert_eq!(
+            record["files"]["bin/codex.exe"],
+            format!("{:x}", Sha256::digest(b"fixture data, not an executable"))
+        );
+        assert!(record["files"]["LICENSE"].is_string());
         server.join().unwrap();
         let root = scratch.archive_root();
         let version = root.join("1.0.0");
@@ -1172,9 +1240,9 @@ mod tests {
             .unwrap()
             .unwrap()
             .path();
-        assert_eq!(fs::read(&archive).unwrap(), data.as_bytes());
+        assert_eq!(fs::read(&archive).unwrap(), data);
 
-        let request = || fixture_archive("http://127.0.0.1:1/unused", data.as_bytes());
+        let request = || fixture_archive("http://127.0.0.1:1/unused", &data);
         let cancel = AtomicBool::new(false);
         assert!(matches!(
             request().receive(&scratch.0, &cancel, |_| {}),
@@ -1184,6 +1252,144 @@ mod tests {
         assert!(
             matches!(request().receive(&scratch.0, &cancel, |_| {}), Err(archive::Failure::Failed(message)) if message.contains("digest"))
         );
+        fs::write(&archive, &data).unwrap();
+        let expired = SystemTime::now() + RETENTION * 2;
+        let entry = request().entry;
+        assert_eq!(
+            runtime
+                .codex_reclaimable_bytes(&scratch.0, &entry, expired, || true)
+                .unwrap(),
+            data.len() as u64
+        );
+        let after_removal = runtime
+            .remove_at(
+                &scratch.0,
+                pinned,
+                &entry,
+                expired,
+                archive::Removable::delete,
+                |_| {},
+            )
+            .unwrap();
+        assert!(!archive.exists());
+        assert!(after_removal["catalog"]["cachedArchive"].is_null());
+        assert_eq!(after_removal["catalog"]["installedVersion"], "1.0.0");
+        assert!(installed.join("openrust-install.json").is_file());
+    }
+
+    #[test]
+    fn reports_installation_failure_and_retains_verified_archive() {
+        let scratch = Scratch::new();
+        let runtime = Arc::new(Runtimes::default());
+        let data = install::fixture_package("2.0.0", None);
+        let (url, server) = response_bytes(200, data.clone(), Duration::ZERO);
+        let (send, events) = std::sync::mpsc::channel();
+        runtime
+            .start_archive(
+                scratch.0.clone(),
+                catalog().unwrap(),
+                fixture_archive(&url, &data),
+                move |event| {
+                    send.send(event).unwrap();
+                },
+            )
+            .unwrap();
+        let mut phase = None;
+        loop {
+            let event = events.recv_timeout(TIMEOUT).unwrap();
+            let status = &event["providers"]["codex"];
+            if status["phase"] == "download-error" {
+                assert_eq!(phase.as_deref(), Some("finishing"));
+                assert!(status["message"].as_str().unwrap().contains("manifest"));
+                assert_eq!(event["catalog"]["cachedArchive"]["version"], "1.0.0");
+                assert!(event["catalog"]["installedVersion"].is_null());
+                break;
+            }
+            phase = status["phase"].as_str().map(str::to_owned);
+        }
+        server.join().unwrap();
+        let cached = scratch
+            .archive_root()
+            .join("1.0.0")
+            .join("codex-package-x86_64-pc-windows-msvc.tar.gz");
+        assert_eq!(fs::read(cached).unwrap(), data);
+        assert_eq!(fs::read_dir(scratch.install_root()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn installation_uses_the_cached_pin_and_cancels_before_promotion() {
+        let scratch = Scratch::new();
+        let data = install::fixture_package("1.0.0", None);
+        let pin = fixture_archive("http://127.0.0.1:1/unused", &data).entry;
+        let cache = scratch.write_archive(&pin, &data);
+        let cancel = AtomicBool::new(false);
+        let install = install::Staged::from_cache(&scratch.0, &pin, &cancel).unwrap();
+        assert!(!scratch.install_root().join("1.0.0").exists());
+        cancel.store(true, Ordering::Release);
+        assert!(matches!(
+            install.promote(&cancel),
+            Err(archive::Failure::Cancelled)
+        ));
+        assert_eq!(fs::read_dir(scratch.install_root()).unwrap().count(), 0);
+        assert_eq!(fs::read(&cache).unwrap(), data);
+        let mut altered = data;
+        altered[0] ^= 1;
+        fs::write(&cache, altered).unwrap();
+        cancel.store(false, Ordering::Release);
+        assert!(
+            matches!(install::Staged::from_cache(&scratch.0, &pin, &cancel), Err(archive::Failure::Failed(message)) if message.contains("SHA-256"))
+        );
+        assert_eq!(fs::read_dir(scratch.install_root()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn install_preserves_versions_and_late_destination_conflicts() {
+        let scratch = Scratch::new();
+        let data = install::fixture_package("1.0.0", None);
+        let pin = fixture_archive("http://127.0.0.1:1/unused", &data).entry;
+        scratch.write_archive(&pin, &data);
+        let prior = scratch.install_root().join("0.9.0");
+        fs::create_dir_all(&prior).unwrap();
+        fs::write(prior.join("active.txt"), "active").unwrap();
+        let cancel = AtomicBool::new(false);
+        let staged = install::Staged::from_cache(&scratch.0, &pin, &cancel).unwrap();
+        let destination = scratch.install_root().join("1.0.0");
+        fs::create_dir(&destination).unwrap();
+        fs::write(destination.join("existing.txt"), "keep").unwrap();
+        assert!(
+            matches!(staged.promote(&cancel), Err(archive::Failure::Failed(message)) if message.contains("preserved"))
+        );
+        assert!(install::Staged::from_cache(&scratch.0, &pin, &cancel).is_err());
+        assert_eq!(fs::read(prior.join("active.txt")).unwrap(), b"active");
+        assert_eq!(fs::read(destination.join("existing.txt")).unwrap(), b"keep");
+        assert_eq!(fs::read_dir(scratch.install_root()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn malformed_packages_do_not_leave_a_staged_or_final_installation() {
+        for (version, extra, expected) in [
+            ("2.0.0", None, "manifest"),
+            (
+                "1.0.0",
+                Some(("bin/unknown", tar::EntryType::Symlink)),
+                "non-regular",
+            ),
+            (
+                "1.0.0",
+                Some(("bin/CODEX.exe", tar::EntryType::Regular)),
+                "differently cased",
+            ),
+        ] {
+            let scratch = Scratch::new();
+            let data = install::fixture_package(version, extra);
+            let pin = fixture_archive("http://127.0.0.1:1/unused", &data).entry;
+            scratch.write_archive(&pin, &data);
+            let result = install::Staged::from_cache(&scratch.0, &pin, &AtomicBool::new(false));
+            assert!(
+                matches!(result, Err(archive::Failure::Failed(message)) if message.contains(expected))
+            );
+            assert_eq!(fs::read_dir(scratch.install_root()).unwrap().count(), 0);
+        }
     }
 
     #[test]
@@ -1656,6 +1862,7 @@ mod tests {
         runtime.state.lock().unwrap().transfer = Some(Transfer {
             cancel: Arc::new(AtomicBool::new(false)),
             percent: 0,
+            finishing: true,
         });
         assert_eq!(measure(future, other_version), empty);
     }

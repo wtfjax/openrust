@@ -65,7 +65,7 @@ pub fn handle(
         "app:choose-external-link-app" => Ok(crate::external_links::choose(b)),
         // coverage-partial: app:set-provider-on — preferência local para provedores nativos, sem inicialização de clientes gerenciados.
         "app:set-provider-on" => crate::provider_use::set_local(b, p, server),
-        // coverage-partial: provider-runtimes:get-status — catálogo e estado do arquivo do Codex, sem instalação.
+        // coverage-partial: provider-runtimes:get-status — catálogo e estado da instalação isolada do Codex.
         // coverage-partial: provider-admin:get-runtimes — consulta de runtimes apenas no servidor local.
         "provider-runtimes:get-status" | "provider-admin:get-runtimes" => {
             b.provider_runtimes.status()
@@ -73,21 +73,21 @@ pub fn handle(
         // coverage-partial: provider-runtimes:measure-download — mede versões removíveis no armazenamento local do OpenRust.
         "provider-runtimes:measure-download" => crate::provider_runtimes::measure(b, p),
         // coverage-partial: provider-runtimes:check-for-updates — confere apenas os metadados do Codex.
-        // coverage-partial: provider-runtimes:event — publica mudanças do catálogo e transferências do Codex.
+        // coverage-partial: provider-runtimes:event — publica mudanças do catálogo e da instalação do Codex.
         // coverage-partial: provider-admin:check-runtime-updates — no servidor local, confere apenas os metadados do Codex.
         "provider-runtimes:check-for-updates" | "provider-admin:check-runtime-updates" => b
             .provider_runtimes
             .check(|snapshot| b.ob.emit_channel("provider-runtimes:event", snapshot)),
-        // coverage-partial: provider-runtimes:download — guarda o arquivo verificado do Codex no Windows x64.
-        // coverage-partial: provider-admin:download-runtime — armazena o arquivo verificado do Codex no servidor local Windows x64, sem instalar.
+        // coverage-partial: provider-runtimes:download — instala o Codex verificado em um diretório isolado no Windows x64.
+        // coverage-partial: provider-admin:download-runtime — prepara a instalação isolada do Codex no servidor local Windows x64.
         "provider-runtimes:download" | "provider-admin:download-runtime" => {
             let ob = b.ob.clone();
             b.provider_runtimes.download(p, move |snapshot| {
                 ob.emit_channel("provider-runtimes:event", snapshot)
             })
         }
-        // coverage-partial: provider-runtimes:cancel — cancela e limpa a transferência do Codex no Windows x64.
-        // coverage-partial: provider-admin:cancel-runtime — cancela apenas a transferência local do arquivo do Codex no Windows x64.
+        // coverage-partial: provider-runtimes:cancel — cancela a transferência ou a preparação da instalação do Codex no Windows x64.
+        // coverage-partial: provider-admin:cancel-runtime — cancela a operação local do Codex no Windows x64.
         "provider-runtimes:cancel" | "provider-admin:cancel-runtime" => {
             b.provider_runtimes.cancel(p)
         }

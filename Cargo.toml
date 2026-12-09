@@ -12,6 +12,7 @@ base64 = "0.22"
 chrono = { version = "0.4.45", default-features = false, features = ["std", "clock"] }
 chrono-tz = { version = "0.10.4", default-features = false, features = ["std", "case-insensitive"] }
 dirs = "7.0.0"
+flate2 = "1.1.11"
 iana-time-zone = "0.1"
 icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
 rfd = { version = "0.15", default-features = false }
@@ -21,6 +22,7 @@ semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1.0.156", features = ["preserve_order"] }
 sha2 = "0.10"
+tar = { version = "0.4.46", default-features = false }
 tempfile = "3"
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-single-instance = "2"
