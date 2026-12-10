@@ -111,6 +111,10 @@ Resultados de rotinas usam o mesmo endpoint e omitem `replyToMessageId` e `topic
 
 O cofre local do Windows já tem armazenamento cifrado para logins, cartões, contatos e chaves de API, importação de CSV e códigos de autenticação. Faltam a migração dos cofres do Electron, o uso dos itens em turnos de agentes e a administração remota.
 
+O host registrado lista membros e convites e permite criar e revogar convites. Alterar ou remover membros já atualiza o diretório da conta, com permissões e auditoria locais pendentes. O instalador do Windows registra links da Loja, dos modelos e dos plugins quando a associação está livre, e o aplicativo entrega o link à instância já aberta.
+
+O Dock e a Dynamic Island encaminham mensagens e ações locais. A compactação já atende sessões de tarefas individuais e de rotinas em canais isolados. O catálogo ACP atualiza a lista e instala, cancela ou remove binários Windows verificados de origens aceitas. A delegação remota e as distribuições ACP por `npx` e `uvx` continuam pendentes.
+
 A meta é atingir os 1.004 canais do contrato. A contagem sobe quando um canal tem o comportamento esperado pelo aplicativo. O relatório mantém as rotas que ainda atendem apenas o servidor local como parciais quando o contrato inclui servidores remotos.
 
 Os lotes devem compartilhar a mesma implementação, como armazenamento do cofre, instalação de executáveis ACP ou transporte autenticado entre servidores. O transporte de equipe é a dependência comum para concluir as rotas remotas de canais, provedores, cofre, tabelas e integrações. Funcionalidades locais independentes podem avançar em paralelo. Cada frente valida o comportamento que alterou. A integração reaproveita o cache do Cargo e reúne o build do Windows, a suíte Rust e a atualização do relatório.

@@ -3,21 +3,21 @@
 Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 (`packages/contracts/src/ipc-endpoints.ts`) que o backend em Rust responde. A contagem é estática e exclui os canais marcados como parciais no código.
 
-**482 de 1004 canais (48%).**
+**487 de 1004 canais (49%).**
 
 | Área | Em Rust | Faltam |
 |---|---:|---:|
 | `messaging` | 4 | 60 |
 | `servers` | 12 | 43 |
 | `provider-admin` | 2 | 42 |
-| `agent` | 168 | 36 |
+| `agent` | 166 | 38 |
 | `voice` | 7 | 27 |
 | `app` | 49 | 25 |
 | `email` | 2 | 25 |
 | `auth` | 16 | 19 |
-| `host` | 2 | 19 |
 | `host-admin` | 38 | 16 |
 | `near-wallet` | 1 | 15 |
+| `host` | 6 | 15 |
 | `github-connector` | 1 | 14 |
 | `browser` | 27 | 12 |
 | `onepassword-connector` | 1 | 11 |
@@ -43,13 +43,13 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 | `custom-agents` | 2 | 3 |
 | `credits` | 3 | 3 |
 | `local-servers` | 0 | 3 |
-| `agent-templates` | 4 | 3 |
 | `notifications` | 3 | 3 |
 | `workflows` | 29 | 3 |
 | `agent-dock` | 11 | 2 |
 | `background-processes` | 0 | 2 |
 | `skills` | 14 | 2 |
 | `marketplace-agents` | 5 | 2 |
+| `agent-templates` | 5 | 2 |
 | `shared` | 0 | 2 |
 | `maintenance` | 1 | 1 |
 | `browser-dock` | 6 | 1 |
@@ -57,10 +57,10 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 | `provider-detection` | 4 | 1 |
 | `referral` | 0 | 1 |
 | `storage` | 12 | 1 |
-| `plugins` | 1 | 1 |
-| `marketplace` | 1 | 1 |
 | `terminal` | 5 | 0 |
 | `routine-feed` | 3 | 0 |
+| `plugins` | 2 | 0 |
+| `marketplace` | 2 | 0 |
 | `events` | 11 | 0 |
 
 ## Canais que faltam
@@ -228,14 +228,16 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `agent:channels:delete-message` · parcial: protege os registros de tarefas de rotinas locais; faltam outras tarefas e servidores remotos
 - `agent:channels:clear-context` · parcial: marca o novo contexto e desvincula sessões de menções e rotinas locais; faltam outras tarefas e remoto
 - `agent:channels:delete-history` · parcial: apaga o histórico, encerra tarefas de rotinas locais e desvincula sessões; faltam outras tarefas e remoto
-- `agent:channels:compact-context` · parcial: compacta sessões locais de menções; faltam sessões isoladas, de tarefas e remotas
-- `agent:channels:compact-availability` · parcial: detecta membros locais compatíveis; falta consultar servidores remotos
+- `agent:channels:compact-context` · parcial: compacta sessões locais de menções e rotinas, inclusive isoladas; faltam outras tarefas e remoto
+- `agent:channels:compact-availability` · parcial: detecta membros locais compatíveis, inclusive em canais isolados; falta consultar servidores remotos
 - `agent:generate-profile` · parcial: sessão local isolada, com protocolo ACP v1 validado e proteção da sessão principal. Pendem servidores remotos e contenção de ferramentas internas dos clientes ACP.
 - `agent:ask-side-question` · parcial: chat e tarefas locais com sessões ACP protegidas por ID. Pendem servidores remotos e contenção de ferramentas internas dos clientes ACP.
 - `agent:save-skill-suggestion` · parcial: salva sugestões registradas no chat local. Pendem geração automática das sugestões e servidores remotos.
 - `agent:paste-message-link` · parcial: o encaminhamento de login do servidor de equipe fica desligado.
 - `agent:cancel-message-link` · parcial: o encaminhamento de login do servidor de equipe fica desligado.
 - `agent:withdraw-feedback`
+- `agent:compact-context` · parcial: compacta o chat local; falta encaminhar ao servidor remoto.
+- `agent:tasks:compact-context` · parcial: compacta a sessão da tarefa local; falta encaminhar ao servidor remoto.
 - `agent:read-media-approval`
 - `agent:respond-to-media-approval`
 - `agent:respond-to-credits-hold`
@@ -246,9 +248,9 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `agent:channel-folders:choose` · parcial: salva a seleção, sem conceder acesso aos membros
 - `agent:channel-folders:add` · parcial: salva a pasta, sem conceder acesso aos membros
 - `agent:channel-folders:remove` · parcial: remove a pasta das configurações; a concessão aos membros ainda falta
-- `agent:channel-routines:create` · parcial: agenda rotinas locais com uma tarefa; faltam múltiplos membros, canais isolados e remoto.
-- `agent:channel-routines:update` · parcial: reagenda rotinas locais com uma tarefa; faltam múltiplos membros, canais isolados e remoto.
-- `agent:channel-routines:test` · parcial: vincula uma tarefa ao responsável ou único membro; faltam múltiplos membros, canais isolados e remoto.
+- `agent:channel-routines:create` · parcial: agenda rotinas locais com uma tarefa, inclusive em canais isolados; faltam múltiplos destinatários e remoto.
+- `agent:channel-routines:update` · parcial: reagenda rotinas locais com uma tarefa, inclusive em canais isolados; faltam múltiplos destinatários e remoto.
+- `agent:channel-routines:test` · parcial: vincula uma tarefa ao responsável ou único membro, inclusive em canais isolados; faltam múltiplos destinatários e remoto.
 - `agent:attachment-download` · parcial: progresso no salvamento individual local; a interface original acompanha apenas transferências remotas
 - `agent:attachment-import-progress` · parcial: progresso da gravação local na janela que iniciou a importação; transferência remota pendente
 - `agent:admin:preview-template` · parcial: prévia local, sem publicação ou leitura remota.
@@ -366,28 +368,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `auth:owner-transfers-changed`
 - `auth:extension-sign-in-requests-changed` · parcial: notifica o fim de uma pausa; faltam atualizações iniciadas pelo servidor.
 
-### host
-
-- `host:get-analytics` · parcial: atividade dos chats principais locais; faltam tokens, custos, modelos, fluxos, habilidades e servidores remotos.
-- `host:configure` · parcial: registra a identidade e a credencial com login opcional no Windows; transporte e publicação da imagem pendentes.
-- `host:update-identity` · parcial: atualiza nome e identidade locais; publicação de logotipo e aparência na conta pendentes.
-- `host:rotate-identity-key`
-- `host:get-presence` · parcial: proprietário registrado e desconectado; sessões e digitação dependem do transporte de equipe.
-- `host:start`
-- `host:stop`
-- `host:recheck-screen-recording`
-- `host:list-members`
-- `host:create-invite`
-- `host:list-invites`
-- `host:revoke-invite`
-- `host:update-member`
-- `host:remove-member`
-- `host:list-sessions`
-- `host:revoke-session`
-- `host:get-remote-control-policy`
-- `host:set-remote-control-policy`
-- `host:stop-remote-control`
-
 ### host-admin
 
 - `host-admin:update-identity` · parcial: servidor local; atualização de servidores remotos depende da hospedagem.
@@ -424,6 +404,24 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `near-wallet:check-backup`
 - `near-wallet:disconnect`
 - `near-wallet:changed`
+
+### host
+
+- `host:get-analytics` · parcial: atividade dos chats principais locais; faltam tokens, custos, modelos, fluxos, habilidades e servidores remotos.
+- `host:configure` · parcial: registra a identidade e a credencial com login opcional no Windows; transporte e publicação da imagem pendentes.
+- `host:update-identity` · parcial: atualiza nome e identidade locais; publicação de logotipo e aparência na conta pendentes.
+- `host:rotate-identity-key`
+- `host:get-presence` · parcial: proprietário registrado e desconectado; sessões e digitação dependem do transporte de equipe.
+- `host:start`
+- `host:stop`
+- `host:recheck-screen-recording`
+- `host:update-member` · parcial: altera o diretório e as sessões na conta; auditoria e permissões locais de membros dependem do host de equipe.
+- `host:remove-member` · parcial: revoga membro e sessões na conta; limpeza das preferências e permissões locais depende do host de equipe.
+- `host:list-sessions`
+- `host:revoke-session`
+- `host:get-remote-control-policy`
+- `host:set-remote-control-policy`
+- `host:stop-remote-control`
 
 ### github-connector
 
@@ -523,7 +521,7 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `update:get-status` · parcial: estado da consulta de versões, sem fluxo de instalação.
 - `update:check` · parcial: consulta a versão estável publicada no GitHub, sem instalador integrado.
 - `update:download` · parcial: devolve o estado atual enquanto falta uma fonte confiável para baixar a atualização.
-- `update:install`
+- `update:install` · parcial: informa que não há atualização preparada enquanto falta uma fonte confiável.
 - `update:cancel-scheduled-restart` · parcial: preserva o estado quando não há instalação agendada.
 - `update:restart-when-idle` · parcial: reabre o OpenRust em repouso, sem instalar versões publicadas.
 - `update:restart-now` · parcial: adianta apenas a reabertura do app já agendada.
@@ -582,12 +580,12 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 
 ### acp-registry
 
-- `acp-registry:search` · parcial: catálogo fixado local, sem atualização de rede ou servidores remotos.
-- `acp-registry:installed` · parcial: registros de instalações locais que ainda correspondem aos perfis.
-- `acp-registry:status` · parcial: host somente leitura, sem operações de instalação ativas.
-- `acp-registry:install`
-- `acp-registry:cancel`
-- `acp-registry:remove`
+- `acp-registry:search` · parcial: catálogo local com atualização oficial e fallback embutido; falta o servidor remoto.
+- `acp-registry:installed` · parcial: instalações do servidor local vinculadas ao perfil ACP.
+- `acp-registry:status` · parcial: operações e falhas do servidor local.
+- `acp-registry:install` · parcial: binários Windows com SHA-256 em origens permitidas; faltam npx, uvx, verificação ACP em execução e servidores remotos.
+- `acp-registry:cancel` · parcial: cancelamento local antes da publicação do perfil.
+- `acp-registry:remove` · parcial: remove arquivos verificados de gerações locais; mantém arquivos legados sem manifesto e falta o servidor remoto.
 
 ### bitwarden-connector
 
@@ -640,8 +638,8 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 
 ### dynamic-island
 
-- `dynamic-island:perform-action` · parcial: navegação local e aba do navegador; faltam ações críticas.
-- `dynamic-island:action` · parcial: navegação local e aba do navegador; faltam eventos de ações críticas.
+- `dynamic-island:perform-action` · parcial: navega e executa ações críticas locais; faltam servidores remotos.
+- `dynamic-island:action` · parcial: emite navegação e resolução de pedidos locais; faltam servidores remotos.
 - `dynamic-island:open-browser-takeover` · parcial: abre abas locais vinculadas ao agente; faltam abas remotas.
 
 ### custom-providers
@@ -668,12 +666,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `local-servers:restart`
 - `local-servers:delete`
 
-### agent-templates
-
-- `agent-templates:publish`
-- `agent-templates:unpublish`
-- `agent-templates:open-link` · parcial: entrega ao app por argumentos; falta associação do protocolo no instalador.
-
 ### notifications
 
 - `notifications:test` · parcial: adaptador nativo Windows ligado. Exibição real ainda não verificada.
@@ -688,8 +680,8 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 
 ### agent-dock
 
-- `agent-dock:perform-action` · parcial: navegação e edição de assentos locais; faltam mensagens e ações críticas.
-- `agent-dock:action` · parcial: emite navegação e edição de assentos locais para a janela principal.
+- `agent-dock:perform-action` · parcial: envia mensagens e opera assentos, threads e pedidos locais; faltam servidores remotos e resolução de takeover.
+- `agent-dock:action` · parcial: emite ações locais e abertura de threads para a janela principal; faltam servidores remotos e resolução de takeover.
 
 ### background-processes
 
@@ -705,6 +697,11 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 
 - `marketplace-agents:preview`
 - `marketplace-agents:submit`
+
+### agent-templates
+
+- `agent-templates:publish`
+- `agent-templates:unpublish`
 
 ### shared
 
@@ -734,14 +731,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 ### storage
 
 - `storage:remove-removable-runtimes` · parcial: instalações locais identificadas por manifesto e cache verificado do Codex no Windows x64.
-
-### plugins
-
-- `plugins:open-listing`
-
-### marketplace
-
-- `marketplace:open-listing` · parcial: entrega ao app por argumentos; falta associação do protocolo no instalador.
 
 ## Canais completos
 
@@ -850,8 +839,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `agent:retry-turn`
 - `agent:clear-context`
 - `agent:delete-history`
-- `agent:compact-context`
-- `agent:tasks:compact-context`
 - `agent:respond-to-prompt`
 - `agent:respond-to-approval`
 - `agent:read-pending-approval`
@@ -1032,11 +1019,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `auth:unsnooze-extension-sign-in`
 - `auth:event`
 
-**`host`**
-
-- `host:get-status`
-- `host:event`
-
 **`host-admin`**
 
 - `host-admin:get-timezone`
@@ -1081,6 +1063,15 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 **`near-wallet`**
 
 - `near-wallet:status`
+
+**`host`**
+
+- `host:get-status`
+- `host:list-members`
+- `host:create-invite`
+- `host:list-invites`
+- `host:revoke-invite`
+- `host:event`
 
 **`github-connector`**
 
@@ -1204,13 +1195,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `credits:get-activity`
 - `credits:get-catalog`
 
-**`agent-templates`**
-
-- `agent-templates:preview`
-- `agent-templates:get`
-- `agent-templates:install`
-- `agent-templates:take-pending-link`
-
 **`notifications`**
 
 - `notifications:get-preference`
@@ -1288,6 +1272,14 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `marketplace-agents:list-mine`
 - `marketplace-agents:install`
 
+**`agent-templates`**
+
+- `agent-templates:preview`
+- `agent-templates:get`
+- `agent-templates:install`
+- `agent-templates:take-pending-link`
+- `agent-templates:open-link`
+
 **`maintenance`**
 
 - `maintenance:export-data`
@@ -1323,14 +1315,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `storage:change-dashboard`
 - `storage:get-removable-runtimes`
 
-**`plugins`**
-
-- `plugins:take-pending-listing`
-
-**`marketplace`**
-
-- `marketplace:take-pending-listing`
-
 **`terminal`**
 
 - `terminal:open`
@@ -1344,6 +1328,16 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `routine-feed:get`
 - `routine-feed:create`
 - `routine-feed:remove`
+
+**`plugins`**
+
+- `plugins:take-pending-listing`
+- `plugins:open-listing`
+
+**`marketplace`**
+
+- `marketplace:take-pending-listing`
+- `marketplace:open-listing`
 
 **`events`**
 
