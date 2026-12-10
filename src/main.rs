@@ -119,13 +119,13 @@ mod store;
 mod tasks;
 mod team_host;
 mod terminal;
-mod vault;
 mod timezone;
 mod tray;
 mod turn_state;
 mod updates;
 mod usage;
 mod usage_limits;
+mod vault;
 mod voice_preferences;
 mod voice_server;
 #[cfg(windows)]
@@ -242,7 +242,7 @@ fn main() {
             tray::show_or_reopen_window(app);
         }))
         .plugin(
-            tauri::plugin::Builder::new("openrust-storage")
+            tauri::plugin::Builder::<_, ()>::new("openrust-storage")
                 .setup(move |app, _| {
                     paths::ensure_layout();
                     let store = store::Store::open(&paths::database()).map_err(|error| {
