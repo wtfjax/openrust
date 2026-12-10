@@ -117,6 +117,7 @@ mod store;
 mod tasks;
 mod team_host;
 mod terminal;
+mod vault;
 mod timezone;
 mod tray;
 mod turn_state;
@@ -324,7 +325,7 @@ fn main() {
                             "openrust-terminal",
                             payload,
                         );
-                    } else if channel == "auth:event" {
+                    } else if channel == "auth:event" || vault::owns_channel(channel) {
                         let _ = emitter.emit_to(
                             tauri::EventTarget::webview("main"),
                             "openbot-ipc",

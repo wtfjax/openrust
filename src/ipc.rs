@@ -30,6 +30,7 @@ pub struct Backend {
     pub workspace_ready: AtomicBool,
     agent_import: crate::agent_import::PreviewSession,
     instance_transfer: crate::instance_transfer::Session,
+    vault: crate::vault::Vault,
     pub quit: crate::app_quit::QuitState,
     #[cfg(windows)]
     pub(crate) agent_dock: crate::agent_dock::AgentDock,
@@ -117,6 +118,7 @@ impl Backend {
             workspace_ready: AtomicBool::new(false),
             agent_import: crate::agent_import::PreviewSession::default(),
             instance_transfer: crate::instance_transfer::Session::default(),
+            vault: Default::default(),
             quit: crate::app_quit::QuitState::default(),
             #[cfg(windows)]
             agent_dock: Default::default(),
@@ -213,6 +215,7 @@ impl Backend {
                 || channel == "workflows:rotate-webhook-secret"
                 || channel == "workflows:github-options"
                 || channel.starts_with("instance-transfer:")
+                || crate::vault::owns_channel(channel)
                 || crate::voice_server::contains_private_input(channel)
                 || channel == "workflows:github-run-last-event"
             {
@@ -240,6 +243,9 @@ impl Backend {
             _ => arg.clone(),
         };
         let server = arg.get("serverId");
+        if let Some(result) = self.vault.handle(self, channel, &payload, server) {
+            return result;
+        }
         #[cfg(windows)]
         if crate::browser_runtime::is_auxiliary_renderer(renderer) {
             return crate::browser_runtime::handle(self, channel, &payload, server, renderer)
@@ -495,6 +501,9 @@ pub async fn openbot_ipc(
     args: Vec<Value>,
 ) -> Result<Value, String> {
     let backend = state.inner().clone();
+    if crate::vault::owns_channel(&channel) && !main_webview_allowed(&webview) {
+        return Err("The Vault is only available in the main window.".into());
+    }
     if crate::voice_server::requires_main(channel.as_str()) && !main_webview_allowed(&webview) {
         return Err("Voice server configuration is only available in the main window.".into());
     }

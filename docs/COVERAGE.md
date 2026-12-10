@@ -3,7 +3,7 @@
 Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 (`packages/contracts/src/ipc-endpoints.ts`) que o backend em Rust responde. A contagem é estática e exclui os canais marcados como parciais no código.
 
-**473 de 1004 canais (47%).**
+**482 de 1004 canais (48%).**
 
 | Área | Em Rust | Faltam |
 |---|---:|---:|
@@ -16,7 +16,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 | `email` | 2 | 25 |
 | `auth` | 16 | 19 |
 | `host` | 2 | 19 |
-| `vault` | 0 | 17 |
 | `host-admin` | 38 | 16 |
 | `near-wallet` | 1 | 15 |
 | `github-connector` | 1 | 14 |
@@ -24,6 +23,7 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 | `onepassword-connector` | 1 | 11 |
 | `password-managers` | 1 | 10 |
 | `hosted-servers` | 1 | 9 |
+| `vault` | 9 | 8 |
 | `billing` | 0 | 8 |
 | `update` | 4 | 8 |
 | `crm` | 2 | 8 |
@@ -388,26 +388,6 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `host:set-remote-control-policy`
 - `host:stop-remote-control`
 
-### vault
-
-- `vault:list`
-- `vault:save`
-- `vault:delete`
-- `vault:reveal`
-- `vault:copy`
-- `vault:import-csv`
-- `vault:reset`
-- `vault:codes`
-- `vault:changed`
-- `vault:host-list`
-- `vault:host-save`
-- `vault:host-delete`
-- `vault:host-reveal`
-- `vault:host-copy`
-- `vault:host-reset`
-- `vault:host-codes`
-- `vault:host-import-csv`
-
 ### host-admin
 
 - `host-admin:update-identity` · parcial: servidor local; atualização de servidores remotos depende da hospedagem.
@@ -515,6 +495,17 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 - `hosted-servers:wake`
 - `hosted-servers:restart`
 - `hosted-servers:create-server-claim`
+
+### vault
+
+- `vault:host-list` · parcial: cofre local no Windows; falta o transporte remoto.
+- `vault:host-save` · parcial: cofre local no Windows; falta o transporte remoto.
+- `vault:host-delete` · parcial: cofre local no Windows; falta o transporte remoto.
+- `vault:host-reveal` · parcial: cofre local no Windows; falta o transporte remoto.
+- `vault:host-copy` · parcial: cofre local no Windows; falta o transporte remoto.
+- `vault:host-reset` · parcial: cofre local no Windows; falta o transporte remoto.
+- `vault:host-codes` · parcial: cofre local no Windows; falta o transporte remoto.
+- `vault:host-import-csv` · parcial: cofre local no Windows; falta o transporte remoto.
 
 ### billing
 
@@ -1136,6 +1127,18 @@ Gerado por `bun ui/coverage.ts`. Conta os canais IPC do contrato do OpenBot
 **`hosted-servers`**
 
 - `hosted-servers:list`
+
+**`vault`**
+
+- `vault:list`
+- `vault:save`
+- `vault:delete`
+- `vault:reveal`
+- `vault:copy`
+- `vault:import-csv`
+- `vault:reset`
+- `vault:codes`
+- `vault:changed`
 
 **`update`**
 

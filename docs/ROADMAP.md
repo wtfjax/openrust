@@ -109,6 +109,12 @@ Resultados de rotinas usam o mesmo endpoint e omitem `replyToMessageId` e `topic
 
 ## Próximos passos
 
+O cofre local do Windows já tem armazenamento cifrado para logins, cartões, contatos e chaves de API, importação de CSV e códigos de autenticação. Faltam a migração dos cofres do Electron, o uso dos itens em turnos de agentes e a administração remota.
+
+A meta é atingir os 1.004 canais do contrato. A contagem sobe quando um canal tem o comportamento esperado pelo aplicativo. O relatório mantém as rotas que ainda atendem apenas o servidor local como parciais quando o contrato inclui servidores remotos.
+
+Os lotes devem compartilhar a mesma implementação, como armazenamento do cofre, instalação de executáveis ACP ou transporte autenticado entre servidores. O transporte de equipe é a dependência comum para concluir as rotas remotas de canais, provedores, cofre, tabelas e integrações. Funcionalidades locais independentes podem avançar em paralelo. Cada frente valida o comportamento que alterou. A integração reaproveita o cache do Cargo e reúne o build do Windows, a suíte Rust e a atualização do relatório.
+
 0. Completar os ajustes do servidor para atualização, voz, sinal e identidade remota. Os recursos sem implementação ainda usam o backend
    de pré-visualização.
 
