@@ -191,6 +191,28 @@ pub(crate) fn account_host_id(db: &Connection) -> Result<Option<Uuid>, String> {
     Ok(active_binding_in(db)?.map(|(_, host)| host.id))
 }
 
+pub(crate) struct DirectoryHost {
+    pub(crate) id: Uuid,
+    pub(crate) name: String,
+    pub(crate) public_key: String,
+}
+
+pub(crate) fn registered_directory_host(
+    db: &Connection,
+    account: &str,
+) -> Result<Option<DirectoryHost>, String> {
+    let Some((_, host)) = active_binding_in(db)?
+        .filter(|(active, host)| active == account && host.registration.is_some())
+    else {
+        return Ok(None);
+    };
+    Ok(Some(DirectoryHost {
+        id: host.id,
+        name: host.identity.name.ok_or(STORE_ERROR)?,
+        public_key: host.public_key,
+    }))
+}
+
 pub(crate) fn relay_credentials(db: &Connection) -> Option<Credentials> {
     let (_, host) = active_binding_in(db).ok()??;
     let registration = host.registration?;

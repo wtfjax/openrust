@@ -193,6 +193,7 @@ impl Backend {
         if first || result.is_err() {
             if crate::provider_admin::contains_secret(channel)
                 || crate::central_account::requires_online_account(channel)
+                || crate::central_account::handles_team_directory(channel)
                 || crate::custom_providers::contains_secret(channel)
                 || crate::custom_agents::handles(channel)
                 || crate::message_links::contains_secret(channel)
@@ -395,6 +396,14 @@ impl Backend {
         if let Some(result) = crate::attention::handle(&self.ob, channel, &payload) {
             return result;
         }
+        if let Some(result) = crate::central_account::handle_team_directory(
+            &self.store,
+            self.central_account.as_ref(),
+            channel,
+            &arg,
+        ) {
+            return result;
+        }
         if let Some(result) =
             crate::team_host::handle(&self.ob, self.central_account.as_ref(), channel, &arg)
         {
@@ -520,6 +529,11 @@ pub async fn openbot_ipc(
         && !main_webview_allowed(&webview)
     {
         return Err("Account sign-in is only available in the main window.".into());
+    }
+    if crate::central_account::handles_team_directory(&channel) && !main_webview_allowed(&webview) {
+        return Err(
+            "Team member and invitation settings are only available in the main window.".into(),
+        );
     }
     if backend.central_account.is_some()
         && crate::messaging::telegram_account_request(

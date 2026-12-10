@@ -3,8 +3,12 @@
 use crate::store::{Store, now_ms};
 pub(crate) use extension::{SNOOZE_CLEARED, UNSNOOZE};
 use rusqlite::OptionalExtension;
+pub(crate) use team_directory::{
+    handle as handle_team_directory, handles as handles_team_directory,
+};
 
 mod extension;
+mod team_directory;
 use serde_json::{Value, json};
 use std::{sync::Mutex, time::Duration};
 use url::Url;
@@ -803,6 +807,243 @@ mod tests {
     fn user() -> Value {
         json!({"id":"fixture-account", "email":"ana@example.test", "name":"Ana", "avatarUrl":null,
             "analyticsEnabled":true, "chatColor":"#123abc", "internal":"ignored"})
+    }
+
+    fn register_directory_fixture(store: &Store) -> (String, String) {
+        save_session(store, "fixture-directory-session", "fixture-account").unwrap();
+        let result = crate::team_host::apply(
+            store,
+            &user(),
+            &json!({"serverName":"Fixture Team"}),
+            true,
+            |input| {
+                Ok(json!({
+                    "hostId": input["hostId"], "name": input["name"],
+                    "membershipId": input["ownerMembershipId"],
+                    "machineToken": "fixture-private-machine-token", "authEpoch": 1,
+                }))
+            },
+        )
+        .unwrap();
+        let directory = crate::team_host::registered_directory_host(&store.db(), "fixture-account")
+            .unwrap()
+            .unwrap();
+        assert!(
+            crate::team_host::registered_directory_host(&store.db(), "other-account")
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(result["serverId"], directory.id.to_string());
+        (directory.id.to_string(), directory.public_key)
+    }
+
+    fn assert_directory_request(request: Request, line: &str) -> Value {
+        assert_eq!(request.line.trim_end(), line);
+        assert_eq!(
+            request.headers["authorization"],
+            "Bearer fixture-directory-session"
+        );
+        request.body
+    }
+
+    #[test]
+    fn team_invites_list_scope_revoke_and_roll_back_failed_email() {
+        use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+        use sha2::{Digest, Sha256};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("team.db");
+        let (host_id, key) = register_directory_fixture(&Store::open(&path).unwrap());
+        let fingerprint = URL_SAFE_NO_PAD.encode(Sha256::digest(key.as_bytes()));
+        let expected_id = host_id.clone();
+        let (account, task) = server(move |listener| {
+            let list_path = format!("/v2/remote/hosts/{expected_id}/invites");
+            let token = "fixture_invite_token_abcdefghijklmnopqrstuvwxyz";
+            let create = |id| json!({"inviteId":id,"token":token,"expiresAt":8_640_000_000_000_000_i64,"useCount":0});
+            assert_directory_request(
+                answer(&listener, "200 OK", user(), ""),
+                "GET /v1/me HTTP/1.1",
+            );
+            let created = assert_directory_request(
+                answer(&listener, "201 Created", create("fixture-share"), ""),
+                &format!("POST {list_path} HTTP/1.1"),
+            );
+            assert_eq!(created, json!({"role":"member","permanent":true}));
+            let listed = json!({"invites":[
+                {"inviteId":"fixture-share","email":null,"role":"member","expiresAt":8_640_000_000_000_000_i64,"usedAt":null,"revokedAt":null,"useCount":2},
+                {"inviteId":"fixture-old","email":null,"role":"admin","expiresAt":1_900_000_000_000_i64,"usedAt":null,"revokedAt":1_800_000_000_000_i64}
+            ]});
+            for _ in 0..3 {
+                assert_directory_request(
+                    answer(&listener, "200 OK", listed.clone(), ""),
+                    &format!("GET {list_path} HTTP/1.1"),
+                );
+            }
+            assert_directory_request(
+                answer(&listener, "204 No Content", Value::Null, ""),
+                "DELETE /v2/remote/invites/fixture-share HTTP/1.1",
+            );
+            for (id, delivered) in [
+                ("fixture-email-fail", false),
+                ("fixture-email-success", true),
+            ] {
+                let created = assert_directory_request(
+                    answer(&listener, "201 Created", create(id), ""),
+                    &format!("POST {list_path} HTTP/1.1"),
+                );
+                assert_eq!(
+                    created,
+                    json!({"role":"admin","email":"guest@example.test"})
+                );
+                let (status, payload) = if delivered {
+                    ("204 No Content", Value::Null)
+                } else {
+                    (
+                        "503 Service Unavailable",
+                        json!({"error":{"code":"mail_unavailable"}}),
+                    )
+                };
+                let emailed = assert_directory_request(
+                    answer(&listener, status, payload, ""),
+                    "POST /v1/team-invitations/email HTTP/1.1",
+                );
+                assert_eq!(emailed["email"], "guest@example.test");
+                assert_eq!(emailed["role"], "admin");
+                assert_eq!(emailed["serverName"], "Fixture Team");
+                let url = Url::parse(emailed["inviteUrl"].as_str().unwrap()).unwrap();
+                assert_eq!(url.origin().ascii_serialization(), "https://openbot.run");
+                let query = url
+                    .query_pairs()
+                    .collect::<std::collections::HashMap<_, _>>();
+                assert_eq!(query["server"], expected_id);
+                assert_eq!(query["invite"], token);
+                if !delivered {
+                    assert_directory_request(
+                        answer(&listener, "204 No Content", Value::Null, ""),
+                        "DELETE /v2/remote/invites/fixture-email-fail HTTP/1.1",
+                    );
+                }
+            }
+        });
+        let store = Store::open(&path).unwrap();
+        let call = |channel, input| {
+            handle_team_directory(&store, Some(&account), channel, &input).unwrap()
+        };
+        let created = call(
+            "host:create-invite",
+            json!({"role":"member","permanent":true}),
+        )
+        .unwrap();
+        assert_eq!(created["expiresAt"], "+275760-09-13T00:00:00.000Z");
+        assert_eq!(created["permanent"], true);
+        let link = Url::parse(created["inviteUrl"].as_str().unwrap()).unwrap();
+        let query = link
+            .query_pairs()
+            .collect::<std::collections::HashMap<_, _>>();
+        assert_eq!(query["api"], "https://api.openbot.run");
+        assert_eq!(query["server"], host_id);
+        assert_eq!(query["fingerprint"], fingerprint);
+        let list = call("host:list-invites", Value::Null).unwrap();
+        assert_eq!(list.as_array().unwrap().len(), 1);
+        assert_eq!(list[0]["useCount"], 2);
+        assert!(list[0].get("inviteUrl").is_none());
+        assert!(call("host:revoke-invite", json!("../fixture-share")).is_err());
+        assert!(call("host:revoke-invite", json!("invite-from-other-team")).is_err());
+        assert_eq!(
+            call("host:revoke-invite", json!("fixture-share")).unwrap(),
+            Value::Null
+        );
+        let email = json!({"role":"admin","email":" guest@example.test "});
+        assert!(call("host:create-invite", email.clone()).is_err());
+        assert_eq!(
+            call("host:create-invite", email).unwrap()["email"],
+            "guest@example.test"
+        );
+        task.join().unwrap();
+    }
+
+    #[test]
+    fn team_member_updates_follow_the_authoritative_directory() {
+        let store = Store::memory();
+        let (host_id, _) = register_directory_fixture(&store);
+        let (account, task) = server(move |listener| {
+            let list = format!("/v2/remote/hosts/{host_id}/members/");
+            let members = |role, status| {
+                json!({"members":[
+                    {"membershipId":"fixture-member","email":"guest@example.test","name":null,
+                        "avatarUrl":"/v1/avatar","chatColor":"#123abc","role":role,"status":status,"createdAt":0},
+                    {"membershipId":"fixture-owner","email":"owner@example.test","name":"Owner",
+                        "avatarUrl":null,"role":"owner","status":"active","createdAt":0},
+                ]})
+            };
+            assert_directory_request(
+                answer(&listener, "200 OK", user(), ""),
+                "GET /v1/me HTTP/1.1",
+            );
+            let respond_members = |response| {
+                assert_directory_request(
+                    answer(&listener, "200 OK", response, ""),
+                    &format!("GET {list} HTTP/1.1"),
+                );
+            };
+            for _ in 0..3 {
+                respond_members(members("member", "revoked"));
+            }
+            let patch = assert_directory_request(
+                answer(&listener, "204 No Content", Value::Null, ""),
+                &format!("PATCH {list}fixture-member HTTP/1.1"),
+            );
+            assert_eq!(patch, json!({"role":"admin","reactivate":true}));
+            respond_members(members("admin", "active"));
+            respond_members(members("admin", "active"));
+            assert_directory_request(
+                answer(&listener, "204 No Content", Value::Null, ""),
+                &format!("DELETE {list}fixture-member HTTP/1.1"),
+            );
+            respond_members(members("admin", "revoked"));
+            assert_directory_request(
+                answer(&listener, "204 No Content", Value::Null, ""),
+                &format!("DELETE {list}fixture-member HTTP/1.1"),
+            );
+        });
+        let call = |channel, input| {
+            handle_team_directory(&store, Some(&account), channel, &input).unwrap()
+        };
+        let listed = call("host:list-members", Value::Null).unwrap();
+        assert_eq!(listed[0]["id"], "fixture-member");
+        assert_eq!(listed[0]["chatColor"], "#123abc");
+        assert_eq!(listed[0]["disabled"], true);
+        assert!(
+            listed[0]["avatarUrl"]
+                .as_str()
+                .unwrap()
+                .starts_with("http://127.0.0.1:")
+        );
+        assert!(
+            call(
+                "host:update-member",
+                json!({"memberId":"fixture-owner","role":"admin"})
+            )
+            .is_err()
+        );
+        let updated = call(
+            "host:update-member",
+            json!({"memberId":"fixture-member","role":"admin","disabled":false}),
+        )
+        .unwrap();
+        assert_eq!(updated["role"], "admin");
+        assert_eq!(updated["disabled"], false);
+        assert!(updated.get("chatColor").is_none());
+        let disabled = call(
+            "host:update-member",
+            json!({"memberId":"fixture-member","disabled":true}),
+        )
+        .unwrap();
+        assert_eq!(disabled["disabled"], true);
+        assert_eq!(
+            call("host:remove-member", json!("fixture-member")).unwrap(),
+            Value::Null
+        );
+        task.join().unwrap();
     }
 
     #[test]
