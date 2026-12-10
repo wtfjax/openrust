@@ -1,9 +1,12 @@
-use crate::dynamic_island_presentation::{Sender, short, valid_request_id};
+use crate::{
+    dynamic_island_presentation::{Sender, short, valid_request_id},
+    overlay_actions::{self, Message, Recipient},
+};
 use serde_json::{Value, json};
 
-// coverage-partial: dynamic-island:perform-action — navegação local e aba do navegador; faltam ações críticas.
+// coverage-partial: dynamic-island:perform-action — navega e executa ações críticas locais; faltam servidores remotos.
 pub(crate) const PERFORM: &str = "dynamic-island:perform-action";
-// coverage-partial: dynamic-island:action — navegação local e aba do navegador; faltam eventos de ações críticas.
+// coverage-partial: dynamic-island:action — emite navegação e resolução de pedidos locais; faltam servidores remotos.
 pub(crate) const ACTION: &str = "dynamic-island:action";
 // coverage-partial: dynamic-island:open-browser-takeover — abre abas locais vinculadas ao agente; faltam abas remotas.
 pub(crate) const OPEN_BROWSER: &str = "dynamic-island:open-browser-takeover";
@@ -14,6 +17,19 @@ const STALE: &str = "The Dynamic Island target is no longer available.";
 pub(crate) struct LocalAction {
     reveal_main: bool,
     event: Option<Value>,
+    pub(crate) critical: Option<CriticalAction>,
+}
+
+pub(crate) enum CriticalAction {
+    Send(Message),
+    Stop { agent: String, turn: String },
+    Respond(Value),
+}
+
+impl CriticalAction {
+    pub(crate) fn is_response(&self) -> bool {
+        matches!(self, Self::Respond(_))
+    }
 }
 
 impl LocalAction {
@@ -64,6 +80,7 @@ pub(crate) fn browser_takeover(
     }
     Ok(LocalAction {
         reveal_main: true,
+        critical: None,
         event: Some(json!({
             "type": "open-browser-takeover",
             "serverId": server,
@@ -87,6 +104,7 @@ pub(crate) fn plan(
         return Ok(LocalAction {
             reveal_main: true,
             event: None,
+            critical: None,
         });
     }
     if !short(&input["serverId"], 160) || !short(&input["agentId"], 160) {
@@ -103,6 +121,20 @@ pub(crate) fn plan(
     if kind == "open-browser-takeover" {
         return browser_takeover(input, |agent, _| {
             mode == "takeover" && matches_agent(item) && local_agent_exists(agent)
+        });
+    }
+    if matches!(
+        kind,
+        "send-message" | "stop-agent" | "answer-prompt" | "respond-approval"
+    ) {
+        let critical = critical_action(kind, agent, input, presentation)?;
+        if !local_agent_exists(agent) {
+            return Err(STALE.into());
+        }
+        return Ok(LocalAction {
+            reveal_main: false,
+            event: None,
+            critical: Some(critical),
         });
     }
     let target_field = match kind {
@@ -159,7 +191,95 @@ pub(crate) fn plan(
     Ok(LocalAction {
         reveal_main: kind != "dismiss-failure",
         event: Some(event),
+        critical: None,
     })
+}
+
+fn critical_action(
+    kind: &str,
+    agent: &str,
+    input: &Value,
+    presentation: &Value,
+) -> Result<CriticalAction, String> {
+    let mode = presentation["mode"].as_str().unwrap_or("");
+    let item = &presentation["item"];
+    match kind {
+        "send-message" => {
+            if mode != "message" || presentation["message"]["agent"]["id"] != agent {
+                return Err(STALE.into());
+            }
+            let message =
+                json!({ "text": input["text"], "clientMessageId": input["clientMessageId"] });
+            Ok(CriticalAction::Send(Message::parse(
+                &message,
+                Recipient::Agent,
+                agent,
+                false,
+                20_000,
+            )?))
+        }
+        "stop-agent" => {
+            let turn = input["turnId"]
+                .as_str()
+                .filter(|_| short(&input["turnId"], 160))
+                .ok_or(INVALID)?;
+            if mode != "working"
+                || !presentation["working"].as_array().is_some_and(|rows| {
+                    rows.iter()
+                        .any(|row| row["agent"]["id"] == agent && row["turnId"] == turn)
+                })
+            {
+                return Err(STALE.into());
+            }
+            Ok(CriticalAction::Stop {
+                agent: agent.into(),
+                turn: turn.into(),
+            })
+        }
+        "answer-prompt" | "respond-approval" => {
+            let expected_mode = if kind == "answer-prompt" {
+                "question"
+            } else {
+                "approval"
+            };
+            check_target(
+                input,
+                item,
+                "requestId",
+                valid_request_id,
+                mode == expected_mode && item["agent"]["id"] == agent,
+            )?;
+            let mut event = json!({
+                "type": kind, "serverId": "local", "agentId": agent, "requestId": input["requestId"],
+            });
+            if kind == "answer-prompt" {
+                let answers = &input["answers"];
+                if !overlay_actions::valid_answers(answers, true)
+                    || !item["questions"].as_array().is_some_and(|questions| {
+                        questions.len() == answers.as_object().map_or(0, |value| value.len())
+                            && questions.iter().all(|q| {
+                                q["isSecret"] == false
+                                    && q["id"].as_str().is_some_and(|id| answers.get(id).is_some())
+                            })
+                    })
+                {
+                    return Err(INVALID.into());
+                }
+                event["answers"] = answers.clone();
+            } else {
+                let decision = input["decision"]
+                    .as_str()
+                    .filter(|value| matches!(*value, "accept" | "decline"))
+                    .ok_or(INVALID)?;
+                if decision == "accept" && item["truncated"] != false {
+                    return Err(UNAVAILABLE.into());
+                }
+                event["decision"] = json!(decision);
+            }
+            Ok(CriticalAction::Respond(event))
+        }
+        _ => Err(UNAVAILABLE.into()),
+    }
 }
 
 fn check_target(

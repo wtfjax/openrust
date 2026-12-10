@@ -1,0 +1,18 @@
+[
+  { "type": "send", "serverId": "local", "seat": { "kind": "agent", "id": "worker" }, "text": "Fixture chat", "clientMessageId": "main-1" },
+  { "type": "send", "serverId": "local", "seat": { "kind": "agent", "id": "worker" }, "taskId": "task-1", "text": "Fixture task", "clientMessageId": "task-1" },
+  { "type": "send", "serverId": "local", "seat": { "kind": "channel", "id": "lobby" }, "text": "@[Worker](agent:worker) Fixture channel", "clientMessageId": "channel-1" },
+  { "type": "start-thread", "serverId": "local", "agentId": "worker", "text": "Fixture draft", "clientMessageId": "draft-1" },
+  { "type": "open-thread", "serverId": "local", "agentId": "worker", "threadId": "task-1" },
+  { "type": "new-thread", "serverId": "local", "agentId": "worker" },
+  { "type": "open-browser-takeover", "serverId": "local", "agentId": "worker", "tabId": "tab-1" },
+  { "type": "respond-approval", "serverId": "local", "agentId": "worker", "requestId": 7, "decision": "accept" },
+  { "type": "answer-prompt", "serverId": "local", "agentId": "worker", "requestId": "prompt-1", "threadId": "task-1", "answers": { "q1": ["Fixture answer"] } },
+  { "type": "usage-limit-send", "serverId": "local", "agentId": "worker", "optionKey": "backup", "remember": true },
+  { "type": "usage-limit-wait", "serverId": "local", "agentId": "worker" },
+  { "type": "open-link", "url": "https://example.invalid/docs" },
+  { "type": "send-message", "serverId": "local", "agentId": "worker", "text": "Fixture reply", "clientMessageId": "island-1" },
+  { "type": "stop-agent", "serverId": "local", "agentId": "worker", "turnId": "turn-1" },
+  { "type": "answer-prompt", "serverId": "local", "agentId": "worker", "requestId": "prompt-1", "answers": { "q1": ["Fixture answer"] } },
+  { "type": "respond-approval", "serverId": "local", "agentId": "worker", "requestId": 7, "decision": "decline" }
+]

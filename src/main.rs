@@ -89,6 +89,8 @@ mod notification_delivery;
 mod notification_redaction;
 mod notification_rules;
 mod ob;
+#[cfg(windows)]
+mod overlay_actions;
 mod paths;
 mod personality;
 mod ported;

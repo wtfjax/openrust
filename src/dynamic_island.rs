@@ -1,5 +1,5 @@
 use crate::{
-    dynamic_island_actions::{self, ACTION, OPEN_BROWSER, PERFORM},
+    dynamic_island_actions::{self, ACTION, CriticalAction, OPEN_BROWSER, PERFORM},
     dynamic_island_input::{self, Change, INPUT_REGION, INTERACTIVE},
     dynamic_island_presentation::*,
     dynamic_island_windows_input::WindowsInput,
@@ -84,6 +84,7 @@ pub(crate) async fn invoke(
                 &backend,
                 webview.label(),
                 url.as_str(),
+                input_generation.ok_or(REJECTED)?,
                 &input,
             )
         })
@@ -142,15 +143,20 @@ fn dispatch_to_main(
     action: dynamic_island_actions::LocalAction,
 ) -> Result<Value, String> {
     action.validate_browser_tab(crate::browser_runtime::has_agent_tab)?;
-    let main = app.get_webview_window("main").ok_or(CLOSED)?;
-    let main_url = main.url().map_err(|_| REJECTED)?;
-    if !trusted_main_route(main.as_ref(), &main_url) {
-        return Err(REJECTED.into());
-    }
+    let main = main_window(app)?;
     action.dispatch(
         || crate::tray::show_window(app),
         |payload| emit(main.as_ref(), ACTION, payload),
     )
+}
+
+fn main_window(app: &AppHandle) -> Result<WebviewWindow, String> {
+    let main = app.get_webview_window("main").ok_or(CLOSED)?;
+    let url = main.url().map_err(|_| REJECTED)?;
+    if !trusted_main_route(main.as_ref(), &url) {
+        return Err(REJECTED.into());
+    }
+    Ok(main)
 }
 
 fn trusted_main_route(webview: &Webview, url: &url::Url) -> bool {
@@ -281,31 +287,79 @@ impl DynamicIsland {
         backend: &Backend,
         label: &str,
         url: &str,
+        generation: u64,
         input: &Value,
     ) -> Result<Value, String> {
-        let _update = self.updates.lock().unwrap();
-        let preference = preference(backend);
-        let action = {
-            let state = self.state.lock().unwrap();
-            if !visible(&state.presentation, &preference) {
-                return Err(REJECTED.into());
-            }
-            dynamic_island_actions::plan(
-                state.sender(label, label, url, false),
-                input,
-                &state.presentation,
-                |agent| backend.store.agent(agent).is_some(),
-            )?
+        let critical = {
+            let _update = self.updates.lock().unwrap();
+            let preference = preference(backend);
+            let mut action = {
+                let state = self.state.lock().unwrap();
+                if !visible(&state.presentation, &preference)
+                    || !state
+                        .overlay
+                        .as_ref()
+                        .is_some_and(|window| window.input.generation() == generation)
+                {
+                    return Err(REJECTED.into());
+                }
+                dynamic_island_actions::plan(
+                    state.sender(label, label, url, false),
+                    input,
+                    &state.presentation,
+                    |agent| backend.store.agent(agent).is_some(),
+                )?
+            };
+            let label = label.to_owned();
+            let url = url.to_owned();
+            crate::secondary_windows::on_ui(app, move |app| {
+                let overlay = app.get_webview_window(&label).ok_or(REJECTED)?;
+                if !overlay.url().is_ok_and(|current| current.as_str() == url) {
+                    return Err(REJECTED.into());
+                }
+                let current = app.state::<Arc<Backend>>();
+                let is_current = {
+                    let state = current.dynamic_island.state.lock().unwrap();
+                    state.sender(&label, &label, &url, false) == Sender::Overlay
+                        && state
+                            .overlay
+                            .as_ref()
+                            .is_some_and(|window| window.input.generation() == generation)
+                };
+                if !is_current {
+                    return Err(REJECTED.into());
+                }
+                if let Some(critical) = action.critical.take() {
+                    if critical.is_response() {
+                        main_window(&app)?;
+                    }
+                    return Ok(Some(critical));
+                }
+                dispatch_to_main(&app, action)?;
+                Ok(None)
+            })?
         };
-        let label = label.to_owned();
-        let url = url.to_owned();
-        crate::secondary_windows::on_ui(app, move |app| {
-            let overlay = app.get_webview_window(&label).ok_or(REJECTED)?;
-            if !overlay.url().is_ok_and(|current| current.as_str() == url) {
-                return Err(REJECTED.into());
+
+        match critical {
+            Some(CriticalAction::Send(message)) => {
+                backend.send_overlay_message(&message)?;
             }
-            dispatch_to_main(&app, action)
-        })
+            Some(CriticalAction::Stop { agent, turn }) => {
+                if !backend.ob.rt.cancel_overlay_turn(&agent, &turn) {
+                    return Err("The Dynamic Island turn is no longer active.".into());
+                }
+            }
+            Some(CriticalAction::Respond(event)) => {
+                let agent = event["agentId"].as_str().ok_or(REJECTED)?;
+                crate::attention::respond_from_island(&backend.ob, &event, agent)?;
+                // As in upstream, completion is authoritative even if the renderer reloaded.
+                let _ = crate::secondary_windows::on_ui(app, move |app| {
+                    emit(main_window(&app)?.as_ref(), ACTION, &event)
+                });
+            }
+            None => {}
+        }
+        Ok(Value::Null)
     }
 
     fn update(

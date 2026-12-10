@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { resolve } from "node:path";
 import fixture from "./fixtures/dynamic-island.json";
 import actions from "./fixtures/dynamic-island-actions.json";
+import overlayActions from "./fixtures/overlay-local-actions.json";
 
 const upstream = process.env.OPENRUST_UPSTREAM ?? resolve(import.meta.dir, "../upstream");
 const { isDynamicIslandAction, isDynamicIslandPresentation } = await import(resolve(upstream, "packages/contracts/src/ipc-dynamic-island.ts"));
@@ -23,4 +24,10 @@ test("the pinned preload accepts the Windows geometry and the local action fixtu
   expect(decodeDynamicIslandGeometry(null)).toBeNull();
   expect(() => decodeDynamicIslandGeometry({ width: 0, height: 12 })).toThrow();
   for (const action of actions) expect(isDynamicIslandAction(action)).toBe(true);
+});
+
+test("the pinned IPC contracts accept all newly routed local actions", async () => {
+  const { isAgentDockAction } = await import(resolve(upstream, "packages/contracts/src/ipc-agent-dock.ts"));
+  for (const action of overlayActions.slice(0, 12)) expect(isAgentDockAction(action)).toBe(true);
+  for (const action of overlayActions.slice(12)) expect(isDynamicIslandAction(action)).toBe(true);
 });

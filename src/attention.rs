@@ -831,11 +831,20 @@ fn parse_prompt_response(p: &Value) -> Result<(String, Answers), String> {
 }
 
 /// respondToPrompt.
-fn respond_to_prompt(ob: &Ob, p: &Value) -> Result<Value, String> {
+fn respond_to_prompt(ob: &Ob, p: &Value, island_agent: Option<&str>) -> Result<Value, String> {
     let (id, answers) = parse_prompt_response(p)?;
     let pending = {
         let mut s = state();
-        let key = s.prompts.iter().find(|(_, p)| p.id == id).map(|(k, _)| *k);
+        let key = s
+            .prompts
+            .iter()
+            .find(|(_, p)| {
+                p.id == id
+                    && island_agent.is_none_or(|agent| {
+                        p.agent_id == agent && p.questions.iter().all(|q| q["isSecret"] != true)
+                    })
+            })
+            .map(|(key, _)| *key);
         let Some(key) = key else {
             return Err("This prompt is no longer active.".into());
         };
@@ -875,7 +884,7 @@ fn respond_to_prompt(ob: &Ob, p: &Value) -> Result<Value, String> {
 }
 
 /// parseApprovalResponse + respondToApproval.
-fn respond_to_approval(ob: &Ob, p: &Value) -> Result<Value, String> {
+fn respond_to_approval(ob: &Ob, p: &Value, island_agent: Option<&str>) -> Result<Value, String> {
     if !p.is_object() {
         return Err("Invalid approval response.".into());
     }
@@ -890,7 +899,9 @@ fn respond_to_approval(ob: &Ob, p: &Value) -> Result<Value, String> {
         let key = s
             .approvals
             .iter()
-            .find(|(_, (rid, _))| *rid == id)
+            .find(|(_, (rid, pending))| {
+                *rid == id && island_agent.is_none_or(|agent| pending.approval["agentId"] == agent)
+            })
             .map(|(k, _)| *k);
         let Some(key) = key else {
             return Err("This approval is no longer active.".into());
@@ -928,10 +939,19 @@ fn read_pending_approval(p: &Value) -> Result<Value, String> {
         .unwrap_or(Value::Null))
 }
 
+#[cfg(windows)]
+pub(crate) fn respond_from_island(ob: &Ob, action: &Value, agent: &str) -> Result<Value, String> {
+    match action["type"].as_str() {
+        Some("answer-prompt") => respond_to_prompt(ob, action, Some(agent)),
+        Some("respond-approval") => respond_to_approval(ob, action, Some(agent)),
+        _ => Err("Invalid Dynamic Island attention response.".into()),
+    }
+}
+
 pub fn handle(ob: &Ob, channel: &str, p: &Value) -> Option<Result<Value, String>> {
     Some(match channel {
-        "agent:respond-to-prompt" => respond_to_prompt(ob, p),
-        "agent:respond-to-approval" => respond_to_approval(ob, p),
+        "agent:respond-to-prompt" => respond_to_prompt(ob, p, None),
+        "agent:respond-to-approval" => respond_to_approval(ob, p, None),
         "agent:read-pending-approval" => read_pending_approval(p),
         // pendingPromptsWithinLimits.
         "agent:list-pending-prompts" => {

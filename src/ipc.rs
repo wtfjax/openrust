@@ -37,6 +37,8 @@ pub struct Backend {
     #[cfg(windows)]
     pub(crate) dynamic_island: crate::dynamic_island::DynamicIsland,
     #[cfg(windows)]
+    pub(crate) overlay_messages: crate::overlay_actions::Messages,
+    #[cfg(windows)]
     pub(crate) keep_awake: crate::keep_awake::KeepAwake,
     seen: Mutex<HashSet<String>>,
     log: Mutex<Option<std::fs::File>>,
@@ -125,6 +127,8 @@ impl Backend {
             #[cfg(windows)]
             dynamic_island: Default::default(),
             #[cfg(windows)]
+            overlay_messages: Default::default(),
+            #[cfg(windows)]
             keep_awake: Default::default(),
             seen: Mutex::new(HashSet::new()),
             log: Mutex::new(log),
@@ -173,6 +177,22 @@ impl Backend {
         }
     }
 
+    #[cfg(windows)]
+    pub(crate) fn send_overlay_message(
+        &self,
+        message: &crate::overlay_actions::Message,
+    ) -> Result<Option<Value>, String> {
+        self.overlay_messages.send(message, |channel, payload| {
+            match channel {
+                "agent:send-message" => Some(self.ob.send(payload)),
+                "agent:tasks:start" => crate::tasks::handle(&self.ob, channel, payload),
+                "agent:channels:command" => crate::channels::handle(self, channel, payload, None),
+                _ => None,
+            }
+            .ok_or_else(|| "The local overlay message route is unavailable.".to_owned())?
+        })
+    }
+
     pub fn handle(&self, channel: &str, args: Vec<Value>, renderer: &str) -> Result<Value, String> {
         let first = self
             .seen
@@ -206,6 +226,7 @@ impl Backend {
                         | "host:update-identity"
                         | "host-admin:update-identity"
                         | "auth:update-avatar"
+                        | "agent:respond-to-prompt"
                         | "provider-detection:set-settings"
                 )
                 || (channel == "agent:channels:command"

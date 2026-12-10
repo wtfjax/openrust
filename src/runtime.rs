@@ -139,6 +139,22 @@ impl Runtime {
         }
     }
 
+    #[cfg(windows)]
+    pub(crate) fn cancel_overlay_turn(&self, agent: &str, turn_id: &str) -> bool {
+        let Some(lane) = self.lane_of_turn(turn_id) else {
+            return false;
+        };
+        if crate::tasks::owner(&self.store, &lane) != agent {
+            return false;
+        }
+        let live = self.live.lock().unwrap_or_else(|error| error.into_inner());
+        let Some(turn) = live.get(&lane).filter(|turn| turn.turn_id == turn_id) else {
+            return false;
+        };
+        turn.cancel.cancel();
+        true
+    }
+
     pub(crate) fn cancel_delivery(&self, lane: &str, item_id: i64) {
         let live = self.live.lock().unwrap_or_else(|error| error.into_inner());
         if let Some(turn) = live.get(lane).filter(|turn| turn.item_id == item_id) {

@@ -2,11 +2,12 @@ use crate::{
     agent_dock_displays::{self, DesktopDisplay},
     agent_dock_drag::{DragState, Phase, moved_event},
     agent_dock_layout::{
-        Bounds, DisplayChoice, Layout, display_offset, extent_valid, local_action,
+        Bounds, DisplayChoice, Layout, display_offset, extent_valid, local_action, message_action,
     },
     dynamic_island_input::{Change, INPUT_REGION, InputState},
     dynamic_island_windows_input::WindowsInput,
     ipc::Backend,
+    overlay_actions::Message,
     secondary_windows::on_ui,
 };
 use serde_json::{Value, json};
@@ -26,9 +27,9 @@ const PAGE: &str = "helper.html?surface=agent-dock";
 const PUBLISH: &str = "agent-dock:publish-presentation";
 const GET: &str = "agent-dock:get-presentation";
 const PRESENTATION: &str = "agent-dock:presentation";
-// coverage-partial: agent-dock:perform-action — navegação e edição de assentos locais; faltam mensagens e ações críticas.
+// coverage-partial: agent-dock:perform-action — envia mensagens e opera assentos, threads e pedidos locais; faltam servidores remotos e resolução de takeover.
 const PERFORM: &str = "agent-dock:perform-action";
-// coverage-partial: agent-dock:action — emite navegação e edição de assentos locais para a janela principal.
+// coverage-partial: agent-dock:action — emite ações locais e abertura de threads para a janela principal; faltam servidores remotos e resolução de takeover.
 const ACTION: &str = "agent-dock:action";
 const CLOSE_CHAT: &str = "agent-dock:close-chat";
 const INTERACTIVE: &str = "agent-dock:set-interactive";
@@ -161,14 +162,22 @@ pub(crate) async fn invoke(
     if channel == PERFORM {
         let label = view.label().to_owned();
         return tauri::async_runtime::spawn_blocking(move || {
-            let dock = &backend.agent_dock;
-            let _update = dock.updates.lock().unwrap();
-            on_ui(&app, move |app| {
-                let backend = app.state::<Arc<Backend>>();
-                backend
-                    .agent_dock
-                    .perform(&app, &label, &url, generation, &value)
-            })
+            let message = {
+                let _update = backend.agent_dock.updates.lock().unwrap();
+                on_ui(&app, move |app| {
+                    app.state::<Arc<Backend>>()
+                        .agent_dock
+                        .perform(&app, &label, &url, generation, &value)
+                })?
+            };
+            if let Some(message) = message
+                && let Some(event) = backend.send_overlay_message(&message)?
+            {
+                // The thread already exists. A renderer reload must not turn a
+                // successful send into a retry.
+                let _ = on_ui(&app, move |app| emit(&main_window(&app)?, ACTION, &event));
+            }
+            Ok(Value::Null)
         })
         .await
         .map_err(|error| error.to_string())?;
@@ -301,13 +310,12 @@ impl AgentDock {
         url: &Url,
         generation: u64,
         input: &Value,
-    ) -> Result<Value, String> {
+    ) -> Result<Option<Message>, String> {
         let dock = app.get_webview_window(label).ok_or(REJECTED)?;
         if !dock.url().is_ok_and(|current| &current == url) {
             return Err(REJECTED.into());
         }
-        let main = main_window(app)?;
-        let (action, previous_owner) = {
+        let (main, action, previous_owner) = {
             let mut state = self.state.lock().unwrap();
             if !state
                 .helper(label, label, url)
@@ -315,12 +323,24 @@ impl AgentDock {
             {
                 return Err(REJECTED.into());
             }
+            if matches!(input["type"].as_str(), Some("send" | "start-thread")) {
+                return message_action(input, &state.presentation).map(Some);
+            }
+            let main = main_window(app)?;
             let action = local_action(input, &state.presentation)?;
+            if action.event["type"] == "open-browser-takeover"
+                && !action.event["agentId"]
+                    .as_str()
+                    .zip(action.event["tabId"].as_str())
+                    .is_some_and(|(agent, tab)| crate::browser_runtime::has_agent_tab(agent, tab))
+            {
+                return Err(REJECTED.into());
+            }
             let previous_owner = if action.event["type"] == "open-chat" {
                 let previous = state.chat_owner.as_deref();
                 if action.event["seat"].is_null() {
                     if previous != Some(label) {
-                        return Ok(Value::Null);
+                        return Ok(None);
                     }
                     state.chat_owner = None;
                     None
@@ -333,7 +353,7 @@ impl AgentDock {
             } else {
                 None
             };
-            (action, previous_owner)
+            (main, action, previous_owner)
         };
         if let Some(previous) = previous_owner
             && let Some(window) = app.get_webview_window(&previous)
@@ -344,7 +364,7 @@ impl AgentDock {
             crate::tray::show_window(app);
         }
         emit(&main, ACTION, &action.event)?;
-        Ok(Value::Null)
+        Ok(None)
     }
 
     fn reconcile(

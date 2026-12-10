@@ -1,3 +1,4 @@
+use crate::overlay_actions::{self, Message, Recipient};
 use serde_json::{Value, json};
 
 const MAX_SEATS: usize = 24;
@@ -85,6 +86,49 @@ fn identifier(value: &Value) -> Option<&str> {
         .filter(|id| !id.is_empty() && id.encode_utf16().count() <= 128)
 }
 
+pub(crate) fn message_action(input: &Value, presentation: &Value) -> Result<Message, String> {
+    let reject = "Agent Dock message target is unavailable.";
+    if input["serverId"] != "local" || presentation["serverId"] != "local" {
+        return Err(reject.into());
+    }
+    let starts_task = input["type"] == "start-thread";
+    let seat = if starts_task {
+        SeatRef {
+            kind: "agent",
+            id: identifier(&input["agentId"]).ok_or(reject)?,
+        }
+    } else {
+        SeatRef::parse(&input["seat"]).ok_or(reject)?
+    };
+    let chat = chats(presentation)
+        .find(|chat| {
+            SeatRef::parse(&chat["seat"])
+                .is_some_and(|row| row.kind == seat.kind && row.id == seat.id)
+        })
+        .ok_or(reject)?;
+    let recipient = if seat.kind == "agent" {
+        Recipient::Agent
+    } else {
+        Recipient::Channel
+    };
+    let message = Message::parse(input, recipient, seat.id, starts_task, 100_000)?;
+    if starts_task && chat["threads"]["activeId"] != "draft" {
+        return Err(reject.into());
+    }
+    if !starts_task
+        && seat.kind == "agent"
+        && (chat["threads"]["activeId"] == "draft"
+            || message.task() != chat["thread"]["taskId"].as_str())
+    {
+        return Err(reject.into());
+    }
+    Ok(message)
+}
+
+fn chats(presentation: &Value) -> impl Iterator<Item = &Value> {
+    presentation["chats"].as_array().into_iter().flatten()
+}
+
 pub(crate) fn local_action(input: &Value, presentation: &Value) -> Result<LocalAction, String> {
     let rejected = || "Agent Dock action is invalid or its target is unavailable.".to_owned();
     let kind = input["type"].as_str().ok_or_else(rejected)?;
@@ -110,6 +154,19 @@ pub(crate) fn local_action(input: &Value, presentation: &Value) -> Result<LocalA
     let reveal = match kind {
         "open-settings" => true,
         "hide" => false,
+        "open-link" => {
+            let url = input["url"]
+                .as_str()
+                .filter(|text| text.encode_utf16().count() <= 8192)
+                .ok_or_else(rejected)?;
+            if !url::Url::parse(url)
+                .is_ok_and(|url| matches!(url.scheme(), "http" | "https" | "mailto"))
+            {
+                return Err(rejected());
+            }
+            event["url"] = json!(url);
+            false
+        }
         _ if input["serverId"] != "local" => return Err(rejected()),
         "open-chat" => {
             let seat = &input["seat"];
@@ -168,6 +225,107 @@ pub(crate) fn local_action(input: &Value, presentation: &Value) -> Result<LocalA
             event["seat"] = seat.wire();
             false
         }
+        "open-thread" | "new-thread" => {
+            let id = identifier(&input["agentId"]).ok_or_else(rejected)?;
+            let chat = chats(presentation)
+                .find(|chat| chat["seat"]["kind"] == "agent" && chat["seat"]["id"] == id)
+                .ok_or_else(rejected)?;
+            if kind == "open-thread" {
+                let thread = identifier(&input["threadId"]).ok_or_else(rejected)?;
+                if !matches!(input.get("started"), None | Some(Value::Bool(false)))
+                    || !(thread == "main"
+                        || chat["threads"]["threads"]
+                            .as_array()
+                            .is_some_and(|rows| rows.iter().any(|row| row["id"] == thread)))
+                {
+                    return Err(rejected());
+                }
+                event["threadId"] = json!(thread);
+            }
+            event["agentId"] = json!(id);
+            false
+        }
+        "open-browser-takeover" => {
+            let id = identifier(&input["agentId"]).ok_or_else(rejected)?;
+            let tab = identifier(&input["tabId"]).ok_or_else(rejected)?;
+            if !chats(presentation).any(|chat| {
+                let request = &chat["takeover"]["request"];
+                request["agentId"] == id && request["tabId"] == tab
+            }) {
+                return Err(rejected());
+            }
+            event["agentId"] = json!(id);
+            event["tabId"] = json!(tab);
+            true
+        }
+        "respond-approval" | "answer-prompt" => {
+            let agent = identifier(&input["agentId"]).ok_or_else(rejected)?;
+            let request = &input["requestId"];
+            if !crate::dynamic_island_presentation::valid_request_id(request)
+                || (request.is_string() && identifier(request).is_none())
+            {
+                return Err(rejected());
+            }
+            let matches_request =
+                |row: &Value| row["agentId"] == agent && row["requestId"] == *request;
+            if kind == "respond-approval" {
+                let decision = input["decision"]
+                    .as_str()
+                    .filter(|decision| matches!(*decision, "accept" | "decline"))
+                    .ok_or_else(rejected)?;
+                if !chats(presentation).any(|chat| {
+                    let approval = &chat["approval"];
+                    matches_request(&approval["approval"])
+                        && (decision == "decline" || approval["cut"] == false)
+                }) {
+                    return Err(rejected());
+                }
+                event["decision"] = json!(decision);
+            } else {
+                let thread = input.get("threadId").ok_or_else(rejected)?;
+                let answers = &input["answers"];
+                if !(thread.is_null() || identifier(thread).is_some())
+                    || !overlay_actions::valid_answers(answers, false)
+                    || !chats(presentation).any(|chat| {
+                        let prompt = &chat["prompt"];
+                        matches_request(prompt) && prompt["threadId"] == *thread
+                    })
+                {
+                    return Err(rejected());
+                }
+                event["threadId"] = thread.clone();
+                event["answers"] = answers.clone();
+            }
+            event["agentId"] = json!(agent);
+            event["requestId"] = request.clone();
+            false
+        }
+        "usage-limit-send" | "usage-limit-wait" => {
+            let id = identifier(&input["agentId"]).ok_or_else(rejected)?;
+            let limit = chats(presentation)
+                .map(|chat| &chat["usageLimit"])
+                .find(|limit| limit["agentId"] == id)
+                .ok_or_else(rejected)?;
+            if kind == "usage-limit-send" {
+                let key = input["optionKey"]
+                    .as_str()
+                    .filter(|s| !s.is_empty() && s.encode_utf16().count() <= 400)
+                    .ok_or_else(rejected)?;
+                let remember = input["remember"].as_bool().ok_or_else(rejected)?;
+                if !limit["options"].as_array().is_some_and(|options| {
+                    options
+                        .iter()
+                        .any(|row| row["key"] == key && row["state"] == "ready")
+                }) || (remember && limit["rememberable"] != true)
+                {
+                    return Err(rejected());
+                }
+                event["optionKey"] = json!(key);
+                event["remember"] = json!(remember);
+            }
+            event["agentId"] = json!(id);
+            false
+        }
         "open-agent" | "open-window" | "open-channel" => {
             let (target, key) = if kind == "open-channel" {
                 ("channel", "channelId")
@@ -183,7 +341,7 @@ pub(crate) fn local_action(input: &Value, presentation: &Value) -> Result<LocalA
         }
         _ => return Err(rejected()),
     };
-    if !matches!(kind, "open-settings" | "hide") {
+    if !matches!(kind, "open-settings" | "hide" | "open-link") {
         event["serverId"] = json!("local");
     }
     Ok(LocalAction { event, reveal })
