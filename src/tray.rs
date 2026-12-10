@@ -39,6 +39,37 @@ pub fn show_window(app: &AppHandle) {
     }
 }
 
+pub(crate) fn show_or_reopen_window(app: &AppHandle) {
+    if app.get_webview_window("main").is_some() {
+        show_window(app);
+        return;
+    }
+    let Some(backend) = app.try_state::<Arc<Backend>>() else {
+        // The initial launch still owns opening the main window.
+        return;
+    };
+    let Some(config) = app.config().app.windows.iter().find(|w| w.label == "main") else {
+        return;
+    };
+    if *backend.store.restart_gate() || backend.quit.reopening_main.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let (app, backend, config) = (app.clone(), backend.inner().clone(), config.clone());
+    // WebView2 construction must run outside the synchronous second-instance callback.
+    tauri::async_runtime::spawn(async move {
+        let result = tauri::WebviewWindowBuilder::from_config(&app, &config)
+            .and_then(|builder| builder.build());
+        backend.quit.reopening_main.store(false, Ordering::Release);
+        match result {
+            Ok(_) => {
+                crate::prefs::frame_theme(&app, &crate::prefs::appearance_at_start(&backend.store));
+                show_window(&app);
+            }
+            Err(error) => backend.log(&format!("reopen main window: {error}")),
+        }
+    });
+}
+
 /// A temporary tray keeps the hidden workspace reachable until it is opened again.
 pub fn hide_window(app: &AppHandle, b: &Backend, temporary: bool) {
     let Some(window) = app.get_webview_window("main") else {

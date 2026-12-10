@@ -85,7 +85,6 @@ fn default_value(channel: &str) -> Option<Value> {
 /// browser and pending deep links are not part of it).
 const NO_OP: &[&str] = &[
     "agent-dock:publish-presentation",
-    "plugins:take-pending-listing",
     "browser:set-visible",
     "browser:picture-in-picture-close",
 ];

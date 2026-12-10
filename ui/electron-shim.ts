@@ -204,7 +204,8 @@ export const ipcRenderer = {
     const call = () => invokeBackend(channel, args);
     const waitsForEvents = channel === "app:get-chat-windows" ||
       channel === "agent-templates:take-pending-link" ||
-      channel === "marketplace:take-pending-listing";
+      channel === "marketplace:take-pending-listing" ||
+      channel === "plugins:take-pending-listing";
     const request = waitsForEvents ? eventBridge.then(call) : call();
     return request.then((value) => {
       const after = snapshot();

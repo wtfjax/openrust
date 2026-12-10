@@ -16,6 +16,7 @@ use tauri::{AppHandle, Emitter, EventTarget, Manager, Window};
 #[derive(Default)]
 pub struct QuitState {
     pub hidden_while_working: AtomicBool,
+    pub reopening_main: AtomicBool,
     confirmation_open: AtomicBool,
 }
 

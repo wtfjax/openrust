@@ -13,6 +13,7 @@ const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 const LATEST_RELEASE: &str = "https://api.github.com/repos/wtfjax/openrust/releases/latest";
 const RELEASE_DOWNLOADS: &str = "https://github.com/wtfjax/openrust/releases/download/";
 const MAX_DIAGNOSTIC_EVENTS: usize = 20;
+pub(crate) const NO_UPDATE_READY: &str = "No OpenRust update is ready to install.";
 
 pub struct Updates {
     state: Mutex<State>,
@@ -97,7 +98,7 @@ impl Updates {
     pub fn schedule_relaunch(&self, target: &Value, emit: impl Fn(Value)) -> Result<Value, String> {
         match target.as_str() {
             Some("relaunch") => {}
-            Some("update") => return Err("No OpenRust update is ready to install.".into()),
+            Some("update") => return Err(NO_UPDATE_READY.into()),
             _ => return Err("A restart target is required.".into()),
         }
         let mut state = self.lock();

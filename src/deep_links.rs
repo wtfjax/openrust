@@ -1,6 +1,7 @@
 //! Delivers desktop links to the main renderer after it subscribes.
 
 use serde_json::{Value, json};
+use std::ffi::OsString;
 use std::sync::Mutex;
 use url::Url;
 
@@ -8,6 +9,7 @@ use url::Url;
 pub(crate) enum Target {
     Template,
     Marketplace,
+    Plugin,
 }
 
 impl Target {
@@ -15,16 +17,16 @@ impl Target {
         match channel {
             "agent-templates:take-pending-link" => Some(Self::Template),
             "marketplace:take-pending-listing" => Some(Self::Marketplace),
+            "plugins:take-pending-listing" => Some(Self::Plugin),
             _ => None,
         }
     }
 
     fn event_channel(self) -> &'static str {
         match self {
-            // coverage-partial: agent-templates:open-link — entrega ao app por argumentos; falta associação do protocolo no instalador.
             Self::Template => "agent-templates:open-link",
-            // coverage-partial: marketplace:open-listing — entrega ao app por argumentos; falta associação do protocolo no instalador.
             Self::Marketplace => "marketplace:open-listing",
+            Self::Plugin => "plugins:open-listing",
         }
     }
 }
@@ -54,6 +56,7 @@ pub(crate) struct Link {
 enum Destination {
     Template,
     Listing(ListingKind),
+    Plugin,
 }
 
 impl Link {
@@ -61,12 +64,13 @@ impl Link {
         match self.destination {
             Destination::Template => Target::Template,
             Destination::Listing(_) => Target::Marketplace,
+            Destination::Plugin => Target::Plugin,
         }
     }
 
     fn payload(&self) -> Value {
         match &self.destination {
-            Destination::Template => json!(self.id),
+            Destination::Template | Destination::Plugin => json!(self.id),
             Destination::Listing(kind) => json!({ "kind": kind.as_str(), "id": self.id }),
         }
     }
@@ -121,6 +125,11 @@ impl Links {
     }
 }
 
+pub(crate) fn retain_restart_args(args: &mut Vec<OsString>) {
+    let mut first = true;
+    args.retain(|arg| std::mem::take(&mut first) || arg.to_str().and_then(parse).is_none());
+}
+
 fn parse(value: &str) -> Option<Link> {
     let url = Url::parse(value).ok()?;
     if !url.username().is_empty()
@@ -135,12 +144,17 @@ fn parse(value: &str) -> Option<Link> {
         ("https", Some("openbot.run")) => {
             if let Some(id) = url.path().strip_prefix("/agents/") {
                 template_link(id)
+            } else if let Some(slug) = url.path().strip_prefix("/plugins/") {
+                plugin_link(slug)
             } else {
                 marketplace_link(url.path().strip_prefix("/marketplace/")?)
             }
         }
-        ("openbot", Some("agents")) => template_link(url.path().strip_prefix('/')?),
-        ("openbot", Some("marketplace")) => marketplace_link(url.path().strip_prefix('/')?),
+        ("openbot" | "openrust", Some("agents")) => template_link(url.path().strip_prefix('/')?),
+        ("openbot" | "openrust", Some("marketplace")) => {
+            marketplace_link(url.path().strip_prefix('/')?)
+        }
+        ("openbot" | "openrust", Some("plugins")) => plugin_link(url.path().strip_prefix('/')?),
         _ => None,
     }
 }
@@ -159,14 +173,24 @@ fn marketplace_link(path: &str) -> Option<Link> {
         "skills" => (ListingKind::Skill, 64),
         _ => return None,
     };
-    let is_id_char = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit();
-    let valid = id.len() <= maximum
-        && id.as_bytes().first().copied().is_some_and(is_id_char)
-        && id.bytes().all(|c| is_id_char(c) || c == b'-');
-    valid.then(|| Link {
+    valid_slug(id, maximum).then(|| Link {
         destination: Destination::Listing(kind),
         id: id.to_owned(),
     })
+}
+
+fn plugin_link(slug: &str) -> Option<Link> {
+    valid_slug(slug, 63).then(|| Link {
+        destination: Destination::Plugin,
+        id: slug.to_owned(),
+    })
+}
+
+fn valid_slug(slug: &str, maximum: usize) -> bool {
+    let is_id_char = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit();
+    slug.len() <= maximum
+        && slug.as_bytes().first().copied().is_some_and(is_id_char)
+        && slug.bytes().all(|c| is_id_char(c) || c == b'-')
 }
 
 #[cfg(test)]
@@ -177,6 +201,7 @@ mod tests {
     const TEMPLATE: &str = "openbot://agents/Abcdefghijklmnopq-1234";
     const AGENT: &str = "openbot://marketplace/agents/example-agent";
     const SKILL: &str = "https://openbot.run/marketplace/skills/example-skill";
+    const APP: &str = "openrust://plugins/example-app";
 
     #[test]
     fn builds_the_original_listing_and_template_payloads() {
@@ -206,6 +231,27 @@ mod tests {
                 "openbot://marketplace/skills/example-skill",
                 Target::Marketplace,
                 json!({ "kind": "skill", "id": "example-skill" }),
+            ),
+            (
+                "openrust://agents/Abcdefghijklmnopq-1234",
+                Target::Template,
+                json!(TEMPLATE_ID),
+            ),
+            (
+                "openrust://marketplace/agents/example-agent",
+                Target::Marketplace,
+                json!({ "kind": "agent", "id": "example-agent" }),
+            ),
+            (APP, Target::Plugin, json!("example-app")),
+            (
+                "openbot://plugins/example-app",
+                Target::Plugin,
+                json!("example-app"),
+            ),
+            (
+                "https://openbot.run/plugins/example-app",
+                Target::Plugin,
+                json!("example-app"),
             ),
         ] {
             let parsed = parse(url).unwrap();
@@ -238,7 +284,11 @@ mod tests {
             "openbot://agents/short",
             "openbot://agents/Abcdefghijklmnopq-1234/extra",
             "openbot://agents/Abcdefghijklmnopq-1234?preview=true",
-            "openbot://plugins/example",
+            "openbot://plugins/example/extra",
+            "openrust://plugins/-example",
+            "openrust://plugins/example%2Fextra",
+            "openrust://plugins/example?install=1",
+            "openrust://join?token=example",
         ] {
             assert!(parse(url).is_none(), "{url}");
         }
@@ -247,6 +297,8 @@ mod tests {
             assert!(parse(&link(limit)).is_some());
             assert!(parse(&link(limit + 1)).is_none());
         }
+        assert!(parse(&format!("openrust://plugins/{}", "a".repeat(63))).is_some());
+        assert!(parse(&format!("openrust://plugins/{}", "a".repeat(64))).is_none());
     }
 
     #[test]
@@ -258,6 +310,10 @@ mod tests {
         assert_eq!(
             Target::from_channel("agent-templates:take-pending-link"),
             Some(Target::Template)
+        );
+        assert_eq!(
+            Target::from_channel("plugins:take-pending-listing"),
+            Some(Target::Plugin)
         );
         assert_eq!(Target::from_channel("marketplace:open-listing"), None);
         let links = Links::default();
@@ -301,7 +357,7 @@ mod tests {
         assert!(links.receive([TEMPLATE], |_| panic!("The renderer is loading")));
         assert!(links.receive([AGENT], |_| panic!("The renderer is loading")));
         assert!(
-            !links.receive(["invalid", "openbot://plugins/example"], |_| panic!(
+            !links.receive(["invalid", "openbot://plugins/example/extra"], |_| panic!(
                 "Invalid link"
             ))
         );
@@ -309,6 +365,46 @@ mod tests {
         assert_eq!(
             links.take(Target::Marketplace),
             json!({ "kind": "agent", "id": "example-agent" })
+        );
+    }
+
+    #[test]
+    fn opens_an_app_listing_once_across_cold_start_and_forwarded_launch() {
+        let links = Links::default();
+        assert!(links.receive([APP], |_| panic!("The renderer has not subscribed yet")));
+        assert_eq!(links.take(Target::Marketplace), Value::Null);
+        assert_eq!(links.take(Target::Plugin), "example-app");
+        assert!(links.receive(["--flag", APP], |link| {
+            assert_eq!(
+                link.event(),
+                json!({ "channel": "plugins:open-listing", "value": "example-app" })
+            );
+            true
+        }));
+        assert_eq!(links.take(Target::Plugin), Value::Null);
+    }
+
+    #[test]
+    fn relaunch_keeps_regular_arguments_without_replaying_startup_links() {
+        let mut args = [
+            r"C:\Program Files\OpenRust\openrust.exe",
+            "--normal-option",
+            TEMPLATE,
+            "Espaço de trabalho",
+            SKILL,
+            APP,
+        ]
+        .map(OsString::from)
+        .to_vec();
+        retain_restart_args(&mut args);
+        assert_eq!(
+            args,
+            [
+                r"C:\Program Files\OpenRust\openrust.exe",
+                "--normal-option",
+                "Espaço de trabalho"
+            ]
+            .map(OsString::from)
         );
     }
 }

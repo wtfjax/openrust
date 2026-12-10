@@ -147,7 +147,13 @@ use tauri::{Emitter, Manager};
 
 fn main() {
     let start = Instant::now();
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut env = tauri::Env::default();
+    let args: Vec<String> = env
+        .args_os
+        .iter()
+        .skip(1)
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
     let rest = args.get(1..).unwrap_or_default();
     match args.first().map(String::as_str) {
         Some("mcp-configured-stdio") => {
@@ -223,83 +229,83 @@ fn main() {
     }
 
     show_fatal_errors();
-    paths::ensure_layout();
-    let store = match store::Store::open(&paths::database()) {
-        Ok(s) => Arc::new(s),
-        Err(e) => {
-            attach_console();
-            eprintln!("OpenRust: não foi possível abrir o banco de dados: {e}");
-            std::process::exit(1);
-        }
-    };
-
-    if bench {
-        ipc::bench_line(&format!(
-            "{:>6} ms  database open",
-            start.elapsed().as_millis()
-        ));
-    }
-    webview_args(prefs::use_gpu_at_start(&store));
-    let appearance = prefs::appearance_at_start(&store);
     let links = deep_links::Links::default();
     links.receive(args.iter().map(String::as_str), |_| false);
+    // An OS activation is consumed once, including across an idle restart.
+    deep_links::retain_restart_args(&mut env.args_os);
     let result = tauri::Builder::default()
+        .manage(env)
         .manage(links)
-        // A second launch focuses the window and forwards a link, if supplied.
+        // The process that owns the instance lock is the only desktop launch that opens storage.
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            if !receive_deep_links(app, args.iter().map(String::as_str)) {
-                tray::show_window(app);
-            }
+            receive_deep_links(app, args.iter().skip(1).map(String::as_str));
+            tray::show_or_reopen_window(app);
         }))
+        .plugin(
+            tauri::plugin::Builder::new("openrust-storage")
+                .setup(move |app, _| {
+                    paths::ensure_layout();
+                    let store = store::Store::open(&paths::database()).map_err(|error| {
+                        std::io::Error::other(format!(
+                            "não foi possível abrir o banco de dados: {error}"
+                        ))
+                    })?;
+                    if bench {
+                        ipc::bench_line(&format!(
+                            "{:>6} ms  database open",
+                            start.elapsed().as_millis()
+                        ));
+                    }
+                    #[cfg(windows)]
+                    webview_args(prefs::use_gpu_at_start(&store));
+                    app.manage(Arc::new(store));
+                    Ok(())
+                })
+                .build(),
+        )
         .plugin(dashboard_refresh::plugin())
         // Agent, channel, server and local profile pictures (OpenBot's `openbot-avatar:` protocol).
-        .register_uri_scheme_protocol("openbot-avatar", {
-            let store = store.clone();
-            move |_ctx, request| {
-                let uri = request.uri().to_string();
-                let (status, mime, body) = host_identity::serve_logo(&store, &uri)
-                    .or_else(|| local_profile::serve_avatar(&store, &uri))
-                    .or_else(|| channels::serve_image(&store, &uri))
-                    .unwrap_or_else(|| agent_duplicate::serve(&store, &uri));
-                let mut response = tauri::http::Response::builder()
-                    .status(status)
-                    .header("X-Content-Type-Options", "nosniff");
-                if let Some(mime) = mime {
-                    response = response
-                        .header("Content-Type", mime)
-                        .header("Cache-Control", "private, max-age=31536000, immutable");
-                }
-                response.body(body).unwrap_or_default()
+        .register_uri_scheme_protocol("openbot-avatar", |ctx, request| {
+            let store = ctx.app_handle().state::<Arc<store::Store>>();
+            let uri = request.uri().to_string();
+            let (status, mime, body) = host_identity::serve_logo(&store, &uri)
+                .or_else(|| local_profile::serve_avatar(&store, &uri))
+                .or_else(|| channels::serve_image(&store, &uri))
+                .unwrap_or_else(|| agent_duplicate::serve(&store, &uri));
+            let mut response = tauri::http::Response::builder()
+                .status(status)
+                .header("X-Content-Type-Options", "nosniff");
+            if let Some(mime) = mime {
+                response = response
+                    .header("Content-Type", mime)
+                    .header("Cache-Control", "private, max-age=31536000, immutable");
             }
+            response.body(body).unwrap_or_default()
         })
         // File preview pages (OpenBot's `openbot-visual:` protocol).
-        .register_uri_scheme_protocol("openbot-visual", {
-            let store = store.clone();
-            move |_ctx, request| {
-                let served = workspace_files::serve(
-                    &store,
-                    request.method().as_str(),
-                    &request.uri().to_string(),
-                );
-                let mut response = tauri::http::Response::builder().status(served.status);
-                for (name, value) in served.headers {
-                    response = response.header(name, value);
-                }
-                response.body(served.body).unwrap_or_default()
+        .register_uri_scheme_protocol("openbot-visual", |ctx, request| {
+            let store = ctx.app_handle().state::<Arc<store::Store>>();
+            let served = workspace_files::serve(
+                &store,
+                request.method().as_str(),
+                &request.uri().to_string(),
+            );
+            let mut response = tauri::http::Response::builder().status(served.status);
+            for (name, value) in served.headers {
+                response = response.header(name, value);
             }
+            response.body(served.body).unwrap_or_default()
         })
         // Chat attachments (OpenBot's `openbot-attachment:` protocol).
-        .register_uri_scheme_protocol("openbot-attachment", {
-            let store = store.clone();
-            move |_ctx, request| {
-                let range = request.headers().get("Range").and_then(|v| v.to_str().ok());
-                let served = attachments::serve(&store, &request.uri().to_string(), range);
-                let mut response = tauri::http::Response::builder().status(served.status);
-                for (name, value) in served.headers {
-                    response = response.header(name, value);
-                }
-                response.body(served.body).unwrap_or_default()
+        .register_uri_scheme_protocol("openbot-attachment", |ctx, request| {
+            let store = ctx.app_handle().state::<Arc<store::Store>>();
+            let range = request.headers().get("Range").and_then(|v| v.to_str().ok());
+            let served = attachments::serve(&store, &request.uri().to_string(), range);
+            let mut response = tauri::http::Response::builder().status(served.status);
+            for (name, value) in served.headers {
+                response = response.header(name, value);
             }
+            response.body(served.body).unwrap_or_default()
         })
         .setup(move |app| {
             if bench {
@@ -309,10 +315,11 @@ fn main() {
                 ));
             }
             let handle = app.handle().clone();
-            prefs::frame_theme(&handle, &appearance);
+            let store = app.state::<Arc<store::Store>>().inner().clone();
+            prefs::frame_theme(&handle, &prefs::appearance_at_start(&store));
             let emitter = handle.clone();
             let backend = ipc::Backend::start(
-                store.clone(),
+                store,
                 Arc::new(move |channel: &str, value: serde_json::Value| {
                     #[cfg(windows)]
                     browser_runtime::dock_preference_changed(&emitter, channel, &value);
@@ -456,8 +463,10 @@ fn main() {
         .map(|app| {
             app.run(|handle, event| {
                 #[cfg(target_os = "macos")]
-                if let tauri::RunEvent::Opened { urls } = &event {
-                    receive_deep_links(handle, urls.iter().map(url::Url::as_str));
+                if let tauri::RunEvent::Opened { urls } = &event
+                    && receive_deep_links(handle, urls.iter().map(url::Url::as_str))
+                {
+                    tray::show_or_reopen_window(handle);
                 }
                 if matches!(event, tauri::RunEvent::Exit)
                     && let Some(backend) = handle.try_state::<Arc<ipc::Backend>>()
@@ -482,7 +491,7 @@ fn receive_deep_links<'a>(app: &tauri::AppHandle, urls: impl IntoIterator<Item =
     let Some(links) = app.try_state::<deep_links::Links>() else {
         return false;
     };
-    let received = links.receive(urls, |link| {
+    links.receive(urls, |link| {
         app.get_webview_window("main").is_some_and(|window| {
             window
                 .url()
@@ -495,16 +504,13 @@ fn receive_deep_links<'a>(app: &tauri::AppHandle, urls: impl IntoIterator<Item =
                     )
                     .is_ok()
         })
-    });
-    if received {
-        tray::show_window(app);
-    }
-    received
+    })
 }
 
 /// WebView2 options for a light process tree: OpenBot's "Use GPU" setting
 /// decides the GPU process; Tauri's own defaults are kept. A value the user
 /// already set in WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS wins.
+#[cfg(windows)]
 fn webview_args(use_gpu: bool) {
     if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_some() {
         return;
@@ -520,7 +526,7 @@ fn webview_args(use_gpu: bool) {
     if !use_gpu {
         args.push_str(" --disable-gpu --in-process-gpu");
     }
-    // SAFETY: called on the main thread before any other thread exists.
+    // SAFETY: Windows supports concurrent environment access. No WebView2 window exists yet.
     unsafe { std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", args) };
 }
 

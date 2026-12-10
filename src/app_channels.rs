@@ -74,6 +74,8 @@ pub fn handle(
             .check(|status| b.ob.emit_channel("update:event", status))),
         // coverage-partial: update:download — devolve o estado atual enquanto falta uma fonte confiável para baixar a atualização.
         "update:download" => Ok(b.updates.download()),
+        // coverage-partial: update:install — informa que não há atualização preparada enquanto falta uma fonte confiável.
+        "update:install" => Err(crate::updates::NO_UPDATE_READY.into()),
         // coverage-partial: update:restart-when-idle — reabre o OpenRust em repouso, sem instalar versões publicadas.
         "update:restart-when-idle" => b
             .updates
