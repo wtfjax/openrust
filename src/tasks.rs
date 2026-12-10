@@ -54,6 +54,7 @@ pub fn migrate(conn: &rusqlite::Connection) {
             branch_through_message TEXT,
             branch_request_id TEXT,
             session_id TEXT,
+            session_provider TEXT,
             outcome TEXT,
             error TEXT,
             created_at TEXT NOT NULL,
@@ -73,6 +74,20 @@ pub fn migrate(conn: &rusqlite::Connection) {
             .is_err()
         {
             let _ = conn.execute_batch(&format!("ALTER TABLE agent_tasks ADD COLUMN {column}"));
+        }
+    }
+    if conn
+        .prepare("SELECT session_provider FROM agent_tasks LIMIT 0")
+        .is_err()
+        && let Ok(tx) = conn.unchecked_transaction()
+    {
+        // Preserve older bindings under the provider recorded for their owner.
+        if tx.execute_batch(
+            "ALTER TABLE agent_tasks ADD COLUMN session_provider TEXT;
+             UPDATE agent_tasks SET session_provider = (SELECT provider FROM agents WHERE id = agent_tasks.agent_id)
+             WHERE session_id IS NOT NULL;",
+        ).is_ok() {
+            let _ = tx.commit();
         }
     }
 }
@@ -116,7 +131,8 @@ pub struct Task {
 }
 
 const COLUMNS: &str = "id, agent_id, origin, title, title_source, routine_id, branch_source_thread, branch_source_message,
-    branch_through_message, session_id, outcome, error, created_at, updated_at, closed_at";
+    branch_through_message, CASE WHEN session_provider = (SELECT provider FROM agents WHERE id = agent_tasks.agent_id)
+        THEN session_id END, outcome, error, created_at, updated_at, closed_at";
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<Task> {
     let source: Option<String> = r.get(6)?;
@@ -158,10 +174,19 @@ fn query(store: &Store, sql: &str, args: impl rusqlite::Params) -> Vec<Task> {
 
 /// The task kept under this id (also its thread and lane).
 pub fn task(store: &Store, id: &str) -> Option<Task> {
+    task_in(&store.db(), id)
+}
+
+fn task_in(db: &Connection, id: &str) -> Option<Task> {
     if !id.starts_with(THREAD_PREFIX) {
         return None;
     }
-    query(store, "WHERE id = ?1", [id]).into_iter().next()
+    db.query_row(
+        &format!("SELECT {COLUMNS} FROM agent_tasks WHERE id = ?1"),
+        [id],
+        row,
+    )
+    .ok()
 }
 
 /// AgentThreadStore.list: open tasks first, newest first, up to 50.
@@ -189,12 +214,13 @@ pub fn all_open(store: &Store) -> Vec<Task> {
 
 /// The agent a lane belongs to, with the task's own provider session when the lane is a task.
 pub fn lane_agent(store: &Store, lane: &str) -> Option<(Agent, Option<Task>)> {
-    if let Some(t) = task(store, lane) {
-        let mut agent = store.agent(&t.agent_id)?;
+    let db = store.db();
+    if let Some(t) = task_in(&db, lane) {
+        let mut agent = Store::agent_in(&db, &t.agent_id).ok().flatten()?;
         agent.session_id = t.session_id.clone();
         return Some((agent, Some(t)));
     }
-    store.agent(lane).map(|a| (a, None))
+    Store::agent_in(&db, lane).ok().flatten().map(|a| (a, None))
 }
 
 /// The real agent id of a lane.
@@ -204,10 +230,12 @@ pub fn owner(store: &Store, lane: &str) -> String {
         .unwrap_or_else(|| lane.to_string())
 }
 
-pub fn set_session(store: &Store, id: &str, session: Option<&str>) {
+pub fn set_session(store: &Store, id: &str, provider: &str, session: &str) {
     let _ = store.db().execute(
-        "UPDATE agent_tasks SET session_id = ?2 WHERE id = ?1",
-        params![id, session],
+        "UPDATE agent_tasks SET session_id = ?3, session_provider = ?2
+         WHERE id = ?1 AND closed_at IS NULL
+         AND ?2 = (SELECT provider FROM agents WHERE id = agent_tasks.agent_id)",
+        params![id, provider, session],
     );
 }
 
@@ -1112,11 +1140,16 @@ fn close(ob: &Ob, agent_id: &str, task_id: &str) -> Result<(), String> {
     while ob.rt.live(&t.id).is_some() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(50));
     }
+    let dispatch = ob.rt.dispatch();
     let t = require(&ob.store, agent_id, task_id)?;
-    if ob.rt.live(&t.id).is_some() || !ob.store.queue(&t.id).is_empty() {
+    if ob.rt.live(&t.id).is_some()
+        || crate::context::is_compacting(&t.id)
+        || !ob.store.queue(&t.id).is_empty()
+    {
         return Err(STILL_RUNNING.into());
     }
     set(&ob.store, &t.id, "closed_at", Some(&iso(now_ms())));
+    drop(dispatch);
     changed(ob, agent_id);
     ob.rt.notify();
     Ok(())
@@ -1149,14 +1182,16 @@ fn rename(ob: &Ob, p: &Value) -> Result<(), String> {
 
 /// deleteTask: an idle task and its whole conversation.
 fn delete(ob: &Ob, agent_id: &str, task_id: &str) -> Result<(), String> {
+    let dispatch = ob.rt.dispatch();
     let t = require(&ob.store, agent_id, task_id)?;
-    if ob.rt.live(&t.id).is_some() {
+    if ob.rt.live(&t.id).is_some() || crate::context::is_compacting(&t.id) {
         return Err(STILL_RUNNING.into());
     }
     for q in ob.store.queue(&t.id) {
         ob.store.cancel_item(q.id);
     }
     remove(ob, &t);
+    drop(dispatch);
     ob.event(json!({"type": "message-pins-changed", "agentId": agent_id}));
     changed(ob, agent_id);
     ob.rt.notify();

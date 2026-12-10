@@ -1,7 +1,7 @@
 //! Persistent routine settings and run history for local shared channels.
-// coverage-partial: agent:channel-routines:create — agenda rotinas locais com uma tarefa; faltam múltiplos membros, canais isolados e remoto.
-// coverage-partial: agent:channel-routines:update — reagenda rotinas locais com uma tarefa; faltam múltiplos membros, canais isolados e remoto.
-// coverage-partial: agent:channel-routines:test — vincula uma tarefa ao responsável ou único membro; faltam múltiplos membros, canais isolados e remoto.
+// coverage-partial: agent:channel-routines:create — agenda rotinas locais com uma tarefa, inclusive em canais isolados; faltam múltiplos destinatários e remoto.
+// coverage-partial: agent:channel-routines:update — reagenda rotinas locais com uma tarefa, inclusive em canais isolados; faltam múltiplos destinatários e remoto.
+// coverage-partial: agent:channel-routines:test — vincula uma tarefa ao responsável ou único membro, inclusive em canais isolados; faltam múltiplos destinatários e remoto.
 
 use super::{
     ARCHIVED, db_error, history, require, require_exists, required, revision, turns, write,
@@ -22,8 +22,7 @@ const SKIPPED_USAGE_LIMIT: &str = "Skipped: usage limit reached";
 const SCHEDULED_CHANNELS: &str = "
     FROM channel_routines AS routine JOIN channels AS channel ON channel.id = routine.channel_id
     WHERE json_extract(routine.document, '$.active') = 1
-      AND json_extract(channel.document, '$.archived') IS NOT 1
-      AND json_extract(channel.document, '$.isolated') IS NOT 1";
+      AND json_extract(channel.document, '$.archived') IS NOT 1";
 const NEXT_RUN_AT: &str = "json_extract(routine.document, '$.trigger.nextRunAt')";
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -366,11 +365,6 @@ fn target(
 ) -> Result<Target, String> {
     if channel.get("archived").and_then(Value::as_bool) == Some(true) {
         return Ok(Target::Refuse(ARCHIVED));
-    }
-    if turns::is_isolated(channel) {
-        return Ok(Target::Refuse(
-            "Routine tests in isolated channels are not yet available in OpenRust.",
-        ));
     }
     let mut members = Vec::new();
     for id in turns::members(channel)
@@ -1192,6 +1186,76 @@ mod tests {
             history["messages"][3]["message"]["replyToMessageId"],
             run["requestMessageId"]
         );
+    }
+
+    #[test]
+    fn an_isolated_routine_can_compact_its_own_session_without_enabling_agent_memory() {
+        let store = fixture();
+        command(
+            &store,
+            &json!({
+                "type":"save","channelId":"alpha","operationId":"create-isolated",
+                "draft":{"name":"alpha","title":"","instructions":"","isolated":true,
+                    "members":[{"agentId":"worker"}],"leadAgentId":null},
+            }),
+        )
+        .unwrap();
+        let routine = seed_routine(&store, "alpha");
+        test_run(&store, "alpha", &routine, 1_000).unwrap();
+        let lane = turns::ready_lanes(&store, "worker").unwrap().remove(0);
+        let item = turns::claim(&store, &lane).unwrap().unwrap();
+        turns::run(
+            &store,
+            &item,
+            &Cancel::default(),
+            |_| {},
+            |input, emit, _| {
+                assert!(input.prompt.starts_with("This channel is isolated."));
+                let tools = super::super::history_tool::handle(
+                    &store,
+                    "worker",
+                    &lane,
+                    &input.turn_id,
+                    "tools/list",
+                    &Value::Null,
+                )
+                .unwrap();
+                assert_eq!(tools["tools"].as_array().unwrap().len(), 1);
+                let result = super::super::history_tool::handle(
+                    &store,
+                    "worker",
+                    &lane,
+                    &input.turn_id,
+                    "tools/call",
+                    &json!({"name":"remember"}),
+                )
+                .unwrap();
+                assert_eq!(result["isError"], true);
+                emit(Ev::Session("isolated-routine-session".into()));
+                emit(Ev::Context {
+                    used: 200_000.0,
+                    window: 400_000.0,
+                    estimated: false,
+                });
+                Ok("Fixture result".into())
+            },
+        )
+        .unwrap()
+        .unwrap();
+        let auto = turns::reserve_compaction(&store, &lane).unwrap();
+        auto.run(&store, |_, agent, provider_lane, _| {
+            assert_eq!(
+                agent.session_id.as_deref(),
+                Some("isolated-routine-session")
+            );
+            assert_eq!(provider_lane.as_deref(), Some(lane.as_str()));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(status(&store, "alpha", &routine), "succeeded");
+        let page = page(&store, &json!({"channelId":"alpha"})).unwrap();
+        assert_eq!(page["tasks"][0]["state"], "completed");
+        assert_eq!(page["messages"][1]["taskId"], page["tasks"][0]["id"]);
     }
 
     #[test]

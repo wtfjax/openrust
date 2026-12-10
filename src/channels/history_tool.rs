@@ -44,7 +44,6 @@ fn active_channel(
         .ok_or(INACTIVE)?;
     let settings = super::require(db, &channel)?;
     if settings.get("archived").and_then(Value::as_bool) == Some(true)
-        || turns::is_isolated(&settings)
         || !turns::contains_member(&settings, agent)
     {
         return Err(INACTIVE.into());

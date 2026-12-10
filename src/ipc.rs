@@ -439,7 +439,7 @@ impl Backend {
         if let Some(result) = crate::server_admin::handle(&self.store, channel, &payload) {
             return result;
         }
-        if let Some(result) = crate::context::handle(&self.ob, channel, &payload) {
+        if let Some(result) = crate::context::handle(&self.ob, channel, &payload, server) {
             return result;
         }
         if let Some(result) = crate::host_settings::handle(&self.ob, channel, &payload) {

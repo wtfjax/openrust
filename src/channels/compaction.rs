@@ -13,14 +13,10 @@ const NO_SESSION: &str = "The members of this channel have no conversation to co
 const UNSUPPORTED: &str = "No member of this channel can compact on request. Members that support it compact their context automatically when it is almost full.";
 const UNAVAILABLE: &str = "The provider of the channel members does not work now. Refresh the providers, then compact the channel again.";
 const SESSION_CHANGED: &str = "The channel session changed during compaction.";
-const ISOLATED: &str = "Context compaction in isolated channels is not yet available in OpenRust.";
 
 pub(super) fn available(store: &Store, channel_id: &str) -> Result<bool, String> {
     let db = store.db();
     let channel = require(&db, channel_id)?;
-    if turns::is_isolated(&channel) {
-        return Ok(false);
-    }
     for member in turns::members(&channel).as_array().into_iter().flatten() {
         let Some(id) = member["agentId"].as_str() else {
             continue;
@@ -95,9 +91,6 @@ fn require_compactable(channel: &Map<String, Value>) -> Result<(), String> {
     if channel.get("archived").and_then(Value::as_bool) == Some(true) {
         return Err(ARCHIVED.into());
     }
-    if turns::is_isolated(channel) {
-        return Err(ISOLATED.into());
-    }
     Ok(())
 }
 
@@ -146,14 +139,17 @@ fn current(store: &Store, channel_id: &str, lane: &str, agent: &Agent) -> Result
     if !turns::contains_member(&channel, &agent.id) {
         return Err(SESSION_CHANGED.into());
     }
-    let matches: bool = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM channel_threads AS thread JOIN agents ON agents.id = thread.agent_id
-         WHERE thread.id = ?1 AND thread.channel_id = ?2 AND thread.agent_id = ?3 AND thread.provider = ?4
-           AND thread.session_id = ?5 AND agents.provider = thread.provider AND agents.workspace = ?6)",
-        params![lane, channel_id, agent.id, agent.provider, agent.session_id, agent.workspace],
-        |row| row.get(0),
-    ).map_err(db_error)?;
-    if !matches {
+    let belongs: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM channel_threads WHERE id = ?1 AND channel_id = ?2)",
+            params![lane, channel_id],
+            |row| row.get(0),
+        )
+        .map_err(db_error)?;
+    if !belongs
+        || !turns::compaction_agent(&db, lane)?
+            .is_some_and(|current| context::same_session(&current, agent))
+    {
         return Err(SESSION_CHANGED.into());
     }
     Ok(())
@@ -189,6 +185,11 @@ mod tests {
 
     fn store() -> Store {
         let store = Store::memory();
+        seed(&store);
+        store
+    }
+
+    fn seed(store: &Store) {
         for (id, provider) in [("worker", "codex"), ("native", "claude")] {
             store
                 .insert_agent(&Agent {
@@ -200,7 +201,6 @@ mod tests {
                 })
                 .unwrap();
         }
-        store
     }
 
     fn save(store: &Store, channel: &str, operation: &str, members: &[&str], isolated: bool) {
@@ -260,12 +260,15 @@ mod tests {
         save(&store, "isolated", "add-isolated", &["worker"], true);
         assert!(available(&store, "alpha").unwrap());
         assert!(!available(&store, "beta").unwrap());
-        assert!(!available(&store, "isolated").unwrap());
+        assert!(available(&store, "isolated").unwrap());
         assert!(available(&store, "missing").is_err());
         assert_eq!(reserve(&store, "alpha").err().as_deref(), Some(NO_SESSION));
         let _ = record_session(&store, "beta", "native", "beta-session");
         assert_eq!(reserve(&store, "beta").err().as_deref(), Some(UNSUPPORTED));
-        assert_eq!(reserve(&store, "isolated").err().as_deref(), Some(ISOLATED));
+        assert_eq!(
+            reserve(&store, "isolated").err().as_deref(),
+            Some(NO_SESSION)
+        );
         command(
             &store,
             &json!({"type":"archive", "channelId":"alpha", "operationId":"archive"}),
@@ -345,5 +348,109 @@ mod tests {
         assert_eq!(result.unwrap_err(), SESSION_CHANGED);
         assert!(!context::is_compacting(&lane));
         assert_eq!(reserve(&store, "alpha").err().as_deref(), Some(NO_SESSION));
+    }
+
+    #[test]
+    fn isolated_channel_compacts_before_a_queued_mention_and_preserves_both_histories() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("channel-compaction.sqlite");
+        let store = Store::open(&path).unwrap();
+        seed(&store);
+        save(&store, "alpha", "add-alpha", &["worker"], true);
+        save(&store, "beta", "add-beta", &["worker"], false);
+        let beta = record_session(&store, "beta", "worker", "beta-session");
+        mention(&store, "alpha", "worker", "alpha-first");
+        let alpha = turns::ready_lanes(&store, "worker").unwrap().remove(0);
+        assert_ne!(alpha, beta);
+        let first = turns::claim(&store, &alpha).unwrap().unwrap();
+        turns::run(
+            &store,
+            &first,
+            &Cancel::default(),
+            |_| {},
+            |input, emit, _| {
+                assert!(input.prompt.starts_with("This channel is isolated."));
+                assert!(input.mcp_exe.is_none());
+                assert!(input.history.is_empty());
+                assert!(input.agent.session_id.is_none());
+                emit(Ev::Session("isolated-alpha-session".into()));
+                emit(Ev::Context {
+                    used: 99_960.0,
+                    window: 400_000.0,
+                    estimated: false,
+                });
+                Ok("The first answer".into())
+            },
+        )
+        .unwrap()
+        .unwrap();
+        store.set_setting(
+            "context-compaction-sizes",
+            r#"{"version":1,"sizes":{"codex":100000}}"#,
+        );
+        assert!(turns::reserve_compaction(&store, &alpha).is_none());
+        let text = "😀".repeat(80);
+        command(
+            &store,
+            &json!({
+                "type":"send", "channelId":"alpha", "operationId":"needs-compaction", "text":text,
+                "recipientAgentId":"worker", "attachmentDraftIds":[], "replyToMessageId":null,
+            }),
+        )
+        .unwrap();
+        mention(&store, "alpha", "worker", "alpha-second");
+        let queue = store.queue(&alpha);
+        let alpha_input = json!({"channelId":"alpha"});
+        let beta_input = json!({"channelId":"beta"});
+        let alpha_before = page(&store, &alpha_input).unwrap();
+        let beta_before = page(&store, &beta_input).unwrap();
+        *store.restart_gate() = true;
+        assert!(turns::reserve_compaction(&store, &alpha).is_none());
+        assert!(turns::claim(&store, &alpha).unwrap().is_none());
+        *store.restart_gate() = false;
+
+        let work = turns::reserve_compaction(&store, &alpha).unwrap();
+        assert!(turns::reserve_compaction(&store, &beta).is_none());
+        assert_eq!(reserve(&store, "alpha").err().as_deref(), Some(WAIT));
+        work.run(&store, |store, agent, lane, emit| {
+            assert_eq!(lane.as_deref(), Some(alpha.as_str()));
+            assert_eq!(agent.session_id.as_deref(), Some("isolated-alpha-session"));
+            assert_eq!(
+                store.agent("worker").unwrap().session_id.as_deref(),
+                Some("private-worker")
+            );
+            assert!(turns::claim(store, &alpha).unwrap().is_none());
+            assert!(history::clear_context(store, "alpha").is_err());
+            emit(Ev::Context {
+                used: 25_000.0,
+                window: 400_000.0,
+                estimated: false,
+            });
+            Ok(())
+        })
+        .unwrap();
+        assert!(turns::reserve_compaction(&store, &alpha).is_none());
+        assert_eq!(store.queue(&alpha), queue);
+        drop(store);
+
+        let store = Store::open(&path).unwrap();
+        store.recover_queue();
+        execute(
+            &store,
+            "alpha",
+            reserve(&store, "alpha").unwrap(),
+            |_, agent, lane, _| {
+                assert_eq!(lane.as_deref(), Some(alpha.as_str()));
+                assert_eq!(agent.session_id.as_deref(), Some("isolated-alpha-session"));
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(page(&store, &alpha_input).unwrap(), alpha_before);
+        assert_eq!(page(&store, &beta_input).unwrap(), beta_before);
+        assert_eq!(
+            turns::claim(&store, &alpha).unwrap().unwrap().id,
+            queue[0].id
+        );
     }
 }

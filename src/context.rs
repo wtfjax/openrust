@@ -9,6 +9,8 @@
 //! (CLAUDE_CONTEXT_COMPACTION "native"): its meter is an estimate and it cannot be compacted on
 //! request. Codex compacts when asked (`thread/compact/start`, contextCompaction "events").
 //! The queue uses the latest measured usage and the saved size to compact before a turn.
+// coverage-partial: agent:compact-context — compacta o chat local; falta encaminhar ao servidor remoto.
+// coverage-partial: agent:tasks:compact-context — compacta a sessão da tarefa local; falta encaminhar ao servidor remoto.
 
 use crate::ob::Ob;
 use crate::runtime::Runtime;
@@ -390,36 +392,42 @@ fn compact_agent(ob: &Arc<Ob>, agent_id: &str) -> Result<(), String> {
     }
     let work = Compaction::reserve(&ob.store, agent_id, agent, None, Trigger::Manual)?;
     drop(dispatch);
-    work.start(&ob.rt);
-    Ok(())
+    work.finish(&ob.rt)
 }
 
 /// `compactTaskContext`.
 fn compact_task(ob: &Arc<Ob>, agent_id: &str, task_id: &str) -> Result<(), String> {
     let dispatch = ob.rt.dispatch();
-    let agent = ob
-        .store
-        .agent(agent_id)
-        .ok_or_else(|| "Agent not found.".to_string())?;
-    let task = crate::tasks::require_open(&ob.store, agent_id, task_id)?;
-    if ob.rt.live(&task.id).is_some()
-        || ob.store.peek_next(&task.id).is_some()
-        || is_compacting(&task.id)
-    {
+    if ob.rt.live(task_id).is_some() {
         return Err(WAIT_BEFORE_COMPACT.into());
     }
-    let mut agent = agent;
-    agent.session_id = task.session_id.clone();
-    let work = Compaction::reserve(
-        &ob.store,
+    let work = reserve_task(&ob.store, agent_id, task_id)?;
+    drop(dispatch);
+    work.finish(&ob.rt)
+}
+
+fn reserve_task(store: &Store, agent_id: &str, task_id: &str) -> Result<Compaction, String> {
+    let task = crate::tasks::require_open(store, agent_id, task_id)?;
+    let busy = store.db().query_row(
+        "SELECT EXISTS(SELECT 1 FROM queue WHERE agent_id = ?1 AND state IN ('pending', 'running'))",
+        [&task.id],
+        |row| row.get::<_, bool>(0),
+    ).map_err(|error| error.to_string())?;
+    if busy || is_compacting(&task.id) {
+        return Err(WAIT_BEFORE_COMPACT.into());
+    }
+    let (agent, _) = crate::tasks::lane_agent(store, &task.id)
+        .filter(|(agent, current)| {
+            agent.id == agent_id && current.as_ref().is_some_and(|t| t.closed_at.is_none())
+        })
+        .ok_or(COMPACT_UNAVAILABLE)?;
+    Ok(Compaction::reserve(
+        store,
         &task.id,
         agent,
         Some(task.id.clone()),
         Trigger::Manual,
-    )?;
-    drop(dispatch);
-    work.start(&ob.rt);
-    Ok(())
+    )?)
 }
 
 pub(crate) struct Compaction {
@@ -508,14 +516,23 @@ impl Compaction {
         rt.context_changed();
         let rt = rt.clone();
         std::thread::spawn(move || {
-            self.run(&rt.store, crate::providers::compact);
+            let _ = self.run(&rt.store, crate::providers::compact);
             rt.context_changed();
             rt.changed();
             rt.notify();
         });
     }
 
-    fn run(
+    fn finish(self, rt: &Runtime) -> Result<(), String> {
+        rt.context_changed();
+        let result = self.run(&rt.store, crate::providers::compact);
+        rt.context_changed();
+        rt.changed();
+        rt.notify();
+        result
+    }
+
+    pub(crate) fn run(
         self,
         store: &Store,
         compact: impl FnOnce(
@@ -524,18 +541,31 @@ impl Compaction {
             Option<String>,
             &mut dyn FnMut(crate::providers::Ev),
         ) -> Result<(), String>,
-    ) {
-        let _ = self.run_using(store, |store, lane, agent, provider_lane, sink| {
-            if crate::tasks::lane_agent(store, lane).is_some_and(|(current, task)| {
-                current.provider == agent.provider
-                    && current.session_id == agent.session_id
-                    && task.is_none_or(|task| task.closed_at.is_none())
-            }) {
-                compact(store, agent, provider_lane, sink)
-            } else {
-                Err(COMPACT_UNAVAILABLE.into())
+    ) -> Result<(), String> {
+        self.run_using(store, |store, lane, agent, provider_lane, sink| {
+            let current = || {
+                let current = if crate::channels::turns::is_thread_id(lane) {
+                    crate::channels::turns::compaction_agent(&store.db(), lane)
+                        .ok()
+                        .flatten()
+                } else {
+                    crate::tasks::lane_agent(store, lane)
+                        .filter(|(_, task)| {
+                            task.as_ref().is_none_or(|task| task.closed_at.is_none())
+                        })
+                        .map(|(agent, _)| agent)
+                };
+                current.is_some_and(|current| same_session(&current, agent))
+            };
+            if !current() {
+                return Err(COMPACT_UNAVAILABLE.into());
             }
-        });
+            let result = compact(store, agent, provider_lane, sink);
+            if !current() {
+                return Err(COMPACT_UNAVAILABLE.into());
+            }
+            result.map_err(|_| COMPACT_UNAVAILABLE.into())
+        })
     }
 
     pub(crate) fn run_using(
@@ -576,15 +606,46 @@ impl Compaction {
 
 impl Drop for Compaction {
     fn drop(&mut self) {
-        state().compacting.remove(&self.lane);
+        let mut state = state();
+        state.compacting.remove(&self.lane);
+        if let Some(display) = state.display.get_mut(&self.lane)
+            && let Some(compaction) = display.compaction.as_mut()
+            && compaction["status"] == "running"
+        {
+            compaction["status"] = json!("failed");
+            display.while_compacting = None;
+            display.failed_compactions = display.failed_compactions.saturating_add(1);
+        }
     }
 }
 
-pub fn handle(ob: &Arc<Ob>, channel: &str, p: &Value) -> Option<Result<Value, String>> {
+pub(crate) fn same_session(current: &Agent, reserved: &Agent) -> bool {
+    current.id == reserved.id
+        && current.provider == reserved.provider
+        && current.session_id == reserved.session_id
+        && current.workspace == reserved.workspace
+        && current.endpoint == reserved.endpoint
+        && crate::provider_admin::explicit_account(current)
+            == crate::provider_admin::explicit_account(reserved)
+}
+
+pub fn handle(
+    ob: &Arc<Ob>,
+    channel: &str,
+    p: &Value,
+    server: Option<&Value>,
+) -> Option<Result<Value, String>> {
+    if matches!(
+        channel,
+        "agent:compact-context" | "agent:tasks:compact-context"
+    ) && server.is_some_and(|id| id.as_str() != Some(crate::ob::LOCAL_SERVER))
+    {
+        return Some(Err("Remote server not found.".into()));
+    }
     let result = match channel {
         "agent:compact-context" => {
             let id = p.as_str().unwrap_or_default();
-            if id.trim().is_empty() {
+            if crate::js::trim(id).is_empty() || crate::js::len(id) > 128 {
                 return Some(Err("agentId is required.".into()));
             }
             compact_agent(ob, id)
@@ -592,10 +653,10 @@ pub fn handle(ob: &Arc<Ob>, channel: &str, p: &Value) -> Option<Result<Value, St
         "agent:tasks:compact-context" => {
             let agent = p["agentId"].as_str().unwrap_or_default();
             let task = p["taskId"].as_str().unwrap_or_default();
-            if agent.trim().is_empty() {
+            if crate::js::trim(agent).is_empty() || crate::js::len(agent) > 128 {
                 return Some(Err("agentId is required.".into()));
             }
-            if task.trim().is_empty() {
+            if crate::js::trim(task).is_empty() || crate::js::len(task) > 128 {
                 return Some(Err("taskId is required.".into()));
             }
             compact_task(ob, agent, task)
@@ -626,7 +687,7 @@ mod tests {
         let store = Store::memory();
         let a = agent(&store, "codex");
         let task = crate::tasks::create(&store, &a.id, "task", "user").unwrap();
-        crate::tasks::set_session(&store, &task.id, Some("task-session"));
+        crate::tasks::set_session(&store, &task.id, &a.provider, "task-session");
         let (task_agent, _) = crate::tasks::lane_agent(&store, &task.id).unwrap();
         for message in ["first", "second"] {
             store.enqueue(&task.id, "user", "user", message);
@@ -663,13 +724,15 @@ mod tests {
             assert_eq!(lane.as_deref(), Some(task.id.as_str()));
             assert_eq!(store.queue(&task.id).len(), 2);
             assert_eq!(store.peek_next(&task.id).unwrap().content, "first");
+            assert!(store.claim_next(&task.id).is_none());
             sink(Ev::Context {
                 used: 100_000.0,
                 window: 400_000.0,
                 estimated: false,
             });
             Ok(())
-        });
+        })
+        .unwrap();
         assert!(!is_compacting(&task.id));
         assert!(reserve().is_err());
         let display = &thread_snapshot(&store)[0]["compaction"];
@@ -700,14 +763,19 @@ mod tests {
             )
         };
         assert!(reserve(&a, 0).is_err());
-        reserve(&a, 1).unwrap().run(&store, |_, _, _, sink| {
-            sink(Ev::Context {
-                used: 190_000.0,
-                window: 200_000.0,
-                estimated: false,
-            });
-            Err("simulated timeout".into())
-        });
+        assert!(
+            reserve(&a, 1)
+                .unwrap()
+                .run(&store, |_, _, _, sink| {
+                    sink(Ev::Context {
+                        used: 190_000.0,
+                        window: 200_000.0,
+                        estimated: false,
+                    });
+                    Err("simulated timeout".into())
+                })
+                .is_err()
+        );
         assert!(!is_compacting(&a.id));
         assert_eq!(snapshot(&store)[0]["compaction"]["status"], "failed");
         assert_eq!(snapshot(&store)[0]["usage"]["usedTokens"], 159_999.0);
@@ -718,9 +786,12 @@ mod tests {
         bind(&a.id, "replacement-session");
         observe_usage(&store, &a.id, "codex", 160_000.0, 200_000.0, false);
         let work = reserve(&a, 0).unwrap();
-        work.run(&store, |_, _, _, _| {
-            panic!("stale session started a provider")
-        });
+        assert!(
+            work.run(&store, |_, _, _, _| {
+                panic!("stale session started a provider")
+            })
+            .is_err()
+        );
         assert!(!is_compacting(&a.id));
     }
 
@@ -781,11 +852,87 @@ mod tests {
                     estimated: true,
                 });
                 Ok(())
-            });
+            })
+            .unwrap();
         let display = &snapshot(&store)[0];
         assert_eq!(display["usage"]["usedTokens"], 10_000.0);
         assert_eq!(display["compaction"]["status"], "completed");
         assert!(display["compaction"].get("beforeTokens").is_none());
+    }
+
+    #[test]
+    fn manual_task_compaction_checks_owner_queue_provider_and_reopened_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("task-session.sqlite");
+        let store = Store::open(&path).unwrap();
+        let mut a = agent(&store, "codex");
+        let other = agent(&store, "codex");
+        let task = crate::tasks::create(&store, &a.id, "Synthetic task", "user").unwrap();
+        crate::tasks::set_session(&store, &task.id, "codex", "task-session");
+        let history_id = store.add_message(&task.id, "user", "User", "Preserved task history");
+        assert!(reserve_task(&store, &other.id, &task.id).is_err());
+        let queued = store.enqueue(&task.id, "User", "user", "Queued text");
+        store
+            .db()
+            .execute(
+                "UPDATE queue SET edit_id = 'fixture', edit_started = ?2 WHERE id = ?1",
+                rusqlite::params![queued, crate::store::now_ms()],
+            )
+            .unwrap();
+        assert!(store.peek_next(&task.id).is_none());
+        assert_eq!(
+            reserve_task(&store, &a.id, &task.id).err().as_deref(),
+            Some(WAIT_BEFORE_COMPACT)
+        );
+        store.cancel_item(queued);
+
+        let work = reserve_task(&store, &a.id, &task.id).unwrap();
+        a.provider = "claude".into();
+        store.update_agent(&a).unwrap();
+        crate::tasks::set_session(&store, &task.id, "codex", "late-session");
+        assert_eq!(
+            work.run(&store, |_, _, _, _| panic!("stale provider session"))
+                .err()
+                .as_deref(),
+            Some(COMPACT_UNAVAILABLE)
+        );
+        assert!(
+            crate::tasks::task(&store, &task.id)
+                .unwrap()
+                .session_id
+                .is_none()
+        );
+        a.provider = "codex".into();
+        store.update_agent(&a).unwrap();
+        assert_eq!(
+            crate::tasks::task(&store, &task.id)
+                .unwrap()
+                .session_id
+                .as_deref(),
+            Some("task-session")
+        );
+        store
+            .db()
+            .execute_batch("ALTER TABLE agent_tasks DROP COLUMN session_provider")
+            .unwrap();
+        drop(store);
+
+        let store = Store::open(&path).unwrap();
+        let work = reserve_task(&store, &a.id, &task.id).unwrap();
+        assert!(reserve_task(&store, &a.id, &task.id).is_err());
+        work.run(&store, |_, agent, lane, _| {
+            assert_eq!(agent.session_id.as_deref(), Some("task-session"));
+            assert_eq!(lane.as_deref(), Some(task.id.as_str()));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            store.agent(&a.id).unwrap().session_id.as_deref(),
+            Some("main-session")
+        );
+        assert_eq!(store.messages(&task.id, 10)[0].id, history_id);
+        assert!(store.queue(&task.id).is_empty());
+        assert!(!is_compacting(&task.id));
     }
 
     #[test]

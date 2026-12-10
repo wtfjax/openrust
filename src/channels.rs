@@ -6,8 +6,8 @@
 // coverage-partial: agent:channels:delete-message — protege os registros de tarefas de rotinas locais; faltam outras tarefas e servidores remotos
 // coverage-partial: agent:channels:delete-history — apaga o histórico, encerra tarefas de rotinas locais e desvincula sessões; faltam outras tarefas e remoto
 // coverage-partial: agent:channels:clear-context — marca o novo contexto e desvincula sessões de menções e rotinas locais; faltam outras tarefas e remoto
-// coverage-partial: agent:channels:compact-availability — detecta membros locais compatíveis; falta consultar servidores remotos
-// coverage-partial: agent:channels:compact-context — compacta sessões locais de menções; faltam sessões isoladas, de tarefas e remotas
+// coverage-partial: agent:channels:compact-availability — detecta membros locais compatíveis, inclusive em canais isolados; falta consultar servidores remotos
+// coverage-partial: agent:channels:compact-context — compacta sessões locais de menções e rotinas, inclusive isoladas; faltam outras tarefas e remoto
 // coverage-partial: agent:channel-folders:choose — salva a seleção, sem conceder acesso aos membros
 // coverage-partial: agent:channel-folders:add — salva a pasta, sem conceder acesso aos membros
 // coverage-partial: agent:channel-folders:remove — remove a pasta das configurações; a concessão aos membros ainda falta
@@ -465,8 +465,9 @@ fn update_draft(
             return Err("A channel member is unavailable.".into());
         }
     }
+    let was_isolated = turns::is_isolated(&channel);
     channel.extend(draft);
-    turns::retain_members(db, id, &channel)?;
+    turns::retain_members(db, id, &channel, was_isolated)?;
     // An omitted browser preference is retained on edit. Removing that member disables it.
     if let Some(browser) = channel
         .get("browser")

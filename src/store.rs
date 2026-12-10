@@ -617,6 +617,9 @@ impl Store {
     /// Atomically claims the oldest pending item of an agent (FIFO).
     pub fn claim_next(&self, agent_id: &str) -> Option<QueueItem> {
         let _admission = self.admit_work()?;
+        if crate::context::is_compacting(agent_id) {
+            return None;
+        }
         let db = self.db();
         let item = Self::next_pending(&db, agent_id)?;
         let changed = db

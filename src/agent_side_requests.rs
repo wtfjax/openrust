@@ -597,7 +597,7 @@ mod tests {
         };
         store.insert_agent(&agent).unwrap();
         let task = crate::tasks::create(&store, &agent.id, "Example task", "user").unwrap();
-        crate::tasks::set_session(&store, &task.id, Some("example-task-session"));
+        crate::tasks::set_session(&store, &task.id, &agent.provider, "example-task-session");
         store.add_message(&agent.id, "user", "User", "Example main conversation");
         store.add_message(&task.id, "user", "User", "Example task conversation");
         store.add_message(&task.id, "tool", "tool", "Example internal item");

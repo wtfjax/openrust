@@ -1,6 +1,7 @@
 //! A provider session and FIFO queue lane for each local channel member.
 
 use super::{db_error, history, require, revision, write};
+use crate::context::{self, Compaction, Trigger};
 use crate::proc::Cancel;
 use crate::providers::{Ev, TurnInput, TurnResult};
 use crate::store::{Agent, QueueItem, Store};
@@ -13,7 +14,7 @@ use std::time::{Duration, Instant};
 pub(crate) const KIND: &str = "channel-mention";
 const THREAD_PREFIX: &str = "channel-";
 const UNAVAILABLE: &str = "A channel member is unavailable.";
-const ISOLATED: &str = "Agent replies in isolated channels are not yet available in OpenRust.";
+const ISOLATED_PROMPT: &str = "This channel is isolated. Keep what you learn here in the channel.";
 const STREAM_INTERVAL: Duration = Duration::from_millis(120);
 pub(crate) type ChannelUpdate = (String, u64);
 
@@ -39,9 +40,10 @@ pub(super) fn retain_members(
     db: &Connection,
     channel: &str,
     settings: &Map<String, Value>,
+    was_isolated: bool,
 ) -> Result<(), String> {
-    if is_isolated(settings) && busy(db, channel, None, false)? {
-        return Err("Wait until the work in this channel stops before making it isolated.".into());
+    if is_isolated(settings) != was_isolated && busy(db, channel, None, false)? {
+        return Err("Wait until the work in this channel stops before changing isolation.".into());
     }
     db.execute(
         "DELETE FROM channel_threads WHERE channel_id = ?1 AND NOT EXISTS (
@@ -63,9 +65,6 @@ pub(super) fn enqueue(
     if !contains_member(settings, agent) || Store::agent_in(db, agent).map_err(db_error)?.is_none()
     {
         return Err(UNAVAILABLE.into());
-    }
-    if is_isolated(settings) {
-        return Err(ISOLATED.into());
     }
     let thread: String = db.query_row(
         "INSERT INTO channel_threads (id, channel_id, agent_id) VALUES (?1, ?2, ?3)
@@ -107,7 +106,6 @@ pub(super) fn retry(
                AND json_extract(request.document, '$.message.text') = ?4
                AND json_extract(request.document, '$.message.replyToMessageId') IS ?5
                AND json_extract(channel.document, '$.archived') IS NOT 1
-               AND json_extract(channel.document, '$.isolated') IS NOT 1
          ) RETURNING id",
         params![channel, operation, agent, payload["text"].as_str(), payload["replyToMessageId"].as_str()],
         |row| row.get(0),
@@ -233,7 +231,6 @@ pub(crate) fn ready_lanes(store: &Store, agent: &str) -> rusqlite::Result<Vec<St
     let mut statement = db.prepare(
         "SELECT thread.id FROM channel_threads AS thread JOIN channels AS channel ON channel.id = thread.channel_id
          WHERE thread.agent_id = ?1 AND json_extract(channel.document, '$.archived') IS NOT 1
-           AND json_extract(channel.document, '$.isolated') IS NOT 1
            AND EXISTS (SELECT 1 FROM queue WHERE agent_id = thread.id AND state = 'pending')
          ORDER BY thread.id",
     )?;
@@ -242,6 +239,9 @@ pub(crate) fn ready_lanes(store: &Store, agent: &str) -> rusqlite::Result<Vec<St
 }
 
 pub(crate) fn claim(store: &Store, thread: &str) -> Result<Option<QueueItem>, String> {
+    let Some(_admission) = store.admit_work() else {
+        return Ok(None);
+    };
     let mut db = store.db();
     if crate::context::is_compacting(thread) {
         return Ok(None);
@@ -259,7 +259,6 @@ pub(crate) fn claim(store: &Store, thread: &str) -> Result<Option<QueueItem>, St
              SELECT 1 FROM channel_threads AS thread JOIN channels AS channel ON channel.id = thread.channel_id
              JOIN agents ON agents.id = thread.agent_id WHERE thread.id = ?2 AND agents.paused = 0
              AND json_extract(channel.document, '$.archived') IS NOT 1
-             AND json_extract(channel.document, '$.isolated') IS NOT 1
              AND EXISTS (SELECT 1 FROM json_each(channel.document, '$.members')
                          WHERE json_extract(value, '$.agentId') = thread.agent_id)
          )",
@@ -273,10 +272,86 @@ pub(crate) fn claim(store: &Store, thread: &str) -> Result<Option<QueueItem>, St
     Ok((changed == 1).then_some(item))
 }
 
+/// Reads only this lane's provider session while its owner is still a member.
+pub(crate) fn compaction_agent(db: &Connection, lane: &str) -> Result<Option<Agent>, String> {
+    let binding = db
+        .query_row(
+            "SELECT thread.agent_id, thread.provider, thread.session_id
+         FROM channel_threads AS thread JOIN channels AS channel ON channel.id = thread.channel_id
+         WHERE thread.id = ?1 AND thread.session_id != '' AND thread.provider IS NOT NULL
+           AND json_extract(channel.document, '$.archived') IS NOT 1
+           AND EXISTS (SELECT 1 FROM json_each(channel.document, '$.members')
+                       WHERE json_extract(value, '$.agentId') = thread.agent_id)",
+            [lane],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(db_error)?;
+    let Some((id, provider, session)) = binding else {
+        return Ok(None);
+    };
+    let mut agent = Store::agent_in(db, &id)
+        .map_err(db_error)?
+        .filter(|a| a.provider == provider);
+    if let Some(agent) = &mut agent {
+        agent.session_id = Some(session);
+    }
+    Ok(agent)
+}
+
+/// Called with the dispatch lock held. The queue only stores references to the
+/// requests, so estimate the pending turn from the message in the channel.
+pub(crate) fn reserve_compaction(store: &Store, lane: &str) -> Option<Compaction> {
+    let (agent, input_characters) = {
+        let db = store.db();
+        let agent = compaction_agent(&db, lane).ok().flatten()?;
+        if agent.paused || !context::compacts_on_request(&agent.provider) {
+            return None;
+        }
+        let input_characters = match Store::next_pending(&db, lane) {
+            Some(item) => {
+                let (request, isolated): (String, bool) = db.query_row(
+                    "SELECT json_extract(request.document, '$.message.text'),
+                         json_extract(channel.document, '$.isolated') IS 1
+                     FROM channel_turns AS turn JOIN channel_threads AS thread ON thread.id = turn.thread_id
+                     JOIN channels AS channel ON channel.id = thread.channel_id
+                     JOIN channel_messages AS request ON request.channel_id = channel.id AND request.id = turn.request_id
+                     WHERE turn.queue_id = ?1 AND thread.id = ?2",
+                    params![item.id, lane],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                ).ok()?;
+                request.encode_utf16().count()
+                    + if isolated {
+                        ISOLATED_PROMPT.len() + 2
+                    } else {
+                        0
+                    }
+            }
+            None => 0,
+        };
+        (agent, input_characters)
+    };
+    Compaction::reserve(
+        store,
+        lane,
+        agent,
+        Some(lane.to_owned()),
+        Trigger::Size { input_characters },
+    )
+    .ok()
+}
+
 struct Delivery {
     channel: String,
     request: String,
     agent: Agent,
+    isolated: bool,
 }
 
 fn delivery(db: &Connection, item: &QueueItem) -> Result<Option<Delivery>, String> {
@@ -293,7 +368,6 @@ fn delivery(db: &Connection, item: &QueueItem) -> Result<Option<Delivery>, Strin
     };
     let settings = require(db, &channel)?;
     if !contains_member(&settings, &agent_id)
-        || is_isolated(&settings)
         || settings.get("archived").and_then(Value::as_bool) == Some(true)
     {
         return Ok(None);
@@ -312,6 +386,7 @@ fn delivery(db: &Connection, item: &QueueItem) -> Result<Option<Delivery>, Strin
         channel,
         request,
         agent,
+        isolated: is_isolated(&settings),
     }))
 }
 
@@ -388,7 +463,39 @@ pub(crate) fn run(
                 Ev::Text(delta) if !delta.is_empty() => {
                     let _ = send.send(delta);
                 }
-                Ev::Session(id) => session = Some(id),
+                Ev::Session(id) => {
+                    context::bind(&item.agent_id, &id);
+                    session = Some(id);
+                }
+                Ev::Context {
+                    used,
+                    window,
+                    estimated,
+                } => {
+                    if let Some(id) = session.as_deref() {
+                        context::bind(&item.agent_id, id);
+                        context::observe_usage(
+                            store,
+                            &item.agent_id,
+                            &delivery.agent.provider,
+                            used,
+                            window,
+                            estimated,
+                        );
+                    }
+                }
+                Ev::Compaction { status, compare } => {
+                    if let Some(id) = session.as_deref() {
+                        context::bind(&item.agent_id, id);
+                        context::observe_compaction(
+                            store,
+                            &item.agent_id,
+                            &delivery.agent.provider,
+                            status,
+                            compare,
+                        );
+                    }
+                }
                 Ev::UsageLimit(resets) => limit = Some(resets),
                 _ => {}
             },
@@ -400,6 +507,7 @@ pub(crate) fn run(
             .map_err(|_| "Channel progress worker stopped.")??;
         Ok((answer, partial))
     })?;
+    context::finish_provider_turn(store, &item.agent_id, &delivery.agent.provider);
     let limit = answer.as_ref().err().and_then(|error| {
         limit.or_else(|| crate::usage_limits::limit_from_error(&delivery.agent.provider, error))
     });
@@ -535,6 +643,9 @@ fn prepare(
             .join("\n");
         prompt =
             format!("Earlier messages from this channel:\n{excerpt}\n\nCurrent request:\n{prompt}");
+    }
+    if delivery.isolated {
+        prompt = format!("{ISOLATED_PROMPT}\n\n{prompt}");
     }
     Ok(Some((delivery, prompt, history)))
 }

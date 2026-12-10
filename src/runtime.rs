@@ -385,6 +385,11 @@ impl Runtime {
                 {
                     continue;
                 }
+                if let Some(work) = crate::channels::turns::reserve_compaction(&self.store, lane) {
+                    drop(dispatch);
+                    work.start(self);
+                    continue;
+                }
                 if let Ok(Some(item)) = crate::channels::turns::claim(&self.store, lane) {
                     self.begin(&agent, item);
                     free -= 1;
@@ -586,7 +591,7 @@ impl Runtime {
             Ev::Session(s) => {
                 crate::context::bind(&id, &s);
                 match &task {
-                    Some(t) => crate::tasks::set_session(&store, &t.id, Some(&s)),
+                    Some(t) => crate::tasks::set_session(&store, &t.id, &agent.provider, &s),
                     None => store.set_session(&id, Some(&s)),
                 }
             }
@@ -755,7 +760,7 @@ impl Runtime {
         self.notify();
     }
 
-    fn run_channel_item(&self, item: &QueueItem) {
+    fn run_channel_item(self: &Arc<Self>, item: &QueueItem) {
         let routine =
             crate::channels::routines::job_channel(&self.store, item.id).unwrap_or_default();
         if let Some(channel_id) = &routine {
@@ -786,15 +791,30 @@ impl Runtime {
                 }
             },
         };
-        self.live
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .remove(&item.agent_id);
+        let compaction = {
+            let _dispatch = self.dispatch();
+            let work = if changed.is_some()
+                && !cancel.is_cancelled()
+                && !self.stopping.load(Ordering::Acquire)
+            {
+                crate::channels::turns::reserve_compaction(&self.store, &item.agent_id)
+            } else {
+                None
+            };
+            self.live
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .remove(&item.agent_id);
+            work
+        };
         if let Some(change) = changed {
             publish(change);
         }
         if let Some(channel_id) = routine {
             (self.repaint)(RtEvent::ChannelRoutinesChanged { channel_id });
+        }
+        if let Some(work) = compaction {
+            work.start(self);
         }
         self.notify();
     }

@@ -33,9 +33,6 @@ pub(super) fn control(
     if settings.get("archived").and_then(Value::as_bool) == Some(true) {
         return Err(ARCHIVED.into());
     }
-    if turns::is_isolated(settings) {
-        return Err(UNAVAILABLE.into());
-    }
     let task = payload["taskId"].as_str().ok_or(UNAVAILABLE)?;
     let (run, request, owner, revision, status): (String, String, String, i64, String) = db
         .query_row(
@@ -204,7 +201,7 @@ pub(super) fn bind_request(
     let run = origin["runId"].as_str().ok_or(UNAVAILABLE)?;
     let routine = origin["routineId"].as_str().ok_or(UNAVAILABLE)?;
     let request = payload["requestMessageId"].as_str().ok_or(UNAVAILABLE)?;
-    if operation != format!("channel-routine-run:{run}") || turns::is_isolated(settings) {
+    if operation != format!("channel-routine-run:{run}") {
         return Err(UNAVAILABLE.into());
     }
     if settings.get("archived").and_then(Value::as_bool) == Some(true) {
