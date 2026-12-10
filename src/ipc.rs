@@ -26,6 +26,7 @@ pub struct Backend {
     pub side_runs: crate::agent_side_requests::Runs,
     pub(crate) custom_agent_usage: crate::custom_agents::UsageCache,
     pub(crate) custom_agent_models: Mutex<crate::custom_agents::DiscoveryDrafts>,
+    pub(crate) acp_registry: crate::acp_registry::Lifecycle,
     pub(crate) skill_package_drafts: crate::skills::submission::Drafts,
     pub workspace_ready: AtomicBool,
     agent_import: crate::agent_import::PreviewSession,
@@ -116,6 +117,7 @@ impl Backend {
             side_runs: Default::default(),
             custom_agent_usage: Default::default(),
             custom_agent_models: Default::default(),
+            acp_registry: Default::default(),
             skill_package_drafts: Default::default(),
             workspace_ready: AtomicBool::new(false),
             agent_import: crate::agent_import::PreviewSession::default(),
@@ -273,7 +275,7 @@ impl Backend {
             return crate::browser_runtime::handle(self, channel, &payload, server, renderer)
                 .unwrap_or_else(|| Err("IPC is unavailable in this window.".into()));
         }
-        if let Some(result) = crate::acp_registry::handle(&self.store, channel, &payload, server) {
+        if let Some(result) = crate::acp_registry::handle(self, channel, &payload, server) {
             return result;
         }
         if let Some(result) = crate::custom_agents::handle(self, channel, &payload, server) {
@@ -605,6 +607,9 @@ pub async fn openbot_ipc(
     if crate::provider_admin::account_mutation_channel(&channel) && !main_webview_allowed(&webview)
     {
         return Err("Provider accounts can only be changed in the main window.".into());
+    }
+    if crate::acp_registry::mutation_channel(&channel) && !main_webview_allowed(&webview) {
+        return Err("ACP registry installations can only be changed in the main window.".into());
     }
     #[cfg(windows)]
     if crate::agent_dock::owns_ipc(&channel, webview.label()) {

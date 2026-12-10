@@ -35,13 +35,13 @@ static MUTATIONS: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Profile {
-    id: String,
-    name: String,
-    command: String,
+pub(crate) struct Profile {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) command: String,
     args: Vec<String>,
-    env_names: Vec<String>,
-    usage_prompt: Option<String>,
+    pub(crate) env_names: Vec<String>,
+    pub(crate) usage_prompt: Option<String>,
     secret: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     models: Vec<CatalogModel>,
@@ -130,7 +130,7 @@ impl Launch {
     }
 }
 
-fn load(db: &Connection) -> Result<Vec<Profile>, String> {
+pub(crate) fn load(db: &Connection) -> Result<Vec<Profile>, String> {
     let raw: Option<String> = db
         .query_row("SELECT value FROM settings WHERE key=?1", [KEY], |row| {
             row.get(0)
@@ -147,8 +147,8 @@ fn load(db: &Connection) -> Result<Vec<Profile>, String> {
     Ok(profiles.agents)
 }
 
-pub(crate) fn profile_commands(store: &Store) -> Result<BTreeMap<String, String>, String> {
-    Ok(load(&store.db())?
+pub(crate) fn profile_commands(db: &Connection) -> Result<BTreeMap<String, String>, String> {
+    Ok(load(db)?
         .into_iter()
         .map(|profile| (profile.id, profile.command))
         .collect())
@@ -180,7 +180,7 @@ fn id(value: &Value) -> Result<&str, String> {
         .ok_or_else(|| INVALID_ID.into())
 }
 
-fn new_id_allowed(id: &str) -> bool {
+pub(crate) fn new_id_allowed(id: &str) -> bool {
     !crate::providers::PROVIDERS
         .iter()
         .any(|provider| provider.id == id)
@@ -369,6 +369,24 @@ fn save(
     input: &Value,
     drafts: &mut DiscoveryDrafts,
 ) -> Result<Vec<Profile>, String> {
+    let mut db = store.db();
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    let (profiles, checked) = save_in(&tx, input, drafts)?;
+    tx.commit().map_err(|e| e.to_string())?;
+    if let Some(index) = checked {
+        drafts.entries.remove(index);
+    }
+    drafts.discard(id(&input["id"])?);
+    Ok(profiles)
+}
+
+fn save_in(
+    db: &Connection,
+    input: &Value,
+    drafts: &DiscoveryDrafts,
+) -> Result<(Vec<Profile>, Option<usize>), String> {
     let id = id(&input["id"])?;
     let name = input["name"]
         .as_str()
@@ -378,11 +396,7 @@ fn save(
         .ok_or("Enter a display name.")?;
     let (command, args, env) = command_input(input)?;
     let prompt = usage_prompt(input.get("usagePrompt"))?;
-    let mut db = store.db();
-    let tx = db
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(|e| e.to_string())?;
-    let mut profiles = load(&tx)?;
+    let mut profiles = load(db)?;
     let index = profiles.iter().position(|profile| profile.id == id);
     if index.is_none() && !new_id_allowed(id) {
         return Err(INVALID_ID.into());
@@ -445,20 +459,27 @@ fn save(
         let found = checked
             .map(|index| drafts.entries[index].models.as_slice())
             .unwrap_or_default();
-        let references = used_models(&tx).map_err(|error| error.to_string())?;
+        let references = used_models(db).map_err(|error| error.to_string())?;
         replace_catalog(&mut row, found, &references);
     }
     match index {
         Some(index) => profiles[index] = row,
         None => profiles.push(row),
     }
-    persist(&tx, &profiles)?;
-    tx.commit().map_err(|e| e.to_string())?;
-    if let Some(index) = checked {
-        drafts.entries.remove(index);
+    persist(db, &profiles)?;
+    Ok((profiles, checked))
+}
+
+pub(crate) fn save_registry_profile(
+    db: &Connection,
+    input: &Value,
+    expected: Option<&Profile>,
+) -> Result<Vec<Profile>, String> {
+    let id = id(&input["id"])?;
+    if load(db)?.iter().find(|profile| profile.id == id) != expected {
+        return Err("The ACP profile changed during installation. Refresh and try again.".into());
     }
-    drafts.discard(id);
-    Ok(profiles)
+    save_in(db, input, &DiscoveryDrafts::default()).map(|(profiles, _)| profiles)
 }
 
 fn persist(db: &Connection, profiles: &[Profile]) -> Result<(), String> {
@@ -885,7 +906,7 @@ fn emit_status(b: &Backend) {
     );
 }
 
-fn changed(b: &Backend, profiles: &[Profile], edited: &str) -> Value {
+pub(crate) fn changed(b: &Backend, profiles: &[Profile], edited: &str) -> Value {
     let busy = b.ob.rt.running().iter().any(|lane| {
         crate::tasks::lane_agent(&b.store, lane).is_some_and(|(agent, _)| {
             agent.provider == "acp"
@@ -936,10 +957,11 @@ pub(crate) fn handle(
     Some(match channel {
         LIST => load(&b.store.db()).map(|profiles| summaries(&profiles)),
         SAVE | DELETE => mutate(b, channel, input),
-        CHECK => check(b, input),
+        CHECK => crate::provider_use::acquire(&b.store, "acp").and_then(|_active| check(b, input)),
         USAGE => b
             .custom_agent_usage
             .read(&b.store, |profile, prompt, timeout| {
+                let _active = crate::provider_use::acquire(&b.store, "acp").ok()?;
                 let target = launch_saved(profile).ok()?;
                 crate::providers::acp::usage(&target, prompt, timeout).ok()
             }),

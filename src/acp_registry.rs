@@ -1,6 +1,8 @@
-//! Read-only IPC for the bundled ACP catalog and the local installation records.
+//! ACP registry catalog and local runtime installation records.
 
+use crate::ipc::Backend;
 use crate::store::Store;
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
@@ -8,6 +10,10 @@ use std::fs::File;
 use std::io::{ErrorKind, Read};
 use std::path::Path;
 use std::sync::OnceLock;
+
+mod lifecycle;
+mod package;
+pub(crate) use lifecycle::Lifecycle;
 
 const SOURCE: &str = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
 const PINNED: &str = include_str!("../ui/acp-registry-catalog.json");
@@ -22,7 +28,7 @@ struct Catalog {
     agents: Vec<Entry>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Entry {
     id: String,
@@ -36,7 +42,7 @@ struct Entry {
     uvx: bool,
 }
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Clone, Copy, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum Distribution {
     Binary,
@@ -44,7 +50,7 @@ enum Distribution {
     Uvx,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Record {
     registry_id: String,
@@ -55,17 +61,16 @@ struct Record {
     removed: bool,
     generation: String,
     command: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    files: Option<BTreeMap<String, String>>,
 }
 
 fn registry_id(id: &str) -> bool {
     id.len() <= 128
+        && id.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric())
         && id
             .bytes()
-            .next()
-            .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
 }
 
 fn website(value: &str) -> bool {
@@ -89,18 +94,10 @@ fn catalog() -> Result<&'static [Entry], String> {
                 || !catalog.source_sha256.bytes().all(|b| b.is_ascii_hexdigit())
                 || catalog.agents.is_empty()
                 || catalog.agents.len() > 1000
-                || !catalog.agents.iter().all(|entry| {
-                    registry_id(&entry.id)
-                        && ids.insert(&entry.id)
-                        && crate::js::len(&entry.name) <= 160
-                        && crate::js::len(&entry.version) <= 128
-                        && crate::js::len(&entry.description) <= 4096
-                        && entry.website.as_deref().is_none_or(website)
-                        && entry
-                            .license
-                            .as_deref()
-                            .is_none_or(|license| crate::js::len(license) <= 128)
-                })
+                || !catalog
+                    .agents
+                    .iter()
+                    .all(|entry| valid_entry(entry) && ids.insert(&entry.id))
             {
                 return Err(INVALID);
             }
@@ -111,6 +108,19 @@ fn catalog() -> Result<&'static [Entry], String> {
         .map_err(|err| (*err).to_owned())
 }
 
+fn valid_entry(entry: &Entry) -> bool {
+    registry_id(&entry.id)
+        && !entry.id.bytes().any(|byte| byte.is_ascii_uppercase())
+        && crate::js::len(&entry.name) <= 160
+        && crate::js::len(&entry.version) <= 128
+        && crate::js::len(&entry.description) <= 4096
+        && entry.website.as_deref().is_none_or(website)
+        && entry
+            .license
+            .as_deref()
+            .is_none_or(|license| crate::js::len(license) <= 128)
+}
+
 fn decode_records(bytes: &[u8]) -> Result<Vec<Record>, String> {
     let records: Vec<Record> = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
     if records.len() > 4096
@@ -118,11 +128,15 @@ fn decode_records(bytes: &[u8]) -> Result<Vec<Record>, String> {
             !registry_id(&record.registry_id)
                 || !crate::custom_agents::valid_id(&record.custom_agent_id)
                 || crate::js::len(&record.version) > 128
-                || record.generation.len() != 36
-                || !record
-                    .generation
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b) || b == b'-')
+                || !uuid::Uuid::parse_str(&record.generation)
+                    .is_ok_and(|id| id.hyphenated().to_string() == record.generation)
+                || record.files.as_ref().is_some_and(|files| {
+                    files.is_empty()
+                        || files.len() > 16_384
+                        || files.iter().any(|(path, sha)| {
+                            !crate::paths::portable_relative(path) || !package::digest(sha)
+                        })
+                })
         })
     {
         return Err(INVALID.into());
@@ -130,20 +144,49 @@ fn decode_records(bytes: &[u8]) -> Result<Vec<Record>, String> {
     Ok(records)
 }
 
-fn records(path: &Path) -> Result<Vec<Record>, String> {
-    match path.metadata() {
-        Ok(metadata) if metadata.is_file() && metadata.len() <= MAX_RECORD_BYTES => {}
+fn records(db: &Connection, root: &Path) -> Result<Vec<Record>, String> {
+    if let Some(saved) = Store::setting_in(db, "acp-registry-installs:v1").map_err(|_| INVALID)? {
+        if saved.len() as u64 > MAX_RECORD_BYTES {
+            return Err(INVALID.into());
+        }
+        return decode_records(saved.as_bytes());
+    }
+    let path = root.join("installed.json");
+    match path.symlink_metadata() {
+        Ok(metadata)
+            if metadata.is_file()
+                && crate::provider_runtimes::real_entry(&metadata)
+                && metadata.len() <= MAX_RECORD_BYTES => {}
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
         _ => return Err(INVALID.into()),
     }
+    if [Some(root), root.parent()]
+        .into_iter()
+        .flatten()
+        .any(|directory| {
+            !directory
+                .symlink_metadata()
+                .is_ok_and(|meta| meta.is_dir() && crate::provider_runtimes::real_entry(&meta))
+        })
+    {
+        return Err(INVALID.into());
+    }
     let mut bytes = Vec::new();
-    File::open(path)
+    File::open(&path)
         .and_then(|file| file.take(MAX_RECORD_BYTES + 1).read_to_end(&mut bytes))
         .map_err(|_| INVALID)?;
     if bytes.len() as u64 > MAX_RECORD_BYTES {
         return Err(INVALID.into());
     }
     decode_records(&bytes)
+}
+
+fn save_records(db: &Connection, records: &[Record]) -> Result<(), String> {
+    let saved = serde_json::to_string(records).map_err(|_| INVALID)?;
+    if records.len() > 4096 || saved.len() as u64 > MAX_RECORD_BYTES {
+        return Err("The ACP installation registry is full.".into());
+    }
+    Store::set_setting_in(db, "acp-registry-installs:v1", &saved).map_err(|_| INVALID.into())
 }
 
 fn bound_records<'a>(
@@ -178,10 +221,7 @@ fn target() -> String {
         "macos" => "darwin",
         os => os,
     };
-    let arch = match std::env::consts::ARCH {
-        "x86" => "ia32",
-        arch => arch,
-    };
+    let arch = std::env::consts::ARCH;
     format!("{os}-{arch}")
 }
 
@@ -240,39 +280,78 @@ fn search(entries: &[Entry], bindings: &[&Record], needle: &str, target: &str) -
     )
 }
 
-fn list_and_search(store: &Store, needle: Option<&str>) -> Result<Value, String> {
-    let profiles = crate::custom_agents::profile_commands(store)?;
-    let records = records(&crate::paths::root().join(".openrust/acp-registry/installed.json"))?;
+fn list_and_search(
+    store: &Store,
+    root: &Path,
+    needle: Option<&str>,
+    entries: &[Entry],
+) -> Result<Value, String> {
+    let db = store.db();
+    let profiles = crate::custom_agents::profile_commands(&db)?;
+    let records = records(&db, root)?;
     let bindings = bound_records(&records, &profiles);
     match needle {
-        Some(needle) => Ok(search(catalog()?, &bindings, needle, &target())),
+        Some(needle) => Ok(search(entries, &bindings, needle, &target())),
         None => Ok(installed(&bindings)),
     }
 }
 
+pub(crate) fn mutation_channel(channel: &str) -> bool {
+    matches!(
+        channel,
+        "acp-registry:install" | "acp-registry:cancel" | "acp-registry:remove"
+    )
+}
+
+fn local_scope(server: Option<&Value>) -> Result<(), String> {
+    if server.is_some_and(|server| {
+        !crate::js::is_undefined(server) && server.as_str() != Some(crate::ob::LOCAL_SERVER)
+    }) {
+        return Err("The ACP registry is available on the local server.".into());
+    }
+    Ok(())
+}
+
 pub(crate) fn handle(
-    store: &Store,
+    b: &Backend,
     channel: &str,
     input: &Value,
     server: Option<&Value>,
 ) -> Option<Result<Value, String>> {
-    // coverage-partial: acp-registry:search — catálogo fixado local, sem atualização de rede ou servidores remotos.
-    // coverage-partial: acp-registry:installed — registros de instalações locais que ainda correspondem aos perfis.
-    // coverage-partial: acp-registry:status — host somente leitura, sem operações de instalação ativas.
-    let result: fn(&Store, &Value) -> Result<Value, String> = match channel {
-        "acp-registry:search" => |store, input| list_and_search(store, Some(&query(input)?)),
-        "acp-registry:installed" => |store, _| list_and_search(store, None),
-        "acp-registry:status" => |_, _| Ok(json!([])),
-        _ => return None,
-    };
-    if server.is_some_and(|server| {
-        !crate::js::is_undefined(server) && server.as_str() != Some(crate::ob::LOCAL_SERVER)
-    }) {
-        return Some(Err(
-            "The ACP registry is available on the local server.".into()
-        ));
+    // coverage-partial: acp-registry:search — catálogo local com atualização oficial e fallback embutido; falta o servidor remoto.
+    // coverage-partial: acp-registry:installed — instalações do servidor local vinculadas ao perfil ACP.
+    // coverage-partial: acp-registry:status — operações e falhas do servidor local.
+    // coverage-partial: acp-registry:install — binários Windows com SHA-256 em origens permitidas; faltam npx, uvx, verificação ACP em execução e servidores remotos.
+    // coverage-partial: acp-registry:cancel — cancelamento local antes da publicação do perfil.
+    // coverage-partial: acp-registry:remove — remove arquivos verificados de gerações locais; mantém arquivos legados sem manifesto e falta o servidor remoto.
+    if !matches!(
+        channel,
+        "acp-registry:search" | "acp-registry:installed" | "acp-registry:status"
+    ) && !mutation_channel(channel)
+    {
+        return None;
     }
-    Some(result(store, input))
+    Some((|| {
+        local_scope(server)?;
+        let root = crate::paths::root().join(".openrust/acp-registry");
+        match channel {
+            "acp-registry:search" => {
+                let needle = query(input)?;
+                let entries = b.acp_registry.catalog()?;
+                list_and_search(&b.store, &root, Some(&needle), &entries)
+            }
+            "acp-registry:installed" => list_and_search(&b.store, &root, None, &[]),
+            "acp-registry:status" => Ok(b.acp_registry.status()),
+            "acp-registry:install" => lifecycle::install(b, &root, input),
+            "acp-registry:cancel" => b.acp_registry.cancel(input).map(|()| Value::Null),
+            "acp-registry:remove" => {
+                b.acp_registry.remove(&b.store, &root, input)?;
+                b.ob.event(json!({ "type": "status", "status": crate::provider_admin::status(&b.store, &b.detected) }));
+                Ok(Value::Null)
+            }
+            _ => unreachable!(),
+        }
+    })())
 }
 
 #[cfg(test)]
@@ -382,24 +461,11 @@ mod tests {
     fn pinned_catalog_is_nonempty_and_status_stays_local() {
         let entries = catalog().unwrap();
         assert!(entries.iter().any(|entry| entry.id == "amp-acp"));
-        let store = Store::memory();
         let local = json!("local");
         let remote = json!("example-remote");
-        assert_eq!(
-            handle(&store, "acp-registry:status", &Value::Null, Some(&local)),
-            Some(Ok(json!([]))),
-        );
-        for channel in [
-            "acp-registry:search",
-            "acp-registry:installed",
-            "acp-registry:status",
-        ] {
-            assert!(
-                handle(&store, channel, &json!(""), Some(&remote))
-                    .unwrap()
-                    .is_err()
-            );
-        }
-        assert!(handle(&store, "acp-registry:unknown", &Value::Null, Some(&local)).is_none());
+        assert_eq!(Lifecycle::default().status(), json!([]));
+        assert!(local_scope(Some(&local)).is_ok());
+        assert!(local_scope(None).is_ok());
+        assert!(local_scope(Some(&remote)).is_err());
     }
 }

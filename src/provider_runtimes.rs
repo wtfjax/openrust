@@ -880,7 +880,7 @@ fn metadata_if_exists(path: &Path) -> std::io::Result<Option<Metadata>> {
     }
 }
 
-fn real_entry(meta: &Metadata) -> bool {
+pub(crate) fn real_entry(meta: &Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -889,6 +889,29 @@ fn real_entry(meta: &Metadata) -> bool {
         }
     }
     !meta.file_type().is_symlink()
+}
+
+pub(crate) fn create_runtime_directory(path: &Path) -> std::io::Result<()> {
+    archive::directory(path)
+}
+
+pub(crate) fn publish_runtime_directory(source: &Path, destination: &Path) -> std::io::Result<()> {
+    archive::publish_new(source, destination)
+}
+
+pub(crate) fn unlink_runtime_file(path: &Path, digest: &str) -> std::io::Result<()> {
+    let meta = std::fs::symlink_metadata(path)?;
+    let mut file = cleanup::protected_regular_file(path, &meta, true)?
+        .ok_or_else(|| std::io::Error::other("The managed runtime file changed."))?;
+    if !cleanup::matches_digest(
+        &mut file,
+        meta.len(),
+        digest,
+        Instant::now() + Duration::from_secs(30),
+    )? {
+        return Err(std::io::Error::other("The managed runtime file changed."));
+    }
+    archive::unlink_protected(file, path)
 }
 
 struct Meter {
